@@ -37,6 +37,8 @@ include(findCatch2)
 include(coverage)
 include(benchmark)
 include(styleEnforce)
+include(staticAnalysis)
+include(gitHooks)
 
 # C checks types less strictly than C++, so the warnings make up for some of
 # it. Applied per target, to leave fetched dependencies alone.
@@ -107,3 +109,18 @@ add_benchmark_target(
 )
 
 ENFORCE_STYLE(libs app test)
+
+# check-quick is for between edits and check-full for longer intervals. Their
+# settings and exceptions are in conf. The sanitized build uses Clang, so that
+# the code is also tested with a second compiler.
+add_static_analysis(
+    SOURCE_DIRS libs app
+    FULL_SOURCE_DIRS test
+    FLAWFINDER_DIRS libs/mad_bridge
+    CONFIG_DIR conf
+    SANITIZED_ARGS -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+                   -DBUILD_DOCUMENTATION=OFF
+)
+
+# The quick check runs before each commit and the full one before each push.
+add_git_hooks()

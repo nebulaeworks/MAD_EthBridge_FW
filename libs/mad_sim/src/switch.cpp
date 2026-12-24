@@ -109,7 +109,8 @@ void Switch::forward(std::size_t from, const Frame &frame) {
 
     // Multicast addresses have the lowest bit of their first byte set. They
     // are never a source, so they are never learned.
-    if (auto known = learned_.find(destination); known != learned_.end()) {
+    if (const auto known = learned_.find(destination);
+        known != learned_.end()) {
         if (known->second != from) {
             queue(known->second, frame);
         }

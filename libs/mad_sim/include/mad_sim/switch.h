@@ -44,7 +44,7 @@ struct SwitchConfig {
 
     /** How many bytes can wait to leave one port. Frames that do not fit
      * are dropped. */
-    std::size_t queue_bytes{128 * 1024};
+    std::size_t queue_bytes{std::size_t{128} * 1024};
 };
 
 /**

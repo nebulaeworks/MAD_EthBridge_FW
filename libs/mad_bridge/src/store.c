@@ -40,8 +40,9 @@ bool mad_store_take_part(mad_store *store, const mad_state_part *part,
     if (assembly->sizes[part->part] == 0) {
         assembly->sizes[part->part] = (uint16_t)part->size;
         assembly->arrived++;
-        memcpy(assembly->bytes + (size_t)part->part * MAD_STATE_PART_SIZE,
-               part->data, part->size);
+        uint8_t *at =
+            assembly->bytes + (size_t)part->part * MAD_STATE_PART_SIZE;
+        memcpy(at, part->data, part->size);
     }
     return assembly->arrived == assembly->parts;
 }

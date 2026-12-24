@@ -191,7 +191,7 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_bridge_id source,
  */
 void mad_exchange_poll(mad_bridge *bridge, mad_instant now) {
     mad_coordination *coordination = &bridge->coordination;
-    mad_state_request *request = &coordination->request;
+    const mad_state_request *request = &coordination->request;
     if (request->active) {
         if (mad_instant_reached(request->due, now) &&
             (request->answered || request->sent == TRIES)) {

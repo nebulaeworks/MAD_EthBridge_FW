@@ -1,0 +1,24 @@
+# Findings of check-quick and check-full that have been looked at and are wrong
+# or harmless, one on each line, with the reason above it:
+#
+#   <path> | <check> | <the line of code>
+#
+# The check is the name in brackets at the end of the finding. A path may end in
+# *, and the code may be just *. Without either, an entry covers one line, so
+# the same code elsewhere in the file needs an entry of its own. Editing the
+# line of code brings the finding back.
+#
+# Flawfinder warns about every call that could be misused, so a new one has to be
+# reviewed and added here.
+
+# Our own random numbers, which only spread out when bridges send. Flawfinder
+# mistakes them for the C library's random().
+libs/mad_bridge/* | flawfinder-random | *
+
+# Both copy a bridge ID, which has a fixed size.
+libs/mad_bridge/src/frame.c | flawfinder-memcpy | memcpy(at, id.bytes, MAD_BRIDGE_ID_SIZE);
+libs/mad_bridge/src/frame.c | flawfinder-memcpy | memcpy(id.bytes, at, MAD_BRIDGE_ID_SIZE);
+
+# mad_read_state_part() limits the size to MAD_STATE_PART_SIZE and the part's
+# number to the number of parts, which is checked just before.
+libs/mad_bridge/src/store.c | flawfinder-memcpy | memcpy(at, part->data, part->size);

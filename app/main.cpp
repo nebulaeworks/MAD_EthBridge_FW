@@ -64,9 +64,10 @@ int main(int argc, char **argv) {
     std::uint64_t seed = 1;
     if (arguments.size() > 1) {
         const std::string_view text = arguments[1];
-        const auto end = text.data() + text.size();
-        const auto result = std::from_chars(text.data(), end, seed);
-        if (result.ec != std::errc{} || result.ptr != end) {
+        const auto result =
+            std::from_chars(text.data(), text.data() + text.size(), seed);
+        if (result.ec != std::errc{} ||
+            result.ptr != text.data() + text.size()) {
             std::println(stderr, "usage: mad-sim [seed]");
             return 1;
         }

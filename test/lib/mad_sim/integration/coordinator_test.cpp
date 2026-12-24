@@ -564,7 +564,7 @@ TEST_CASE("Two systems that meet become one") {
             system.add(1, small);
             system.add(2, small);
             const std::span small_nodes = std::span(system.nodes).subspan(3);
-            Trunk to_large(system.simulation.add_switch(), large);
+            const Trunk to_large(system.simulation.add_switch(), large);
             Trunk between(small, large);
             system.plug_in();
             script.run();

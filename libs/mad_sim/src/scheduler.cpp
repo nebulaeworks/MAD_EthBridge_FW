@@ -26,7 +26,7 @@ void Scheduler::after(Duration delay, Event event) {
 void Scheduler::run_for(Duration duration) {
     const Time end = now_ + duration;
     while (!events_.empty() && events_.begin()->first.first <= end) {
-        auto next = events_.extract(events_.begin());
+        const auto next = events_.extract(events_.begin());
         now_ = next.key().first;
         next.mapped()();
     }

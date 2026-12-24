@@ -1,0 +1,57 @@
+# Which clang-tidy checks check-quick and check-full use. The Clang static
+# analyzer (clang-analyzer-*) only runs in check-full.
+#
+# Left out, and why:
+#   bugprone-easily-swappable-parameters  flags most functions that take two
+#                                         numbers
+#   bugprone-signed-bitwise               flags every shift of a small unsigned
+#                                         number, because C promotes it to int
+#   misc-include-cleaner                  wants headers that ours already
+#                                         include on purpose
+#   misc-non-private-member-variables-in-classes
+#                                         the tests share plain structs
+#   misc-use-anonymous-namespace          flags every Catch2 TEST_CASE
+#   performance-enum-size                 saves a few bytes for less clear code
+#   portability-avoid-pragma-once         we use #pragma once
+#   clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+#                                         wants memcpy_s and the like, which C
+#                                         libraries rarely have
+#   clang-analyzer-optin.core.EnumCastOutOfRange
+#                                         flags enums that hold several flags,
+#                                         as in Catch2's REQUIRE_FALSE
+Checks: >
+  -*,
+  clang-diagnostic-*,
+  clang-analyzer-*,
+  bugprone-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-function-cognitive-complexity,
+  readability-function-size,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-signed-bitwise,
+  -misc-include-cleaner,
+  -misc-non-private-member-variables-in-classes,
+  -misc-use-anonymous-namespace,
+  -performance-enum-size,
+  -portability-avoid-pragma-once,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+
+# Also report what is found in our own headers.
+HeaderFilterRegex: '/(libs|app|test)/'
+
+CheckOptions:
+  # The simulator is meant to stop if something throws.
+  bugprone-exception-escape.CheckMain: false
+  # value() throws if there is none, which is what a test wants.
+  bugprone-unchecked-optional-access.IgnoreValueCalls: true
+  # The limits on the metrics.
+  readability-function-cognitive-complexity.Threshold: 15
+  # Catch2's macros would count as if they were written out in the test.
+  readability-function-cognitive-complexity.IgnoreMacros: true
+  # One line for each function, not one for each branch in it.
+  readability-function-cognitive-complexity.DescribeBasicIncrements: false
+  readability-function-size.LineThreshold: 60
+  readability-function-size.ParameterThreshold: 5

@@ -35,7 +35,7 @@ namespace {
 unsigned read_one(const Card &card, std::uint8_t address) {
     const auto values = card.read(address, 1);
     REQUIRE(values.has_value());
-    return values->front();
+    return values.value().front();
 }
 
 /**

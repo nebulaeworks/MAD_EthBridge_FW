@@ -1,5 +1,6 @@
 #include "mad_sim/card.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace mad::sim {
@@ -26,12 +27,9 @@ constexpr std::array<std::uint16_t, 8> rate_of_bit{441, 882, 1764, 3528,
  * @return Whether it is included.
  */
 bool supports(std::uint16_t rates, std::uint16_t rate) {
-    for (std::size_t bit = 0; bit < rate_of_bit.size(); ++bit) {
-        if (rate_of_bit[bit] == rate) {
-            return ((rates >> bit) & 1) != 0;
-        }
-    }
-    return false;
+    const auto *const found = std::ranges::find(rate_of_bit, rate);
+    return found != rate_of_bit.end() &&
+           ((rates >> (found - rate_of_bit.begin())) & 1) != 0;
 }
 
 } // namespace

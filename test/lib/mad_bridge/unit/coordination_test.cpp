@@ -388,7 +388,7 @@ TEST_CASE("A follower never goes back to an older state") {
 TEST_CASE("A state takes effect at its time") {
     GIVEN("a bridge whose shared time is a year ahead of its own") {
         Bench bench;
-        constexpr std::uint64_t year = 365 * 24 * 3600 * second;
+        constexpr std::uint64_t year = 365ULL * 24 * 3600 * second;
         const auto first = make_state({5, 1, old_id}, 111);
         bench.hear_coordinator(*first);
         mad_bridge_set_clock(bench.bridge.get(), {bench.now},
