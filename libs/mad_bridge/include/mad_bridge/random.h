@@ -27,7 +27,7 @@ typedef struct mad_random {
  * @param random The generator to advance.
  * @return A number spread evenly over all 64-bit values.
  */
-uint64_t mad_random_next(mad_random *random);
+[[nodiscard]] uint64_t mad_random_next(mad_random *random);
 
 /**
  * The next random number below a limit.
@@ -36,7 +36,7 @@ uint64_t mad_random_next(mad_random *random);
  * @param limit One more than the largest result. Must not be 0.
  * @return A number from 0 to limit - 1.
  */
-uint64_t mad_random_below(mad_random *random, uint64_t limit);
+[[nodiscard]] uint64_t mad_random_below(mad_random *random, uint64_t limit);
 
 #ifdef __cplusplus
 }

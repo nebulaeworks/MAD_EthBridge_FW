@@ -11,7 +11,7 @@ project(
     LANGUAGES C CXX
 )
 
-set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD 26)
@@ -35,6 +35,7 @@ include(listSubdirectories)
 include(doxyTarget)
 include(findCatch2)
 include(coverage)
+include(fuzz)
 include(benchmark)
 include(styleEnforce)
 include(staticAnalysis)
@@ -78,6 +79,13 @@ discover_catch2_tests(
     OUT_TARGETS TEST_TARGETS
 )
 
+add_fuzz_test(bridge-fuzz
+    SOURCES test/lib/mad_bridge/fuzz/bridge_fuzz.c
+    LIBRARIES mad_bridge
+    MEMORY
+)
+target_compile_options(bridge-fuzz PRIVATE ${STRICT_WARNINGS})
+
 discover_benchmarks(
     ROOT test
     OUTPUT_ROOT ${CMAKE_BINARY_DIR}/Testing
@@ -113,6 +121,10 @@ ENFORCE_STYLE(libs app test)
 # check-quick is for between edits and check-full for longer intervals. Their
 # settings and exceptions are in conf. The sanitized build uses Clang, so that
 # the code is also tested with a second compiler.
+#
+# _GLIBCXX_DEBUG has the C++ standard library check how it is used. It changes
+# the size of containers, so Catch2 has to be built with it too, and an
+# installed one can't be used.
 add_static_analysis(
     SOURCE_DIRS libs app
     FULL_SOURCE_DIRS test
@@ -120,6 +132,8 @@ add_static_analysis(
     CONFIG_DIR conf
     SANITIZED_ARGS -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
                    -DBUILD_DOCUMENTATION=OFF
+                   -DCMAKE_CXX_FLAGS=-D_GLIBCXX_DEBUG
+                   -DCMAKE_DISABLE_FIND_PACKAGE_Catch2=ON
 )
 
 # The quick check runs before each commit and the full one before each push.

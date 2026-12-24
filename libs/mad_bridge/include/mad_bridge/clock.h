@@ -9,7 +9,6 @@
 
 #pragma once
 
-#include <stdbool.h>
 #include <stdint.h>
 
 #include "mad_bridge/types.h"
@@ -82,7 +81,7 @@ void mad_clock_poll(mad_clock *clock, mad_instant now);
  * @param clock The clock.
  * @return That time, or MAD_NEVER.
  */
-mad_instant mad_clock_next_poll(const mad_clock *clock);
+[[nodiscard]] mad_instant mad_clock_next_poll(const mad_clock *clock);
 
 /**
  * The shared time at a moment.
@@ -91,7 +90,8 @@ mad_instant mad_clock_next_poll(const mad_clock *clock);
  * @param at The moment.
  * @return The shared time.
  */
-mad_shared_time mad_clock_shared(const mad_clock *clock, mad_instant at);
+[[nodiscard]] mad_shared_time mad_clock_shared(const mad_clock *clock,
+                                               mad_instant at);
 
 /**
  * Whether the bridge may act as clock master.
@@ -100,7 +100,8 @@ mad_shared_time mad_clock_shared(const mad_clock *clock, mad_instant at);
  * @param now The current time.
  * @return Whether it may.
  */
-bool mad_clock_may_be_master(const mad_clock *clock, mad_instant now);
+[[nodiscard]] bool mad_clock_may_be_master(const mad_clock *clock,
+                                           mad_instant now);
 
 #ifdef __cplusplus
 }

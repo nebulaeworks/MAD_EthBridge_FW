@@ -1,6 +1,6 @@
 /**
  * @file
- * The whole library: the logic of a MAD Ethernet bridge, in portable C11.
+ * The whole library: the logic of a MAD Ethernet bridge, in portable C23.
  *
  * It follows version 2.0.0-draft.1 of the MAD Ethernet transport and the MAD
  * card contract.

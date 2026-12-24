@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,43 +16,43 @@ extern "C" {
 #endif
 
 /** The EtherType of audio and control frames. */
-#define MAD_ETHERTYPE 0x88B5
+constexpr uint16_t MAD_ETHERTYPE = 0x88B5;
 
 /** The protocol version this library speaks. */
-#define MAD_PROTOCOL_VERSION 1
+constexpr uint8_t MAD_PROTOCOL_VERSION = 1;
 
 /** Bytes in an Ethernet header: destination, source and EtherType. */
-#define MAD_ETHERNET_HEADER_SIZE 14
+constexpr size_t MAD_ETHERNET_HEADER_SIZE = 14;
 
 /** Bytes in the header that starts every control message. */
-#define MAD_CONTROL_HEADER_SIZE 8
+constexpr size_t MAD_CONTROL_HEADER_SIZE = 8;
 
 /** Bytes in a BRIDGE message, after the control header. */
-#define MAD_BRIDGE_MESSAGE_SIZE 134
+constexpr size_t MAD_BRIDGE_MESSAGE_SIZE = 134;
 
 /** Bytes in a whole BRIDGE frame, without the checksum. */
-#define MAD_BRIDGE_FRAME_SIZE                                                  \
-    (MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE +                      \
-     MAD_BRIDGE_MESSAGE_SIZE)
+constexpr size_t MAD_BRIDGE_FRAME_SIZE = MAD_ETHERNET_HEADER_SIZE +
+                                         MAD_CONTROL_HEADER_SIZE +
+                                         MAD_BRIDGE_MESSAGE_SIZE;
 
 /** Bytes in a COORDINATOR message, after the control header. */
-#define MAD_COORDINATOR_MESSAGE_SIZE 28
+constexpr size_t MAD_COORDINATOR_MESSAGE_SIZE = 28;
 
 /** Leading bytes of a BRIDGE or COORDINATOR message that are the same in
  * every version. */
-#define MAD_SENDER_SIZE 8
+constexpr size_t MAD_SENDER_SIZE = 8;
 
 /** The longest control frame, without the 4-byte checksum that the
  * Ethernet hardware adds. */
-#define MAD_CONTROL_FRAME_MAX 508
+constexpr size_t MAD_CONTROL_FRAME_MAX = 508;
 
 /** Mixer inputs that have a gain and a pan. */
-#define MAD_MIXER_INPUTS 15
+constexpr size_t MAD_MIXER_INPUTS = 15;
 
 /**
  * The TYPE field of a frame.
  */
-typedef enum mad_frame_type {
+typedef enum mad_frame_type : uint8_t {
     /** Audio. */
     MAD_FRAME_AUDIO = 1,
 
@@ -68,7 +67,7 @@ typedef enum mad_frame_type {
  * The MESSAGE field of a control frame. Only the messages in use so far
  * are listed.
  */
-typedef enum mad_message {
+typedef enum mad_message : uint8_t {
     /** What each bridge says about itself and its card. */
     MAD_MESSAGE_BRIDGE = 1,
 
@@ -85,7 +84,7 @@ typedef enum mad_message {
 /**
  * The RESULT field of a reply. Only the results in use so far are listed.
  */
-typedef enum mad_result {
+typedef enum mad_result : uint8_t {
     /** The request was carried out. */
     MAD_RESULT_SUCCESS = 0,
 
@@ -175,7 +174,8 @@ typedef struct mad_state_version {
  * @param b The second version.
  * @return Whether they are equal.
  */
-bool mad_state_version_equal(mad_state_version a, mad_state_version b);
+[[nodiscard]] bool mad_state_version_equal(mad_state_version a,
+                                           mad_state_version b);
 
 /**
  * Whether a version is the all-zero one that means no state.
@@ -183,7 +183,7 @@ bool mad_state_version_equal(mad_state_version a, mad_state_version b);
  * @param version The version to check.
  * @return Whether it names no state.
  */
-bool mad_state_version_is_none(mad_state_version version);
+[[nodiscard]] bool mad_state_version_is_none(mad_state_version version);
 
 /**
  * Whether one version is newer than another: a higher generation, or the
@@ -193,7 +193,8 @@ bool mad_state_version_is_none(mad_state_version version);
  * @param b The second version.
  * @return Whether a is newer than b.
  */
-bool mad_state_version_newer(mad_state_version a, mad_state_version b);
+[[nodiscard]] bool mad_state_version_newer(mad_state_version a,
+                                           mad_state_version b);
 
 /**
  * A card's identity registers. All 0 until the card has been identified.
@@ -337,8 +338,8 @@ typedef struct mad_coordinator_message {
  * @param frame Where to put the result, which points into bytes.
  * @return Whether it was long enough to be a frame.
  */
-bool mad_read_ethernet(const uint8_t *bytes, size_t size,
-                       mad_ethernet_frame *frame);
+[[nodiscard]] bool mad_read_ethernet(const uint8_t *bytes, size_t size,
+                                     mad_ethernet_frame *frame);
 
 /**
  * Reads a control header, whatever its version.
@@ -349,8 +350,8 @@ bool mad_read_ethernet(const uint8_t *bytes, size_t size,
  * @return Whether the payload holds a header and everything its LENGTH
  * promises.
  */
-bool mad_read_control_header(const uint8_t *payload, size_t size,
-                             mad_control_header *header);
+[[nodiscard]] bool mad_read_control_header(const uint8_t *payload, size_t size,
+                                           mad_control_header *header);
 
 /**
  * Reads the start of a BRIDGE or COORDINATOR message, whatever its version.
@@ -360,7 +361,8 @@ bool mad_read_control_header(const uint8_t *payload, size_t size,
  * @param sender Where to put the result.
  * @return Whether the body was long enough.
  */
-bool mad_read_sender(const uint8_t *body, size_t size, mad_sender *sender);
+[[nodiscard]] bool mad_read_sender(const uint8_t *body, size_t size,
+                                   mad_sender *sender);
 
 /**
  * Reads a whole BRIDGE message of this library's own version.
@@ -370,8 +372,8 @@ bool mad_read_sender(const uint8_t *body, size_t size, mad_sender *sender);
  * @param message Where to put the result.
  * @return Whether size is right for a BRIDGE message.
  */
-bool mad_read_bridge_message(const uint8_t *body, size_t size,
-                             mad_bridge_message *message);
+[[nodiscard]] bool mad_read_bridge_message(const uint8_t *body, size_t size,
+                                           mad_bridge_message *message);
 
 /**
  * Writes a whole Ethernet frame that sends a BRIDGE message to every
@@ -392,8 +394,9 @@ size_t mad_write_bridge_frame(const mad_bridge_message *message,
  * @param message Where to put the result.
  * @return Whether size is right for a COORDINATOR message.
  */
-bool mad_read_coordinator_message(const uint8_t *body, size_t size,
-                                  mad_coordinator_message *message);
+[[nodiscard]] bool
+mad_read_coordinator_message(const uint8_t *body, size_t size,
+                             mad_coordinator_message *message);
 
 /**
  * Writes a whole Ethernet frame that sends a COORDINATOR message to every

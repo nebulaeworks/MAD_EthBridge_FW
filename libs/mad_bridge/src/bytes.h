@@ -1,11 +1,40 @@
 /**
  * @file
- * Reading and writing big-endian numbers.
+ * Reading and writing big-endian numbers, and copying bytes.
  */
 
 #pragma once
 
+#include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+
+/**
+ * Copies bytes to where there is only room for so many. The two places may
+ * overlap.
+ *
+ * @internal
+ * Sanitizers don't notice a copy that runs into the next field of the same
+ * struct, so this is for every copy whose size varies. Not having room is a
+ * mistake in this library: it stops a build that has assert(), such as the
+ * tests, and any other build leaves the bytes out.
+ *
+ * @param to Where to copy them.
+ * @param room How many bytes fit there.
+ * @param from The bytes.
+ * @param size How many there are.
+ * @return Whether they fitted.
+ */
+[[nodiscard]] static inline bool mad_copy(uint8_t *to, size_t room,
+                                          const uint8_t *from, size_t size) {
+    assert(size <= room);
+    if (size > room) {
+        return false;
+    }
+    memmove(to, from, size);
+    return true;
+}
 
 /**
  * Writes a 16-bit number.

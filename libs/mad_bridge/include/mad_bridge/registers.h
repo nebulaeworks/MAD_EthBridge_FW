@@ -6,11 +6,13 @@
 
 #pragma once
 
+#include <stdint.h>
+
 /** Registers in the block that holds a card's identity and STATUS. */
-#define MAD_COMMON_REGISTERS 16
+constexpr uint8_t MAD_COMMON_REGISTERS = 16;
 
 /** The contract major version this library supports. */
-#define MAD_CONTRACT_MAJOR 2
+constexpr uint16_t MAD_CONTRACT_MAJOR = 2;
 
 /** Builds a register's version number from its three parts. */
 #define MAD_VERSION_CODE(major, minor, patch)                                  \
@@ -19,7 +21,7 @@
 /**
  * Addresses of the common registers.
  */
-typedef enum mad_register {
+typedef enum mad_register : uint8_t {
     /** Card type. */
     MAD_REG_ID = 0x00,
 
@@ -78,7 +80,7 @@ typedef enum mad_register {
 /**
  * Bits of STATUS.
  */
-typedef enum mad_status_bit {
+typedef enum mad_status_bit : uint16_t {
     /** Able to process audio once it has clocks. */
     MAD_STATUS_READY = 1 << 0,
 
@@ -101,7 +103,7 @@ typedef enum mad_status_bit {
 /**
  * Bits of CONTROL.
  */
-typedef enum mad_control_bit {
+typedef enum mad_control_bit : uint16_t {
     /** Process audio. */
     MAD_CONTROL_ENABLE = 1 << 0,
 
@@ -118,7 +120,7 @@ typedef enum mad_control_bit {
 /**
  * Bits of CAPS that change how a card is treated.
  */
-typedef enum mad_cap_bit {
+typedef enum mad_cap_bit : uint16_t {
     /** Produces a stream. */
     MAD_CAP_AUDIO_SOURCE = 1 << 0,
 
@@ -135,7 +137,7 @@ typedef enum mad_cap_bit {
 /**
  * Bits of INT_FLAGS and INT_ENABLE.
  */
-typedef enum mad_interrupt_bit {
+typedef enum mad_interrupt_bit : uint16_t {
     /** Became READY. */
     MAD_INT_READY = 1 << 0,
 
@@ -156,7 +158,7 @@ typedef enum mad_interrupt_bit {
  * Bits of RATES. The specification numbers the 44.1 kHz family from bit 0
  * and the 48 kHz family from bit 4.
  */
-typedef enum mad_rate_bit {
+typedef enum mad_rate_bit : uint16_t {
     /** 44.1 kHz. */
     MAD_RATE_44100 = 1 << 0,
 
@@ -185,7 +187,7 @@ typedef enum mad_rate_bit {
 /**
  * Reasons for a card fault.
  */
-typedef enum mad_fault {
+typedef enum mad_fault : uint8_t {
     /** The card does not answer. */
     MAD_FAULT_NO_ANSWER = 1,
 

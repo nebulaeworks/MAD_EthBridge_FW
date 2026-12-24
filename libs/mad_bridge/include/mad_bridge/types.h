@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 /** Bytes in a bridge ID. */
-#define MAD_BRIDGE_ID_SIZE 6
+constexpr size_t MAD_BRIDGE_ID_SIZE = 6;
 
 /**
  * A bridge ID, which is the bridge's Ethernet MAC address. All zeros means
@@ -34,7 +34,7 @@ typedef struct mad_bridge_id {
  * @param b The second ID.
  * @return Negative if a is lower, positive if b is, 0 if they are equal.
  */
-int mad_bridge_id_compare(mad_bridge_id a, mad_bridge_id b);
+[[nodiscard]] int mad_bridge_id_compare(mad_bridge_id a, mad_bridge_id b);
 
 /**
  * Whether an ID is the all-zero one that means no bridge.
@@ -42,7 +42,7 @@ int mad_bridge_id_compare(mad_bridge_id a, mad_bridge_id b);
  * @param id The ID to check.
  * @return Whether it names no bridge.
  */
-bool mad_bridge_id_is_none(mad_bridge_id id);
+[[nodiscard]] bool mad_bridge_id_is_none(mad_bridge_id id);
 
 /**
  * A moment on this bridge's own clock, which never jumps or goes back. It
@@ -54,7 +54,7 @@ typedef struct mad_instant {
 } mad_instant;
 
 /** An instant that never comes. */
-#define MAD_NEVER UINT64_MAX
+constexpr uint64_t MAD_NEVER = UINT64_MAX;
 
 /**
  * The instant a given time after another.
@@ -63,7 +63,7 @@ typedef struct mad_instant {
  * @param ns How much later, in nanoseconds.
  * @return The later instant.
  */
-mad_instant mad_instant_after(mad_instant from, uint64_t ns);
+[[nodiscard]] mad_instant mad_instant_after(mad_instant from, uint64_t ns);
 
 /**
  * Whether an instant has come. MAD_NEVER never has.
@@ -72,7 +72,7 @@ mad_instant mad_instant_after(mad_instant from, uint64_t ns);
  * @param now The current time.
  * @return Whether due is now or earlier.
  */
-bool mad_instant_reached(mad_instant due, mad_instant now);
+[[nodiscard]] bool mad_instant_reached(mad_instant due, mad_instant now);
 
 /**
  * The earlier of two instants.
@@ -81,7 +81,7 @@ bool mad_instant_reached(mad_instant due, mad_instant now);
  * @param b The second instant.
  * @return Whichever comes first.
  */
-mad_instant mad_instant_earlier(mad_instant a, mad_instant b);
+[[nodiscard]] mad_instant mad_instant_earlier(mad_instant a, mad_instant b);
 
 /**
  * A moment in PTP time, which all synchronised bridges share. It can jump
@@ -102,7 +102,7 @@ typedef struct mad_handle {
 } mad_handle;
 
 /** The handle that stands for the Host, so no card can have it. */
-#define MAD_HOST_HANDLE 0x0008
+constexpr uint16_t MAD_HOST_HANDLE = 0x0008;
 
 #ifdef __cplusplus
 }

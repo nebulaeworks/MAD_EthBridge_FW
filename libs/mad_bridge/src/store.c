@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "bytes.h"
+
 /**
  *
  */
@@ -37,12 +39,11 @@ bool mad_store_take_part(mad_store *store, const mad_state_part *part,
         assembly->arrived = 0;
         memset(assembly->sizes, 0, sizeof assembly->sizes);
     }
-    if (assembly->sizes[part->part] == 0) {
+    uint8_t *at = assembly->bytes + (size_t)part->part * MAD_STATE_PART_SIZE;
+    if (assembly->sizes[part->part] == 0 &&
+        mad_copy(at, MAD_STATE_PART_SIZE, part->data, part->size)) {
         assembly->sizes[part->part] = (uint16_t)part->size;
         assembly->arrived++;
-        uint8_t *at =
-            assembly->bytes + (size_t)part->part * MAD_STATE_PART_SIZE;
-        memcpy(at, part->data, part->size);
     }
     return assembly->arrived == assembly->parts;
 }
@@ -54,14 +55,16 @@ bool mad_store_take_part(mad_store *store, const mad_state_part *part,
  */
 bool mad_store_finish(mad_store *store) {
     mad_assembly *assembly = &store->assembly;
+    assembly->active = false;
     size_t size = 0;
     for (size_t part = 0; part < assembly->parts; ++part) {
-        memmove(assembly->bytes + size,
-                assembly->bytes + part * MAD_STATE_PART_SIZE,
-                assembly->sizes[part]);
+        const uint8_t *from = assembly->bytes + part * MAD_STATE_PART_SIZE;
+        if (!mad_copy(assembly->bytes + size, sizeof assembly->bytes - size,
+                      from, assembly->sizes[part])) {
+            return false;
+        }
         size += assembly->sizes[part];
     }
-    assembly->active = false;
 
     if ((mad_state_data_is_new(assembly->bytes, size) &&
          mad_store_is_established(store)) ||

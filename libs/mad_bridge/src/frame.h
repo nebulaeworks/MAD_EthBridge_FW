@@ -62,10 +62,10 @@ void mad_put_id(uint8_t *at, mad_bridge_id id);
  * @param at Where to read it.
  * @return The ID.
  */
-mad_bridge_id mad_get_id(const uint8_t *at);
+[[nodiscard]] mad_bridge_id mad_get_id(const uint8_t *at);
 
 /** Bytes in a state version. */
-#define MAD_VERSION_SIZE 16
+constexpr size_t MAD_VERSION_SIZE = 16;
 
 /**
  * Writes a state version, which takes MAD_VERSION_SIZE bytes.
@@ -81,10 +81,10 @@ void mad_put_version(uint8_t *at, const mad_state_version *version);
  * @param at Where to read it.
  * @return The version.
  */
-mad_state_version mad_get_version(const uint8_t *at);
+[[nodiscard]] mad_state_version mad_get_version(const uint8_t *at);
 
 /** Bytes in the declared values. */
-#define MAD_DECLARED_SIZE 24
+constexpr size_t MAD_DECLARED_SIZE = 24;
 
 /**
  * Writes the declared values: the card's identity, then the bridge's

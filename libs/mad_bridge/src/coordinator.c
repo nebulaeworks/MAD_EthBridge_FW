@@ -5,40 +5,40 @@
 #include "time_units.h"
 
 /** How often the coordinator announces itself. */
-#define ANNOUNCE_INTERVAL (250 * MAD_MS)
+static constexpr uint64_t ANNOUNCE_INTERVAL = 250 * MAD_MS;
 
 /** How often it looks at whether the shared state has to change. Whatever
  * happens in between goes into one change. */
-#define REVIEW_INTERVAL (50 * MAD_MS)
+static constexpr uint64_t REVIEW_INTERVAL = 50 * MAD_MS;
 
 /** How far ahead a change applies. */
-#define APPLY_DELAY (200 * MAD_MS)
+static constexpr uint64_t APPLY_DELAY = 200 * MAD_MS;
 
 /** The furthest ahead that a change may apply. */
-#define APPLY_DELAY_MAX (500 * MAD_MS)
+static constexpr uint64_t APPLY_DELAY_MAX = 500 * MAD_MS;
 
 /** How many times each change is sent. */
-#define ROUNDS 3
+static constexpr uint8_t ROUNDS = 3;
 
 /** Time between the starts of two rounds. The last one ends well before the
  * change applies, even if the state is as large as it can be. */
-#define ROUND_INTERVAL (60 * MAD_MS)
+static constexpr uint64_t ROUND_INTERVAL = 60 * MAD_MS;
 
 /** Time between the parts of a message. */
-#define PART_INTERVAL (1 * MAD_MS)
+static constexpr uint64_t PART_INTERVAL = 1 * MAD_MS;
 
 /** How long no new bridge may appear before startup is complete. */
-#define ARRIVALS_END (3 * MAD_SECOND)
+static constexpr uint64_t ARRIVALS_END = 3 * MAD_SECOND;
 
 /** The longest that startup waits for bridges to synchronise. */
-#define SYNCHRONISE_LIMIT (10 * MAD_SECOND)
+static constexpr uint64_t SYNCHRONISE_LIMIT = 10 * MAD_SECOND;
 
 /** How long a new coordinator waits to hear a bridge that the state lists,
  * before it treats that bridge's card as removed. */
-#define ABSENCE_LIMIT (3 * MAD_SECOND)
+static constexpr uint64_t ABSENCE_LIMIT = 3 * MAD_SECOND;
 
 /** The sample rate of a new state, in units of 100 Hz. */
-#define FIRST_RATE 480
+static constexpr uint16_t FIRST_RATE = 480;
 
 /**
  * Whether one state is to be taken over rather than another: an
@@ -62,23 +62,44 @@ static bool is_better(mad_state_version a, bool a_is_new, mad_state_version b,
  * The peer that holds the best state to take over.
  *
  * @param bridge The bridge.
- * @return The peer, or NULL if none holds a state.
+ * @return The peer, or nullptr if none holds a state.
  */
 static const mad_peer *best_holder(const mad_bridge *bridge) {
-    const mad_peer *best = NULL;
+    const mad_peer *best = nullptr;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
         const mad_peer *peer = &bridge->peers[i];
         if (!mad_peer_counts(peer) ||
             mad_state_version_is_none(peer->message.held)) {
             continue;
         }
-        if (best == NULL ||
+        if (best == nullptr ||
             is_better(peer->message.held, peer->message.sender.state_is_new,
                       best->message.held, best->message.sender.state_is_new)) {
             best = peer;
         }
     }
     return best;
+}
+
+/**
+ * The peer whose state is to replace the coordinator's own.
+ *
+ * @param bridge The coordinator.
+ * @return The peer, or nullptr if the coordinator is to keep its own.
+ */
+static const mad_peer *find_replacement(const mad_bridge *bridge) {
+    const mad_peer *best = bridge->link_up ? best_holder(bridge) : nullptr;
+    if (best == nullptr) {
+        return nullptr;
+    }
+    const mad_state *held = mad_store_held(&bridge->store);
+    const bool best_is_new = best->message.sender.state_is_new;
+    const bool must_replace_new =
+        !mad_store_is_established(&bridge->store) && !best_is_new;
+    const bool found_better =
+        bridge->coordination.coordinator.adopting &&
+        is_better(best->message.held, best_is_new, held->version, held->is_new);
+    return must_replace_new || found_better ? best : nullptr;
 }
 
 /**
@@ -111,7 +132,7 @@ static bool is_outranked(const mad_bridge *bridge, mad_state_version own) {
  *
  * @param state The state.
  * @param bridge The card's bridge.
- * @return The entry, or NULL if there is none.
+ * @return The entry, or nullptr if there is none.
  */
 static mad_state_card *find_entry(mad_state *state, mad_bridge_id bridge) {
     for (size_t i = 0; i < state->card_count; ++i) {
@@ -119,7 +140,7 @@ static mad_state_card *find_entry(mad_state *state, mad_bridge_id bridge) {
             return &state->cards[i];
         }
     }
-    return NULL;
+    return nullptr;
 }
 
 /**
@@ -146,11 +167,11 @@ static mad_handle free_handle(const mad_state *state) {
  *
  * @param state The state.
  * @param bridge The card's bridge.
- * @return The entry, or NULL if there is no room.
+ * @return The entry, or nullptr if there is no room.
  */
 static mad_state_card *add_entry(mad_state *state, mad_bridge_id bridge) {
     if (state->card_count == MAD_CARDS_MAX) {
-        return NULL;
+        return nullptr;
     }
     const mad_handle handle = free_handle(state);
     size_t at = state->card_count;
@@ -214,15 +235,15 @@ static bool mark_absent(mad_state_card *entry) {
 static bool update_card(mad_state *state, const mad_bridge_message *message) {
     mad_state_card *entry = find_entry(state, message->sender.id);
     if (!message->sender.has_card) {
-        return entry != NULL && mark_absent(entry);
+        return entry != nullptr && mark_absent(entry);
     }
     const bool identified = message->card.contract != 0;
-    if (entry == NULL) {
+    if (entry == nullptr) {
         if (!identified && message->faults == 0) {
             return false;
         }
         entry = add_entry(state, message->sender.id);
-        if (entry == NULL) {
+        if (entry == nullptr) {
             return false;
         }
     }
@@ -278,7 +299,7 @@ static bool update_cards(const mad_bridge *bridge, mad_instant now,
         mad_state_card *entry = &state->cards[i];
         const mad_peer *peer = mad_bridge_find_peer(bridge, entry->bridge);
         if (!mad_same_bridge(entry->bridge, bridge->config.id) &&
-            (peer == NULL || !peer->present)) {
+            (peer == nullptr || !peer->present)) {
             changed |= mark_absent(entry);
         }
     }
@@ -300,7 +321,7 @@ static bool has_settled(const mad_state *state,
     }
     const mad_state_card *entry =
         mad_state_find_card(state, message->sender.id);
-    return entry != NULL && (entry->ready || entry->faults != 0);
+    return entry != nullptr && (entry->ready || entry->faults != 0);
 }
 
 /**
@@ -353,7 +374,11 @@ static void publish(mad_bridge *bridge, mad_instant now, mad_state *state) {
     mad_store *store = &bridge->store;
 
     if (coordinator->new_generation) {
-        state->version.generation = ++coordination->highest_generation;
+        // After the highest number comes 0, which means that there is no state.
+        if (coordination->highest_generation < UINT32_MAX) {
+            ++coordination->highest_generation;
+        }
+        state->version.generation = coordination->highest_generation;
         state->version.change = 1;
         state->version.coordinator = bridge->config.id;
         coordinator->new_generation = false;
@@ -396,7 +421,7 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
  *
  */
 void mad_coordinator_stop(mad_bridge *bridge) {
-    const mad_bridge_id none = {{0}};
+    const mad_bridge_id none = {};
     mad_exchange_cancel(bridge);
     bridge->coordination.follows = none;
     bridge->coordination.coordinator.rounds = 0;
@@ -421,7 +446,7 @@ void mad_coordinator_change_link(mad_bridge *bridge, mad_instant now) {
  *
  */
 mad_coordinator_message mad_coordinator_describe(const mad_bridge *bridge) {
-    mad_coordinator_message message = {0};
+    mad_coordinator_message message = {};
     message.sender = mad_bridge_describe(bridge).sender;
     message.held = mad_store_held(&bridge->store)->version;
     message.followers = 1;
@@ -450,7 +475,7 @@ void mad_coordinator_adopted(mad_bridge *bridge, mad_instant now,
         return;
     }
     mad_peer *peer = mad_peers_find(bridge, target);
-    if (peer != NULL) {
+    if (peer != nullptr) {
         memset(&peer->message.held, 0, sizeof peer->message.held);
     }
 }
@@ -468,24 +493,16 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     }
     coordinator->review_due = mad_instant_after(now, REVIEW_INTERVAL);
 
-    const mad_state *held = mad_store_held(store);
-    const mad_peer *best = bridge->link_up ? best_holder(bridge) : NULL;
-    const bool must_replace_new = !mad_store_is_established(store) &&
-                                  best != NULL &&
-                                  !best->message.sender.state_is_new;
-    if (best != NULL &&
-        (must_replace_new ||
-         (coordinator->adopting &&
-          is_better(best->message.held, best->message.sender.state_is_new,
-                    held->version, held->is_new)))) {
-        coordinator->adopting = true;
-        mad_exchange_ask(bridge, now, best->id);
+    const mad_peer *replacement = find_replacement(bridge);
+    coordinator->adopting = replacement != nullptr;
+    if (replacement != nullptr) {
+        mad_exchange_ask(bridge, now, replacement->id);
         return;
     }
-    coordinator->adopting = false;
 
-    const bool has_none = mad_state_version_is_none(held->version);
-    if (has_none || is_outranked(bridge, held->version)) {
+    const mad_state_version held = mad_store_held(store)->version;
+    const bool has_none = mad_state_version_is_none(held);
+    if (has_none || is_outranked(bridge, held)) {
         coordinator->new_generation = true;
     }
     if (store->next_waiting && !coordinator->new_generation) {

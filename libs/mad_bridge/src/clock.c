@@ -3,11 +3,11 @@
 #include "time_units.h"
 
 /** A bridge that hears no other for this long is not synchronised. */
-#define SILENCE_LIMIT (1 * MAD_SECOND)
+static constexpr uint64_t SILENCE_LIMIT = 1 * MAD_SECOND;
 
 /** How long a bridge that is not synchronised waits for a synchronised one
  * before it may act as clock master. */
-#define MASTER_WAIT (3 * MAD_SECOND)
+static constexpr uint64_t MASTER_WAIT = 3 * MAD_SECOND;
 
 /**
  *

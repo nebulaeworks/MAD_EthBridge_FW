@@ -6,19 +6,19 @@
 #include "frame.h"
 
 /** Bytes in the system values, which come first. */
-#define SYSTEM_SIZE 16
+static constexpr size_t SYSTEM_SIZE = 16;
 
 /** Bytes in a card entry. */
-#define CARD_SIZE 40
+static constexpr size_t CARD_SIZE = 40;
 
 /** Bytes in a route entry. */
-#define ROUTE_SIZE 12
+static constexpr size_t ROUTE_SIZE = 12;
 
 /** Bytes in a settings entry. */
-#define SETTINGS_SIZE 72
+static constexpr size_t SETTINGS_SIZE = 72;
 
 /** Bytes before the data in a STATE message. */
-#define PART_HEADER_SIZE 28
+static constexpr size_t PART_HEADER_SIZE = 28;
 
 /** Bits of the SYSTEM_FLAGS field. */
 enum system_flag {
@@ -343,7 +343,7 @@ const mad_state_card *mad_state_find_card(const mad_state *state,
             return &state->cards[i];
         }
     }
-    return NULL;
+    return nullptr;
 }
 
 /**

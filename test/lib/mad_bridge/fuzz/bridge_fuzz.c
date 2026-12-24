@@ -1,0 +1,871 @@
+/**
+ * @file
+ * @test
+ * Two bridges on a network where anything can happen. The fuzzer chooses
+ * what does, looking for something that makes a bridge misuse memory, send
+ * memory that was never written, or never finish. Each bridge must also be
+ * able to read whatever the other sends, and once the network works again they
+ * must agree on a coordinator and on the shared state.
+ *
+ * This is C, like the library, because MemorySanitizer needs everything that
+ * runs to be compiled with it, and the C++ standard library is not.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "mad_bridge/mad_bridge.h"
+
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#include <sanitizer/msan_interface.h>
+/** Whether MemorySanitizer is watching. */
+#define CHECKS_INITIALIZED 1
+#endif
+#endif
+
+/**
+ * @defgroup mad_bridge_test_fuzz Fuzz tests
+ * @ingroup mad_bridge_test
+ * Fuzz tests: each looks for input that makes the C library go wrong.
+ * @{
+ */
+
+/** How many bridges there are. */
+static constexpr size_t BRIDGES = 2;
+
+/** The largest Ethernet frame, without its checksum. The protocol's own frames
+ * are smaller, but others can send this much. */
+static constexpr size_t FRAME_MAX = 1514;
+
+/** Bytes in a state's system values, and in each of its entries. */
+static constexpr size_t SYSTEM_SIZE = 16;
+static constexpr size_t CARD_SIZE = 40;
+static constexpr size_t ROUTE_SIZE = 12;
+static constexpr size_t SETTINGS_SIZE = 72;
+
+/** Bytes before the data in a STATE message. */
+static constexpr size_t PART_HEADER_SIZE = 28;
+
+/** Frames that can be on their way at once. Any more are lost. */
+static constexpr size_t QUEUE_SIZE = 32;
+
+/** More actions than this, all at the same time, never end. */
+static constexpr int ACTIONS_MAX = 10000;
+
+/** The most bytes of a state that fit in a frame of FRAME_MAX. */
+static constexpr size_t PART_SIZE_MAX = FRAME_MAX - MAD_ETHERNET_HEADER_SIZE -
+                                        MAD_CONTROL_HEADER_SIZE -
+                                        PART_HEADER_SIZE;
+
+/** How long the bridges have to agree once the network works again. The slowest
+ * thing they wait for is each other's clocks, for 10 seconds. */
+static constexpr uint64_t TIME_TO_AGREE = 20'000'000'000;
+
+/** How long the bridges take to choose a coordinator when they start. */
+static constexpr uint64_t TIME_TO_MEET = 4'000'000'000;
+
+/** One microsecond, in nanoseconds. */
+static constexpr uint64_t US = 1000;
+
+/** One second, in nanoseconds. */
+static constexpr uint64_t SECOND = 1000000000;
+
+/**
+ * What the fuzzer can have happen next.
+ */
+enum event {
+    /** A frame arrives that is made of any bytes at all. */
+    EVENT_BYTES,
+
+    /** A frame arrives with a valid header and any body. */
+    EVENT_MESSAGE,
+
+    /** A whole STATE arrives, in parts, with any contents. */
+    EVENT_STATE,
+
+    /** Messages arrive from bridges that are heard this once. */
+    EVENT_STRANGERS,
+
+    /** The last frame that the other bridge sent arrives, damaged. */
+    EVENT_DAMAGED,
+
+    /** Both bridges run for a while, and hear each other. */
+    EVENT_TRAFFIC,
+
+    /** Time passes in one step, with nothing heard. */
+    EVENT_SILENCE,
+
+    /** A cable is plugged in or pulled out. */
+    EVENT_LINK,
+
+    /** A card is plugged in or pulled out. */
+    EVENT_CARD,
+
+    /** The shared time changes. */
+    EVENT_CLOCK,
+
+    /** How many kinds there are. */
+    EVENT_COUNT
+};
+
+/**
+ * What the fuzzer has chosen and has not been used yet.
+ */
+typedef struct fuzz_input {
+    /** The next byte. */
+    const uint8_t *data;
+
+    /** How many there are. */
+    size_t size;
+} fuzz_input;
+
+/**
+ * A frame that a bridge has sent.
+ */
+typedef struct sent_frame {
+    /** Which bridge sent it. */
+    size_t from;
+
+    /** Bytes in it. */
+    size_t size;
+
+    /** The frame. */
+    uint8_t bytes[MAD_CONTROL_FRAME_MAX];
+} sent_frame;
+
+/**
+ * The bridges and what is between them.
+ */
+typedef struct fuzz_network {
+    /** The bridges. */
+    mad_bridge *bridges[BRIDGES];
+
+    /** Whether each has a card. */
+    bool has_card[BRIDGES];
+
+    /** The time, which both bridges' own clocks agree on. */
+    mad_instant now;
+
+    /** What is left of the fuzzer's choices. */
+    fuzz_input input;
+
+    /** The last frame that each bridge sent. */
+    sent_frame last[BRIDGES];
+
+    /** Entries in use in queue. */
+    size_t queued;
+
+    /** Frames that have been sent and not delivered. */
+    sent_frame queue[QUEUE_SIZE];
+} fuzz_network;
+
+/**
+ * Takes the fuzzer's next choice.
+ *
+ * @param input What is left.
+ * @return The choice, or 0 if none is left.
+ */
+static uint8_t take(fuzz_input *input) {
+    if (input->size == 0) {
+        return 0;
+    }
+    --input->size;
+    return *input->data++;
+}
+
+/**
+ * Takes a choice between more than 256 things.
+ *
+ * @param input What is left.
+ * @return The choice.
+ */
+static uint16_t take_u16(fuzz_input *input) {
+    const unsigned high = take(input);
+    return (uint16_t)((high << 8U) | take(input));
+}
+
+/**
+ * Stops the test if something that always holds does not.
+ *
+ * @param holds Whether it does.
+ */
+static void require(bool holds) {
+    if (!holds) {
+        abort();
+    }
+}
+
+/**
+ * Checks that a bridge could read a frame that another has sent.
+ *
+ * @param bytes The frame.
+ * @param size How many bytes it has.
+ */
+static void check_readable(const uint8_t *bytes, size_t size) {
+    mad_ethernet_frame frame;
+    mad_control_header header;
+    require(mad_read_ethernet(bytes, size, &frame));
+    require(frame.ethertype == MAD_ETHERTYPE);
+    require(
+        mad_read_control_header(frame.payload, frame.payload_size, &header));
+    require(header.version == MAD_PROTOCOL_VERSION);
+
+    const uint8_t *body = frame.payload + MAD_CONTROL_HEADER_SIZE;
+    if (header.message == MAD_MESSAGE_BRIDGE) {
+        mad_bridge_message message;
+        require(mad_read_bridge_message(body, header.length, &message));
+    } else if (header.message == MAD_MESSAGE_COORDINATOR) {
+        mad_coordinator_message message;
+        require(mad_read_coordinator_message(body, header.length, &message));
+    } else if (header.length > 0) {
+        mad_state_part part;
+        require(mad_read_state_part(body, header.length, &part));
+    }
+}
+
+/**
+ * Checks that two entries for a card are the same.
+ *
+ * @internal
+ * Not with mad_state_card_equal(), which compares what would be sent, and so
+ * misses anything that is never sent.
+ *
+ * @param a One of them.
+ * @param b The other.
+ */
+static void check_same_card(const mad_state_card *a, const mad_state_card *b) {
+    require(mad_bridge_id_compare(a->bridge, b->bridge) == 0);
+    require(a->handle.value == b->handle.value);
+    require(a->faults == b->faults && a->restarts == b->restarts);
+    require(a->present == b->present && a->ready == b->ready);
+    require(a->size_request == b->size_request);
+    require(a->size_in_use == b->size_in_use);
+
+    const mad_card_identity *card = &a->card;
+    require(card->id == b->card.id && card->contract == b->card.contract);
+    require(card->caps == b->card.caps && card->rates == b->card.rates);
+    require(card->input_count == b->card.input_count);
+
+    const mad_bridge_abilities *can = &a->abilities;
+    const mad_bridge_abilities *other = &b->abilities;
+    require(can->rates == other->rates && can->inputs == other->inputs);
+    require(can->safe_size == other->safe_size);
+    require(can->min_size == other->min_size);
+    require(can->receive_frames == other->receive_frames);
+    require(can->send_time_us == other->send_time_us);
+    require(can->receive_time_us == other->receive_time_us);
+    require(can->max_delay_us == other->max_delay_us);
+    require(can->hot_plug == other->hot_plug);
+    require(can->aux_power == other->aux_power);
+}
+
+/**
+ * Checks that two routes are the same.
+ *
+ * @param a One of them.
+ * @param b The other.
+ */
+static void check_same_route(const mad_state_route *a,
+                             const mad_state_route *b) {
+    require(a->dest.value == b->dest.value && a->input == b->input);
+    require(a->source.value == b->source.value);
+    require(a->align_group == b->align_group && a->refused == b->refused);
+    require(a->delay_request_us == b->delay_request_us && a->delay == b->delay);
+}
+
+/**
+ * Checks that the state a bridge holds is the same after it has been sent.
+ *
+ * @param bridge The bridge.
+ */
+static void check_state_survives(const mad_bridge *bridge) {
+    const mad_state *held = mad_store_held(&bridge->store);
+    if (mad_state_version_is_none(held->version)) {
+        return;
+    }
+    mad_store *other = calloc(1, sizeof *other);
+    require(other != nullptr);
+    const mad_state_envelope envelope = {.from = bridge->config.id};
+    bool complete = false;
+    for (uint8_t i = 0; i < mad_state_part_count(held); ++i) {
+        uint8_t bytes[MAD_CONTROL_FRAME_MAX];
+        const size_t size = mad_write_state_frame(held, i, &envelope, bytes);
+        const size_t headers =
+            MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE;
+        mad_state_part part;
+        require(mad_read_state_part(bytes + headers, size - headers, &part));
+        complete = mad_store_take_part(other, &part, 0);
+    }
+    require(complete && mad_store_finish(other));
+
+    const mad_state *arrived = &other->next;
+    require(mad_state_version_equal(arrived->version, held->version));
+    require(arrived->apply_at.ns == held->apply_at.ns);
+    require(arrived->host_status == held->host_status);
+    require(arrived->rate == held->rate);
+    require(arrived->rate_request == held->rate_request);
+    require(arrived->network_time_us == held->network_time_us);
+    require(arrived->on == held->on && arrived->is_new == held->is_new);
+    require(arrived->defaults_apply == held->defaults_apply);
+    require(arrived->card_count == held->card_count &&
+            arrived->route_count == held->route_count);
+    for (size_t i = 0; i < held->card_count; ++i) {
+        check_same_card(&arrived->cards[i], &held->cards[i]);
+    }
+    for (size_t i = 0; i < held->route_count; ++i) {
+        check_same_route(&arrived->routes[i], &held->routes[i]);
+    }
+    free(other);
+}
+
+/**
+ * Checks and keeps a frame that a bridge has sent.
+ *
+ * @param network The network.
+ * @param from Which bridge sent it.
+ * @param action The action that asked for it.
+ */
+static void send(fuzz_network *network, size_t from, const mad_action *action) {
+    if (action->frame_size < MAD_ETHERNET_HEADER_SIZE ||
+        action->frame_size > sizeof action->frame) {
+        abort();
+    }
+#ifdef CHECKS_INITIALIZED
+    __msan_check_mem_is_initialized(action->frame, action->frame_size);
+#endif
+    check_readable(action->frame, action->frame_size);
+    sent_frame *last = &network->last[from];
+    last->from = from;
+    last->size = action->frame_size;
+    memcpy(last->bytes, action->frame, action->frame_size);
+    if (network->queued < QUEUE_SIZE) {
+        network->queue[network->queued++] = *last;
+    }
+}
+
+/**
+ * Has a card answer, or not.
+ *
+ * @internal
+ * There is exactly as much memory as was asked for, so that AddressSanitizer
+ * notices if the bridge reads more.
+ *
+ * @param network The network.
+ * @param at Which bridge asks.
+ * @param count How many registers it reads, or 0 if it writes one.
+ */
+static void answer(fuzz_network *network, size_t at, size_t count) {
+    const bool answered = (take(&network->input) & 1U) != 0;
+    uint16_t *values = nullptr;
+    if (answered && count > 0) {
+        values = malloc(count * sizeof *values);
+        if (values == nullptr) {
+            abort();
+        }
+        for (size_t i = 0; i < count; ++i) {
+            values[i] = take_u16(&network->input);
+        }
+    }
+    mad_bridge_card_done(network->bridges[at], network->now, answered, values);
+    free(values);
+}
+
+/**
+ * Has a bridge do everything that it wants to do now.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ */
+static void run(fuzz_network *network, size_t at) {
+    for (int i = 0; i < ACTIONS_MAX; ++i) {
+        // Not cleared, so that MemorySanitizer notices what is left unset.
+        mad_action action;
+        if (!mad_bridge_poll(network->bridges[at], network->now, &action)) {
+            return;
+        }
+        switch (action.kind) {
+        case MAD_ACTION_SEND_FRAME:
+            send(network, at, &action);
+            break;
+        case MAD_ACTION_CARD_READ:
+            answer(network, at, action.count);
+            break;
+        case MAD_ACTION_CARD_WRITE:
+            answer(network, at, 0);
+            break;
+        case MAD_ACTION_CARD_POWER:
+        case MAD_ACTION_CARD_RESET:
+            break;
+        }
+    }
+    abort();
+}
+
+/**
+ * Delivers a frame.
+ *
+ * @internal
+ * It is copied to memory of exactly its size, so that AddressSanitizer
+ * notices if the bridge reads past its end.
+ *
+ * @param network The network.
+ * @param to Which bridge receives it.
+ * @param bytes The frame.
+ * @param size How many bytes it has.
+ */
+static void deliver(fuzz_network *network, size_t to, const uint8_t *bytes,
+                    size_t size) {
+    uint8_t *copy = malloc(size > 0 ? size : 1);
+    if (copy == nullptr) {
+        abort();
+    }
+    if (size > 0) {
+        memcpy(copy, bytes, size);
+    }
+    mad_bridge_receive(network->bridges[to], network->now, copy, size);
+    free(copy);
+    run(network, to);
+}
+
+/**
+ * Delivers a frame that is made of any bytes at all.
+ *
+ * @param network The network.
+ * @param to Which bridge receives it.
+ */
+static void deliver_bytes(fuzz_network *network, size_t to) {
+    size_t size = take_u16(&network->input) % (FRAME_MAX + 1);
+    if (size > network->input.size) {
+        size = network->input.size;
+    }
+    const uint8_t *bytes = network->input.data;
+    network->input.data += size;
+    network->input.size -= size;
+    deliver(network, to, bytes, size);
+}
+
+/**
+ * What goes in the headers of a frame that the fuzzer makes up.
+ */
+typedef struct made_up_header {
+    /** The end of the sender's bridge ID. */
+    uint8_t from;
+
+    /** The protocol version. */
+    uint8_t version;
+
+    /** The kind of frame, see mad_frame_type. */
+    uint8_t type;
+
+    /** The kind of message, see mad_message. */
+    uint8_t message;
+
+    /** The result, see mad_result. */
+    uint8_t result;
+
+    /** The REQUEST_ID. */
+    uint16_t request_id;
+
+    /** Bytes in the body. */
+    size_t length;
+} made_up_header;
+
+/**
+ * Writes a number, highest byte first.
+ *
+ * @param at Where to write it.
+ * @param value The number.
+ */
+static void put_u16(uint8_t *at, size_t value) {
+    at[0] = (uint8_t)((value >> 8U) & 0xFFU);
+    at[1] = (uint8_t)(value & 0xFFU);
+}
+
+/**
+ * Writes the headers of a frame.
+ *
+ * @param frame Where to write them.
+ * @param header What goes in them.
+ * @return Where the body goes.
+ */
+static uint8_t *put_headers(uint8_t *frame, const made_up_header *header) {
+    const uint8_t addresses[] = {0x03, 0x4D, 0x41, 0x44, 0, 0,
+                                 0x02, 0,    0,    0,    0, header->from};
+    memcpy(frame, addresses, sizeof addresses);
+    put_u16(frame + sizeof addresses, MAD_ETHERTYPE);
+    uint8_t *control = frame + MAD_ETHERNET_HEADER_SIZE;
+    control[0] = header->version;
+    control[1] = header->type;
+    control[2] = header->message;
+    control[3] = header->result;
+    put_u16(control + 4, header->request_id);
+    put_u16(control + 6, header->length);
+    return control + MAD_CONTROL_HEADER_SIZE;
+}
+
+/**
+ * Delivers a frame with a valid header and any body.
+ *
+ * @param network The network.
+ * @param to Which bridge receives it.
+ */
+static void deliver_message(fuzz_network *network, size_t to) {
+    fuzz_input *input = &network->input;
+    const mad_bridge *other = network->bridges[(to + 1) % BRIDGES];
+    const mad_state_request *request =
+        &network->bridges[to]->coordination.request;
+    const uint8_t from = take(input);
+    const uint8_t kind = take(input);
+    made_up_header header = {
+        // Usually from the other bridge, as the rest is mostly ignored.
+        .from = (from & 0x03U) != 0 ? other->config.id.bytes[5]
+                                    : (uint8_t)(from >> 2U),
+        .version = (kind & 0x80U) != 0 ? take(input) : MAD_PROTOCOL_VERSION,
+        .type = (uint8_t)(MAD_FRAME_AUDIO + (kind & 0x03U)),
+        .message = (uint8_t)(MAD_MESSAGE_BRIDGE + ((kind >> 2U) & 0x03U)),
+        .result = (kind & 0x40U) != 0 ? take(input) : MAD_RESULT_SUCCESS,
+        // Replies are only taken if they match what was asked.
+        .request_id = (kind & 0x20U) != 0 ? take_u16(input) : request->id};
+
+    const size_t headers = MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE;
+    header.length = take_u16(input) % (FRAME_MAX - headers + 1);
+    if (header.length > input->size) {
+        header.length = input->size;
+    }
+    uint8_t frame[FRAME_MAX];
+    uint8_t *body = put_headers(frame, &header);
+    for (size_t i = 0; i < header.length; ++i) {
+        body[i] = take(input);
+    }
+    deliver(network, to, frame, headers + header.length);
+}
+
+/**
+ * Delivers a whole STATE, in parts, from the other bridge.
+ *
+ * @internal
+ * All of its parts have to agree with each other, which the fuzzer would
+ * hardly ever come up with by itself.
+ *
+ * @param network The network.
+ * @param to Which bridge receives it, if it would take it.
+ */
+static void deliver_state(fuzz_network *network, size_t to) {
+    fuzz_input *input = &network->input;
+    if (mad_bridge_is_coordinator(network->bridges[to]) &&
+        !network->bridges[to]->coordination.request.active) {
+        // It would ignore the state, but the other bridge may not.
+        to = (to + 1) % BRIDGES;
+    }
+    const mad_bridge *bridge = network->bridges[to];
+    const mad_bridge *other = network->bridges[(to + 1) % BRIDGES];
+
+    const uint8_t how = take(input);
+    const size_t cards = take(input) % (MAD_CARDS_MAX + 2);
+    const size_t routes = take_u16(input) % (MAD_ROUTES_MAX + 2);
+    const size_t settings = take(input) % 100;
+    const size_t size = SYSTEM_SIZE + cards * CARD_SIZE + routes * ROUTE_SIZE +
+                        settings * SETTINGS_SIZE;
+    uint8_t *state = malloc(size);
+    if (state == nullptr) {
+        abort();
+    }
+    memset(state, take(input), size);
+    for (size_t i = 0; i < SYSTEM_SIZE - 6; ++i) {
+        state[i] = take(input);
+    }
+    // Sometimes the numbers don't match what follows.
+    put_u16(state + 10, (how & 0x01U) != 0 ? take_u16(input) : cards);
+    put_u16(state + 12, (how & 0x02U) != 0 ? take_u16(input) : routes);
+    put_u16(state + 14, (how & 0x04U) != 0 ? take_u16(input) : settings);
+
+    // Other bridges may split it differently, and wrongly.
+    const size_t part_size = take(input) % 4 != 0
+                                 ? MAD_STATE_PART_SIZE
+                                 : 100 + take_u16(input) % (PART_SIZE_MAX - 99);
+
+    // Newer than what the bridge holds, or the same.
+    const mad_state_version held = mad_store_held(&bridge->store)->version;
+    const uint32_t generation = held.generation + ((how >> 3U) & 0x03U);
+    const bool reply = bridge->coordination.request.active;
+    const size_t parts = (size + part_size - 1) / part_size;
+    for (size_t part = 0; part < parts; ++part) {
+        const size_t start = part * part_size;
+        const size_t left = size - start;
+        const size_t length = left < part_size ? left : part_size;
+        const made_up_header header = {
+            .from = other->config.id.bytes[5],
+            .version = MAD_PROTOCOL_VERSION,
+            .type = reply ? MAD_FRAME_REPLY : MAD_FRAME_REQUEST,
+            .message = reply ? MAD_MESSAGE_GET_STATE : MAD_MESSAGE_STATE,
+            .request_id = reply ? bridge->coordination.request.id : 0,
+            .length = PART_HEADER_SIZE + length};
+        uint8_t frame[FRAME_MAX];
+        uint8_t *body = put_headers(frame, &header);
+        memset(body, 0, PART_HEADER_SIZE);
+        put_u16(body, generation >> 16U);
+        put_u16(body + 2, generation & 0xFFFFU);
+        body[7] = (uint8_t)(how >> 5U);
+        memcpy(body + 8, other->config.id.bytes, sizeof other->config.id.bytes);
+        body[24] = (uint8_t)part;
+        body[25] = (uint8_t)parts;
+        memcpy(body + PART_HEADER_SIZE, state + start, length);
+        deliver(network, to, frame,
+                (size_t)(body - frame) + PART_HEADER_SIZE + length);
+    }
+    free(state);
+    check_state_survives(bridge);
+}
+
+/**
+ * Delivers proper messages from bridges that are heard this once.
+ *
+ * @param network The network.
+ * @param to Which bridge receives them.
+ */
+static void deliver_strangers(fuzz_network *network, size_t to) {
+    fuzz_input *input = &network->input;
+    const uint8_t how = take(input);
+    const unsigned count = (how & 0x01U) != 0 ? take(input) : 1;
+    const uint8_t first = take(input);
+    const uint32_t number = take(input);
+    const mad_state_version held = {
+        // Close to the lowest number or to the highest.
+        .generation = (how & 0x02U) != 0 ? UINT32_MAX - number : number,
+        .change = take(input),
+        .coordinator = network->bridges[(how >> 2U) % BRIDGES]->config.id};
+
+    for (unsigned i = 0; i < count; ++i) {
+        const mad_sender sender = {
+            .id = {{0x02, 0, 0, 0, 1, (uint8_t)(first + i)}},
+            .has_card = (how & 0x08U) != 0,
+            .startup_complete = (how & 0x10U) != 0,
+            .state_is_new = (how & 0x20U) != 0};
+        uint8_t frame[MAD_CONTROL_FRAME_MAX];
+        size_t size = 0;
+        if ((how & 0x40U) != 0) {
+            const mad_coordinator_message message = {
+                .sender = sender, .held = held, .followers = 2};
+            size = mad_write_coordinator_frame(&message, frame);
+        } else {
+            const mad_bridge_message message = {
+                .sender = sender,
+                .follows = network->bridges[to]->coordination.follows,
+                .held = held};
+            size = mad_write_bridge_frame(&message, frame);
+        }
+        deliver(network, to, frame, size);
+    }
+}
+
+/**
+ * Delivers the last frame that the other bridge sent, after damaging it.
+ *
+ * @param network The network.
+ * @param to Which bridge receives it.
+ */
+static void deliver_damaged(fuzz_network *network, size_t to) {
+    sent_frame frame = network->last[(to + 1) % BRIDGES];
+    if (frame.size == 0) {
+        return;
+    }
+    const uint8_t how = take(&network->input);
+    for (unsigned i = 0; i < (how & 0x07U); ++i) {
+        const size_t at = take_u16(&network->input) % frame.size;
+        frame.bytes[at] = take(&network->input);
+    }
+    if ((how & 0x80U) != 0) {
+        frame.size = take_u16(&network->input) % (frame.size + 1);
+    }
+    deliver(network, to, frame.bytes, frame.size);
+}
+
+/**
+ * Moves time on to when a bridge next has something to do.
+ *
+ * @param network The network.
+ */
+static void wait_for_work(fuzz_network *network) {
+    mad_instant next = {network->now.ns + SECOND};
+    for (size_t i = 0; i < BRIDGES; ++i) {
+        next = mad_instant_earlier(next,
+                                   mad_bridge_next_poll(network->bridges[i]));
+    }
+    const mad_instant soonest = {network->now.ns + US};
+    network->now = next.ns > soonest.ns ? next : soonest;
+}
+
+/**
+ * Runs both bridges until the next thing they do has been done, with every
+ * frame delivered.
+ *
+ * @param network The network.
+ */
+static void take_step(fuzz_network *network) {
+    wait_for_work(network);
+    network->queued = 0;
+    for (size_t i = 0; i < BRIDGES; ++i) {
+        run(network, i);
+    }
+    // Answers are added to the queue while it is being emptied.
+    for (size_t i = 0; i < network->queued; ++i) {
+        const sent_frame frame = network->queue[i];
+        deliver(network, (frame.from + 1) % BRIDGES, frame.bytes, frame.size);
+    }
+}
+
+/**
+ * Has the network work, with nothing going wrong.
+ *
+ * @param network The network.
+ * @param duration How long, in nanoseconds.
+ */
+static void work_normally(fuzz_network *network, uint64_t duration) {
+    const uint64_t end = network->now.ns + duration;
+    for (size_t i = 0; i < BRIDGES; ++i) {
+        mad_bridge_set_link(network->bridges[i], network->now, true);
+    }
+    while (network->now.ns < end) {
+        for (size_t i = 0; i < BRIDGES; ++i) {
+            const mad_shared_time shared = {network->now.ns};
+            mad_bridge_set_clock(network->bridges[i], network->now, shared,
+                                 true);
+        }
+        take_step(network);
+    }
+}
+
+/**
+ * Checks that the bridges agree on a coordinator and on the shared state.
+ *
+ * @param network The network.
+ */
+static void check_agreement(const fuzz_network *network) {
+    const mad_bridge *a = network->bridges[0];
+    const mad_bridge *b = network->bridges[1];
+    require(mad_bridge_is_coordinator(a) != mad_bridge_is_coordinator(b));
+    require(mad_bridge_id_compare(a->coordination.follows,
+                                  b->coordination.follows) == 0);
+    require(mad_state_version_equal(mad_store_held(&a->store)->version,
+                                    mad_store_held(&b->store)->version));
+}
+
+/**
+ * Has the next thing happen.
+ *
+ * @param network The network.
+ */
+static void happen(fuzz_network *network) {
+    fuzz_input *input = &network->input;
+    const uint8_t choice = take(input);
+    const size_t at = (choice >> 7U) % BRIDGES;
+    mad_bridge *bridge = network->bridges[at];
+    switch ((enum event)((choice & 0x7FU) % EVENT_COUNT)) {
+    case EVENT_BYTES:
+        deliver_bytes(network, at);
+        break;
+    case EVENT_MESSAGE:
+        deliver_message(network, at);
+        break;
+    case EVENT_STATE:
+        deliver_state(network, at);
+        break;
+    case EVENT_STRANGERS:
+        deliver_strangers(network, at);
+        break;
+    case EVENT_DAMAGED:
+        deliver_damaged(network, at);
+        break;
+    case EVENT_TRAFFIC:
+        for (unsigned steps = take(input); steps > 0; --steps) {
+            take_step(network);
+        }
+        break;
+    case EVENT_SILENCE:
+        network->now.ns += take_u16(input) * (100 * US);
+        break;
+    case EVENT_LINK:
+        mad_bridge_set_link(bridge, network->now, !bridge->link_up);
+        break;
+    case EVENT_CARD:
+        network->has_card[at] = !network->has_card[at];
+        mad_bridge_set_card_present(bridge, network->now,
+                                    network->has_card[at]);
+        break;
+    case EVENT_CLOCK: {
+        const uint8_t how = take(input);
+        // Usually close to the bridge's own clock, and sometimes far off.
+        const uint64_t offset = (uint64_t)take_u16(input) << (how & 0x3FU);
+        const mad_shared_time shared = {network->now.ns + offset};
+        mad_bridge_set_clock(bridge, network->now, shared, (how & 0x40U) != 0);
+        break;
+    }
+    case EVENT_COUNT:
+        break;
+    }
+    for (size_t i = 0; i < BRIDGES; ++i) {
+        run(network, i);
+    }
+}
+
+/**
+ * Runs one test. libFuzzer calls it over and over.
+ *
+ * @param data What the fuzzer has chosen.
+ * @param size How many bytes there are.
+ * @return 0, as libFuzzer asks.
+ */
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
+/**
+ *
+ */
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    fuzz_network *network = calloc(1, sizeof *network);
+    if (network == nullptr) {
+        abort();
+    }
+    network->input = (fuzz_input){data, size};
+    network->now.ns = SECOND;
+    for (size_t i = 0; i < BRIDGES; ++i) {
+        // Not cleared, so that MemorySanitizer notices what is left unset.
+        network->bridges[i] = malloc(sizeof *network->bridges[i]);
+        if (network->bridges[i] == nullptr) {
+            abort();
+        }
+        const mad_bridge_config config = {
+            .id = {{0x02, 0, 0, 0, 0, (uint8_t)(i + 1)}},
+            .seed = i,
+            .abilities = {.rates = MAD_RATE_48000, .inputs = 2}};
+        mad_bridge_start(network->bridges[i], network->now, &config);
+        mad_bridge_set_link(network->bridges[i], network->now, true);
+    }
+
+    const uint8_t how = take(&network->input);
+    if ((how & 0x01U) != 0) {
+        // They meet first, and choose a coordinator.
+        work_normally(network, TIME_TO_MEET);
+    }
+    while (network->input.size > 0) {
+        happen(network);
+    }
+    for (size_t i = 0; i < BRIDGES; ++i) {
+        check_state_survives(network->bridges[i]);
+    }
+    if ((how & 0x06U) == 0) {
+        // Most of the time would go into this, so not every test does it.
+        work_normally(network, TIME_TO_AGREE);
+        check_agreement(network);
+    }
+
+    for (size_t i = 0; i < BRIDGES; ++i) {
+        free(network->bridges[i]);
+    }
+    free(network);
+    return 0;
+}
+
+/** @} */

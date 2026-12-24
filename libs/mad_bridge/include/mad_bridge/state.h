@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -18,26 +17,26 @@ extern "C" {
 #endif
 
 /** Cards that a state can list, including absent ones. */
-#define MAD_CARDS_MAX 64
+constexpr size_t MAD_CARDS_MAX = 64;
 
 /** Routes that a state can hold. Enough for 16 cards with 15 inputs. */
-#define MAD_ROUTES_MAX 256
+constexpr size_t MAD_ROUTES_MAX = 256;
 
 /** Bytes of a state that fit in one frame. */
-#define MAD_STATE_PART_SIZE 458
+constexpr size_t MAD_STATE_PART_SIZE = 458;
 
 /** Bytes in the largest state, with settings entries for every card. */
-#define MAD_STATE_BYTES_MAX                                                    \
-    (16 + 40 * MAD_CARDS_MAX + 12 * MAD_ROUTES_MAX + 72 * MAD_CARDS_MAX)
+constexpr size_t MAD_STATE_BYTES_MAX =
+    16 + 40 * MAD_CARDS_MAX + 12 * MAD_ROUTES_MAX + 72 * MAD_CARDS_MAX;
 
 /** Parts in the largest state. */
-#define MAD_STATE_PARTS_MAX                                                    \
-    ((MAD_STATE_BYTES_MAX + MAD_STATE_PART_SIZE - 1) / MAD_STATE_PART_SIZE)
+constexpr size_t MAD_STATE_PARTS_MAX =
+    (MAD_STATE_BYTES_MAX + MAD_STATE_PART_SIZE - 1) / MAD_STATE_PART_SIZE;
 
 /**
  * Bits of HOST_STATUS that the shared state uses so far.
  */
-typedef enum mad_host_status_bit {
+typedef enum mad_host_status_bit : uint16_t {
     /** Startup is complete. */
     MAD_HOST_STARTUP_COMPLETE = 1 << 5,
 
@@ -195,7 +194,7 @@ typedef struct mad_state_envelope {
  * @param state The state.
  * @return The number of parts, at least 1.
  */
-uint8_t mad_state_part_count(const mad_state *state);
+[[nodiscard]] uint8_t mad_state_part_count(const mad_state *state);
 
 /**
  * Writes a whole Ethernet frame that holds one part of a state.
@@ -228,8 +227,8 @@ size_t mad_write_no_state_frame(const mad_state_envelope *envelope,
  * @param part Where to put the result, which points into body.
  * @return Whether it is a possible part of a state.
  */
-bool mad_read_state_part(const uint8_t *body, size_t size,
-                         mad_state_part *part);
+[[nodiscard]] bool mad_read_state_part(const uint8_t *body, size_t size,
+                                       mad_state_part *part);
 
 /**
  * Reads a state from the data of all its parts, joined in order.
@@ -240,7 +239,8 @@ bool mad_read_state_part(const uint8_t *body, size_t size,
  * they are. Nothing changes if the data cannot be read.
  * @return Whether the data is a state that this library has room for.
  */
-bool mad_read_state(const uint8_t *data, size_t size, mad_state *state);
+[[nodiscard]] bool mad_read_state(const uint8_t *data, size_t size,
+                                  mad_state *state);
 
 /**
  * Whether the data of a state says that it is new, without reading the
@@ -250,17 +250,17 @@ bool mad_read_state(const uint8_t *data, size_t size, mad_state *state);
  * @param size How many bytes it has.
  * @return Whether the state is new.
  */
-bool mad_state_data_is_new(const uint8_t *data, size_t size);
+[[nodiscard]] bool mad_state_data_is_new(const uint8_t *data, size_t size);
 
 /**
  * Looks up the card on a bridge.
  *
  * @param state The state.
  * @param bridge The bridge.
- * @return The card's entry, or NULL if the bridge has none.
+ * @return The card's entry, or nullptr if the bridge has none.
  */
-const mad_state_card *mad_state_find_card(const mad_state *state,
-                                          mad_bridge_id bridge);
+[[nodiscard]] const mad_state_card *mad_state_find_card(const mad_state *state,
+                                                        mad_bridge_id bridge);
 
 /**
  * Whether two card entries say the same.
@@ -269,7 +269,8 @@ const mad_state_card *mad_state_find_card(const mad_state *state,
  * @param b The second entry.
  * @return Whether they are equal.
  */
-bool mad_state_card_equal(const mad_state_card *a, const mad_state_card *b);
+[[nodiscard]] bool mad_state_card_equal(const mad_state_card *a,
+                                        const mad_state_card *b);
 
 #ifdef __cplusplus
 }

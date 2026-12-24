@@ -10,7 +10,6 @@
 
 #pragma once
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -27,9 +26,9 @@
 extern "C" {
 #endif
 
-/** Other bridges that one bridge can keep track of. Any more are
- * ignored. */
-#define MAD_PEERS_MAX 64
+/** Other bridges that one bridge can keep track of. Any more are ignored
+ * until one of them has gone. */
+constexpr size_t MAD_PEERS_MAX = 64;
 
 /**
  * What a bridge needs to know before it starts.
@@ -113,7 +112,8 @@ typedef struct mad_bridge {
     /** Entries in use in peers. */
     size_t peer_count;
 
-    /** Every bridge it has heard since it started, in that order. */
+    /** The bridges it has heard since it started. Once the list is full, new
+     * ones take the places of those that have gone. */
     mad_peer peers[MAD_PEERS_MAX];
 } mad_bridge;
 
@@ -191,7 +191,8 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
  * @param action Where to put it.
  * @return Whether there was anything to do.
  */
-bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action);
+[[nodiscard]] bool mad_bridge_poll(mad_bridge *bridge, mad_instant now,
+                                   mad_action *action);
 
 /**
  * When mad_bridge_poll() next needs to be called, if nothing else happens
@@ -200,17 +201,17 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action);
  * @param bridge The bridge.
  * @return That time, which may be in the past, or MAD_NEVER.
  */
-mad_instant mad_bridge_next_poll(const mad_bridge *bridge);
+[[nodiscard]] mad_instant mad_bridge_next_poll(const mad_bridge *bridge);
 
 /**
  * Looks up another bridge.
  *
  * @param bridge The bridge that did the listening.
  * @param id The bridge to look for.
- * @return What is known about it, or NULL if it has never been heard.
+ * @return What is known about it, or nullptr if it has never been heard.
  */
-const mad_peer *mad_bridge_find_peer(const mad_bridge *bridge,
-                                     mad_bridge_id id);
+[[nodiscard]] const mad_peer *mad_bridge_find_peer(const mad_bridge *bridge,
+                                                   mad_bridge_id id);
 
 /**
  * Whether a bridge is the coordinator.
@@ -218,7 +219,7 @@ const mad_peer *mad_bridge_find_peer(const mad_bridge *bridge,
  * @param bridge The bridge.
  * @return Whether it is.
  */
-bool mad_bridge_is_coordinator(const mad_bridge *bridge);
+[[nodiscard]] bool mad_bridge_is_coordinator(const mad_bridge *bridge);
 
 /**
  * The HOST_STATUS register, as this bridge's own controller sees it.
@@ -226,7 +227,7 @@ bool mad_bridge_is_coordinator(const mad_bridge *bridge);
  * @param bridge The bridge.
  * @return The value, see mad_host_status_bit.
  */
-uint16_t mad_bridge_host_status(const mad_bridge *bridge);
+[[nodiscard]] uint16_t mad_bridge_host_status(const mad_bridge *bridge);
 
 #ifdef __cplusplus
 }

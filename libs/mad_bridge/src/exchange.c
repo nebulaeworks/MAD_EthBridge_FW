@@ -4,17 +4,17 @@
 #include "time_units.h"
 
 /** How long to wait for a reply before asking again. */
-#define REPLY_TIMEOUT (20 * MAD_MS)
+static constexpr uint64_t REPLY_TIMEOUT = 20 * MAD_MS;
 
 /** How many times to ask in all: once, then three times more. */
-#define TRIES 4
+static constexpr uint8_t TRIES = 4;
 
 /** How long to wait for the rest of a state once part of it has arrived, or
  * once it is known to exist. */
-#define PARTS_TIMEOUT (100 * MAD_MS)
+static constexpr uint64_t PARTS_TIMEOUT = 100 * MAD_MS;
 
 /** Time between the parts of a reply. */
-#define PART_INTERVAL (1 * MAD_MS)
+static constexpr uint64_t PART_INTERVAL = 1 * MAD_MS;
 
 /**
  * Whether a state from the coordinator that a bridge follows would replace
@@ -42,7 +42,7 @@ static bool is_wanted(const mad_bridge *bridge, mad_state_version version) {
 static bool misses_state(const mad_bridge *bridge) {
     const mad_peer *coordinator =
         mad_bridge_find_peer(bridge, bridge->coordination.follows);
-    if (coordinator == NULL) {
+    if (coordinator == nullptr) {
         return false;
     }
     const mad_coordinator_message *announced = &coordinator->announcement;
@@ -57,15 +57,12 @@ static bool misses_state(const mad_bridge *bridge) {
  * Ends a request.
  *
  * @param bridge The bridge.
- * @param now The current time.
  * @param received Whether the state is now held.
+ * @return The same, as an outcome.
  */
-static void finish(mad_bridge *bridge, mad_instant now, bool received) {
-    const mad_bridge_id target = bridge->coordination.request.target;
+static mad_exchange_outcome finish(mad_bridge *bridge, bool received) {
     mad_exchange_cancel(bridge);
-    if (mad_bridge_is_coordinator(bridge)) {
-        mad_coordinator_adopted(bridge, now, target, received);
-    }
+    return received ? MAD_EXCHANGE_RECEIVED : MAD_EXCHANGE_FAILED;
 }
 
 /**
@@ -108,18 +105,18 @@ void mad_exchange_take_request(mad_bridge *bridge, mad_instant now,
                                mad_bridge_id source, uint16_t request_id) {
     // A repeated request replaces the first, so that each bridge is sent one
     // reply at a time.
-    mad_state_reply *slot = NULL;
+    mad_state_reply *slot = nullptr;
     for (size_t i = 0; i < MAD_REPLIES_MAX; ++i) {
         mad_state_reply *reply = &bridge->coordination.replies[i];
         if (reply->active && mad_same_bridge(reply->envelope.to, source)) {
             slot = reply;
             break;
         }
-        if (!reply->active && slot == NULL) {
+        if (!reply->active && slot == nullptr) {
             slot = reply;
         }
     }
-    if (slot == NULL) {
+    if (slot == nullptr) {
         return;
     }
     slot->active = true;
@@ -134,35 +131,35 @@ void mad_exchange_take_request(mad_bridge *bridge, mad_instant now,
 /**
  *
  */
-void mad_exchange_take_reply(mad_bridge *bridge, mad_instant now,
-                             mad_bridge_id source,
-                             const mad_control_header *header,
-                             const uint8_t *body) {
+mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
+                                             mad_instant now,
+                                             mad_bridge_id source,
+                                             const mad_control_header *header,
+                                             const uint8_t *body) {
     mad_state_request *request = &bridge->coordination.request;
     if (!request->active || !mad_same_bridge(source, request->target) ||
         header->request_id != request->id) {
-        return;
+        return MAD_EXCHANGE_NOT_ENDED;
     }
     mad_state_part part;
     if (header->result != MAD_RESULT_SUCCESS) {
-        finish(bridge, now, false);
-        return;
+        return finish(bridge, false);
     }
     if (!mad_read_state_part(body, header->length, &part)) {
-        return;
+        return MAD_EXCHANGE_NOT_ENDED;
     }
     if (!mad_bridge_is_coordinator(bridge) &&
         !is_wanted(bridge, part.version)) {
-        finish(bridge, now, false);
-        return;
+        return finish(bridge, false);
     }
     if (!request->answered) {
         request->answered = true;
         request->due = mad_instant_after(now, PARTS_TIMEOUT);
     }
-    if (mad_store_take_part(&bridge->store, &part, header->request_id)) {
-        finish(bridge, now, mad_store_finish(&bridge->store));
+    if (!mad_store_take_part(&bridge->store, &part, header->request_id)) {
+        return MAD_EXCHANGE_NOT_ENDED;
     }
+    return finish(bridge, mad_store_finish(&bridge->store));
 }
 
 /**
@@ -189,15 +186,13 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_bridge_id source,
 /**
  *
  */
-void mad_exchange_poll(mad_bridge *bridge, mad_instant now) {
+mad_exchange_outcome mad_exchange_poll(mad_bridge *bridge, mad_instant now) {
     mad_coordination *coordination = &bridge->coordination;
     const mad_state_request *request = &coordination->request;
     if (request->active) {
-        if (mad_instant_reached(request->due, now) &&
-            (request->answered || request->sent == TRIES)) {
-            finish(bridge, now, false);
-        }
-        return;
+        const bool given_up = mad_instant_reached(request->due, now) &&
+                              (request->answered || request->sent == TRIES);
+        return given_up ? finish(bridge, false) : MAD_EXCHANGE_NOT_ENDED;
     }
     if (mad_bridge_is_coordinator(bridge) || !bridge->link_up ||
         !misses_state(bridge)) {
@@ -208,6 +203,7 @@ void mad_exchange_poll(mad_bridge *bridge, mad_instant now) {
     } else if (mad_instant_reached(coordination->fetch_due, now)) {
         mad_exchange_ask(bridge, now, coordination->follows);
     }
+    return MAD_EXCHANGE_NOT_ENDED;
 }
 
 /**

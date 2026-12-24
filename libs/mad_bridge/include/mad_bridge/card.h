@@ -7,7 +7,6 @@
 
 #pragma once
 
-#include <stdbool.h>
 #include <stdint.h>
 
 #include "mad_bridge/action.h"
@@ -105,7 +104,8 @@ void mad_card_set_present(mad_card *card, mad_instant now, bool present);
  * @param action Where to put it.
  * @return Whether there was anything to do.
  */
-bool mad_card_poll(mad_card *card, mad_instant now, mad_action *action);
+[[nodiscard]] bool mad_card_poll(mad_card *card, mad_instant now,
+                                 mad_action *action);
 
 /**
  * Takes the result of a MAD_ACTION_CARD_READ or MAD_ACTION_CARD_WRITE.
@@ -125,7 +125,7 @@ void mad_card_done(mad_card *card, mad_instant now, bool answered,
  * @param card The card.
  * @return That time, which may be in the past, or MAD_NEVER.
  */
-mad_instant mad_card_next_poll(const mad_card *card);
+[[nodiscard]] mad_instant mad_card_next_poll(const mad_card *card);
 
 #ifdef __cplusplus
 }

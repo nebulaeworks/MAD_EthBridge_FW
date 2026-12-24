@@ -317,6 +317,15 @@ TEST_CASE("A coordinator outranks every state its followers hold") {
             }
         }
 
+        WHEN("a follower holds one with the highest generation there is") {
+            bench.hear_bridge(peer_id, own_id, {UINT32_MAX, 1, old_id});
+            bench.run_for(100 * ms);
+
+            THEN("it uses that number, because the next one is 0") {
+                REQUIRE(bench.held().version.generation == UINT32_MAX);
+            }
+        }
+
         WHEN("a follower has not caught up yet") {
             bench.hear_bridge(peer_id, own_id, {});
             bench.run_for(100 * ms);
@@ -423,6 +432,53 @@ TEST_CASE("A state takes effect at its time") {
 
             THEN("the clocks do not agree and it takes effect at once") {
                 REQUIRE(bench.bridge->store.current.network_time_us == 222);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge that has heard as many others as it can keep track of}
+ * @WHEN{It hears another}
+ * @THEN{That one takes the place of the one that has been gone for longest}
+ * @END_SCENARIO
+ */
+TEST_CASE("A new bridge takes the place of one that has gone") {
+    GIVEN("a bridge whose list of others is full") {
+        Bench bench;
+        const auto other = [](std::size_t number) {
+            return mad_bridge_id{
+                {0x02, 0, 0, 0, 1, static_cast<std::uint8_t>(number)}};
+        };
+        for (std::size_t i = 0; i < MAD_PEERS_MAX; ++i) {
+            bench.hear_bridge(other(i), {}, {});
+            bench.run_for(1 * ms);
+        }
+        const auto knows = [&bench](mad_bridge_id id) {
+            return mad_bridge_find_peer(bench.bridge.get(), id) != nullptr;
+        };
+
+        WHEN("it hears another while they are all present") {
+            bench.hear_bridge(peer_id, {}, {});
+
+            THEN("there is no room for it") {
+                REQUIRE_FALSE(knows(peer_id));
+                REQUIRE(knows(other(0)));
+            }
+        }
+
+        WHEN("it hears another after all but the first have gone") {
+            bench.run_for(2 * second);
+            bench.hear_bridge(other(0), {}, {});
+            bench.run_for(2 * second);
+            bench.hear_bridge(peer_id, {}, {});
+
+            THEN("the second one, gone for longest, makes room") {
+                REQUIRE(knows(peer_id));
+                REQUIRE(knows(other(0)));
+                REQUIRE_FALSE(knows(other(1)));
+                REQUIRE(knows(other(2)));
             }
         }
     }

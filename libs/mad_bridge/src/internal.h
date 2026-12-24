@@ -1,18 +1,21 @@
 /**
  * @file
- * How the parts of a bridge call each other. Each part has its own file:
+ * How the parts of a bridge call each other. Each part has its own file, and
+ * only calls those further down this list:
  *
  * - bridge.c takes what happens and hands it to the others.
- * - peers.c knows which other bridges are there.
  * - follower.c decides which coordinator to follow, and when to take over.
  * - coordinator.c does the coordinator's work: the shared state and its
  *   announcements.
  * - exchange.c moves the shared state between bridges.
+ * - peers.c knows which other bridges are there.
+ * - self.c says what the bridge itself is and does.
+ *
+ * What a part further up has to know is returned to bridge.c, which passes
+ * it on.
  */
 
 #pragma once
-
-#include <stdbool.h>
 
 #include "mad_bridge/bridge.h"
 
@@ -27,7 +30,7 @@ static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
     return mad_bridge_id_compare(a, b) == 0;
 }
 
-/** @name bridge.c
+/** @name self.c
  * @{ */
 
 /**
@@ -36,7 +39,7 @@ static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
  * @param bridge The bridge.
  * @return The message, as things stand.
  */
-mad_bridge_message mad_bridge_describe(const mad_bridge *bridge);
+[[nodiscard]] mad_bridge_message mad_bridge_describe(const mad_bridge *bridge);
 
 /**
  * Picks a random time for a message that an event has caused.
@@ -45,7 +48,7 @@ mad_bridge_message mad_bridge_describe(const mad_bridge *bridge);
  * @param now When the event happened.
  * @return When to send the message.
  */
-mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now);
+[[nodiscard]] mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now);
 
 /** @}
  * @name peers.c
@@ -56,21 +59,23 @@ mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now);
  *
  * @param bridge The bridge.
  * @param id The peer's bridge ID.
- * @return The peer, or NULL.
+ * @return The peer, or nullptr.
  */
-mad_peer *mad_peers_find(mad_bridge *bridge, mad_bridge_id id);
+[[nodiscard]] mad_peer *mad_peers_find(mad_bridge *bridge, mad_bridge_id id);
 
 /**
  * Finds a peer, or makes room for a new one.
  *
  * @param bridge The bridge.
  * @param id The peer's bridge ID.
- * @return The peer, or NULL if there is no room.
+ * @return The peer, or nullptr if there is no room.
  */
-mad_peer *mad_peers_find_or_add(mad_bridge *bridge, mad_bridge_id id);
+[[nodiscard]] mad_peer *mad_peers_find_or_add(mad_bridge *bridge,
+                                              mad_bridge_id id);
 
 /**
- * Notes that a peer has just been heard.
+ * Notes that a peer has just been heard. If it counts, mad_follower_hear()
+ * has to be told as well.
  *
  * @param bridge The bridge that heard it.
  * @param now The current time.
@@ -92,7 +97,7 @@ void mad_peers_poll(mad_bridge *bridge, mad_instant now);
  * @param bridge The bridge.
  * @return That time, or MAD_NEVER.
  */
-mad_instant mad_peers_next_poll(const mad_bridge *bridge);
+[[nodiscard]] mad_instant mad_peers_next_poll(const mad_bridge *bridge);
 
 /**
  * Whether a peer is there and speaks this library's version, so that the
@@ -101,7 +106,7 @@ mad_instant mad_peers_next_poll(const mad_bridge *bridge);
  * @param peer The peer.
  * @return Whether it counts.
  */
-bool mad_peer_counts(const mad_peer *peer);
+[[nodiscard]] bool mad_peer_counts(const mad_peer *peer);
 
 /** @}
  * @name follower.c
@@ -147,7 +152,7 @@ void mad_follower_poll(mad_bridge *bridge, mad_instant now);
  * @param bridge The bridge.
  * @return That time, which may be in the past, or MAD_NEVER.
  */
-mad_instant mad_follower_next_poll(const mad_bridge *bridge);
+[[nodiscard]] mad_instant mad_follower_next_poll(const mad_bridge *bridge);
 
 /** @}
  * @name coordinator.c
@@ -182,7 +187,8 @@ void mad_coordinator_change_link(mad_bridge *bridge, mad_instant now);
  * @param bridge The bridge.
  * @return The announcement, as things stand.
  */
-mad_coordinator_message mad_coordinator_describe(const mad_bridge *bridge);
+[[nodiscard]] mad_coordinator_message
+mad_coordinator_describe(const mad_bridge *bridge);
 
 /**
  * Takes the outcome of asking a peer for its state.
@@ -211,8 +217,8 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now);
  * @param action Where to put it.
  * @return Whether there was one.
  */
-bool mad_coordinator_send(mad_bridge *bridge, mad_instant now,
-                          mad_action *action);
+[[nodiscard]] bool mad_coordinator_send(mad_bridge *bridge, mad_instant now,
+                                        mad_action *action);
 
 /**
  * When the two functions above next have something to do.
@@ -220,11 +226,26 @@ bool mad_coordinator_send(mad_bridge *bridge, mad_instant now,
  * @param bridge The bridge.
  * @return That time, which may be in the past, or MAD_NEVER.
  */
-mad_instant mad_coordinator_next_poll(const mad_bridge *bridge);
+[[nodiscard]] mad_instant mad_coordinator_next_poll(const mad_bridge *bridge);
 
 /** @}
  * @name exchange.c
  * @{ */
+
+/**
+ * How asking a peer for its shared state went. If this bridge is the
+ * coordinator, mad_coordinator_adopted() has to be told once it has ended.
+ */
+typedef enum mad_exchange_outcome {
+    /** It has not ended just now, or nothing had been asked for. */
+    MAD_EXCHANGE_NOT_ENDED,
+
+    /** The state is now held. */
+    MAD_EXCHANGE_RECEIVED,
+
+    /** The state did not arrive, or was of no use. */
+    MAD_EXCHANGE_FAILED,
+} mad_exchange_outcome;
 
 /**
  * Asks a peer for its shared state.
@@ -270,11 +291,12 @@ void mad_exchange_take_request(mad_bridge *bridge, mad_instant now,
  * @param source Who replies.
  * @param header Its control header.
  * @param body What follows the header.
+ * @return Whether that ended this bridge's own request, and how.
  */
-void mad_exchange_take_reply(mad_bridge *bridge, mad_instant now,
-                             mad_bridge_id source,
-                             const mad_control_header *header,
-                             const uint8_t *body);
+[[nodiscard]] mad_exchange_outcome
+mad_exchange_take_reply(mad_bridge *bridge, mad_instant now,
+                        mad_bridge_id source, const mad_control_header *header,
+                        const uint8_t *body);
 
 /**
  * Takes a STATE message.
@@ -293,8 +315,10 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_bridge_id source,
  *
  * @param bridge The bridge.
  * @param now The current time.
+ * @return Whether that ended this bridge's own request, and how.
  */
-void mad_exchange_poll(mad_bridge *bridge, mad_instant now);
+[[nodiscard]] mad_exchange_outcome mad_exchange_poll(mad_bridge *bridge,
+                                                     mad_instant now);
 
 /**
  * Finds the next request or reply to send.
@@ -304,7 +328,8 @@ void mad_exchange_poll(mad_bridge *bridge, mad_instant now);
  * @param action Where to put it.
  * @return Whether there was one.
  */
-bool mad_exchange_send(mad_bridge *bridge, mad_instant now, mad_action *action);
+[[nodiscard]] bool mad_exchange_send(mad_bridge *bridge, mad_instant now,
+                                     mad_action *action);
 
 /**
  * When the two functions above next have something to do.
@@ -312,6 +337,6 @@ bool mad_exchange_send(mad_bridge *bridge, mad_instant now, mad_action *action);
  * @param bridge The bridge.
  * @return That time, which may be in the past, or MAD_NEVER.
  */
-mad_instant mad_exchange_next_poll(const mad_bridge *bridge);
+[[nodiscard]] mad_instant mad_exchange_next_poll(const mad_bridge *bridge);
 
 /** @} */

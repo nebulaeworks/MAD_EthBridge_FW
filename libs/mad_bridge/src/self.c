@@ -1,0 +1,53 @@
+#include "internal.h"
+#include "time_units.h"
+
+/** Messages caused by the same event are spread over this long. */
+static constexpr uint64_t EVENT_SPREAD = 10 * MAD_MS;
+
+/**
+ *
+ */
+mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
+    const mad_state *held = mad_store_held(&bridge->store);
+    mad_bridge_message message = {};
+    message.sender.id = bridge->config.id;
+    message.sender.has_card = bridge->card.phase != MAD_CARD_ABSENT;
+    message.sender.startup_complete =
+        (held->host_status & MAD_HOST_STARTUP_COMPLETE) != 0;
+    message.sender.state_is_new = held->is_new;
+    message.follows = bridge->coordination.follows;
+    message.synchronised = bridge->clock.synchronised;
+    // Nothing has given the settings back yet, so a card's settings are
+    // always lost. They must not be reported as reset values instead.
+    message.settings_lost = message.sender.has_card;
+    message.held = held->version;
+    message.card = bridge->card.identity;
+    message.abilities = bridge->config.abilities;
+    message.status = bridge->card.status;
+    message.faults = bridge->card.faults;
+    message.restarts = bridge->card.restarts;
+    return message;
+}
+
+/**
+ *
+ */
+mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
+    return mad_instant_after(now,
+                             mad_random_below(&bridge->random, EVENT_SPREAD));
+}
+
+/**
+ *
+ */
+bool mad_bridge_is_coordinator(const mad_bridge *bridge) {
+    return mad_same_bridge(bridge->coordination.follows, bridge->config.id);
+}
+
+/**
+ *
+ */
+uint16_t mad_bridge_host_status(const mad_bridge *bridge) {
+    return (uint16_t)(bridge->store.current.host_status |
+                      (bridge->coordination.cut_off ? MAD_HOST_CUT_OFF : 0));
+}

@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "mad_bridge/state.h"
@@ -20,7 +20,7 @@ extern "C" {
 
 /** Bridges that can be sent a state at the same time. Any more have to ask
  * again. */
-#define MAD_REPLIES_MAX 16
+constexpr size_t MAD_REPLIES_MAX = 16;
 
 /**
  * A GET_STATE request that this bridge has made.

@@ -13,7 +13,7 @@ int mad_bridge_id_compare(mad_bridge_id a, mad_bridge_id b) {
  *
  */
 bool mad_bridge_id_is_none(mad_bridge_id id) {
-    const mad_bridge_id none = {{0}};
+    const mad_bridge_id none = {};
     return mad_bridge_id_compare(id, none) == 0;
 }
 

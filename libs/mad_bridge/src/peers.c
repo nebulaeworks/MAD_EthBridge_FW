@@ -4,7 +4,7 @@
 #include "time_units.h"
 
 /** A bridge not heard for this long is treated as removed. */
-#define PEER_TIMEOUT (3 * MAD_SECOND)
+static constexpr uint64_t PEER_TIMEOUT = 3 * MAD_SECOND;
 
 /**
  *
@@ -15,7 +15,30 @@ mad_peer *mad_peers_find(mad_bridge *bridge, mad_bridge_id id) {
             return &bridge->peers[i];
         }
     }
-    return NULL;
+    return nullptr;
+}
+
+/**
+ * Finds room for another peer. Once the list is full, that is the place of
+ * the one that has been gone for longest.
+ *
+ * @param bridge The bridge.
+ * @return The place, or nullptr if every peer in a full list is present.
+ */
+static mad_peer *find_room(mad_bridge *bridge) {
+    if (bridge->peer_count < MAD_PEERS_MAX) {
+        return &bridge->peers[bridge->peer_count++];
+    }
+    mad_peer *longest_gone = nullptr;
+    for (size_t i = 0; i < bridge->peer_count; ++i) {
+        mad_peer *peer = &bridge->peers[i];
+        if (!peer->present &&
+            (longest_gone == nullptr ||
+             mad_instant_reached(peer->last_heard, longest_gone->last_heard))) {
+            longest_gone = peer;
+        }
+    }
+    return longest_gone;
 }
 
 /**
@@ -23,10 +46,13 @@ mad_peer *mad_peers_find(mad_bridge *bridge, mad_bridge_id id) {
  */
 mad_peer *mad_peers_find_or_add(mad_bridge *bridge, mad_bridge_id id) {
     mad_peer *peer = mad_peers_find(bridge, id);
-    if (peer != NULL || bridge->peer_count == MAD_PEERS_MAX) {
+    if (peer != nullptr) {
         return peer;
     }
-    peer = &bridge->peers[bridge->peer_count++];
+    peer = find_room(bridge);
+    if (peer == nullptr) {
+        return nullptr;
+    }
     memset(peer, 0, sizeof *peer);
     peer->id = id;
     peer->announced_at.ns = MAD_NEVER;
@@ -43,9 +69,6 @@ void mad_peers_hear(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
     peer->present = true;
     peer->last_heard = now;
     mad_clock_hear(&bridge->clock, now, peer->message.synchronised);
-    if (mad_peer_counts(peer)) {
-        mad_follower_hear(bridge, now);
-    }
 }
 
 /**
@@ -93,5 +116,5 @@ const mad_peer *mad_bridge_find_peer(const mad_bridge *bridge,
             return &bridge->peers[i];
         }
     }
-    return NULL;
+    return nullptr;
 }

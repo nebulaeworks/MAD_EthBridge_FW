@@ -7,23 +7,23 @@
 #include "time_units.h"
 
 /** How long a card is held in reset with its power on. */
-#define RESET_TIME (10 * MAD_MS)
+static constexpr uint64_t RESET_TIME = 10 * MAD_MS;
 
 /** How long a card may take to answer. */
-#define ANSWER_LIMIT (1 * MAD_SECOND)
+static constexpr uint64_t ANSWER_LIMIT = 1 * MAD_SECOND;
 
 /** How long a card may take to become READY. */
-#define READY_LIMIT (5 * MAD_SECOND)
+static constexpr uint64_t READY_LIMIT = 5 * MAD_SECOND;
 
 /** How often to try a card that is starting. */
-#define STARTING_INTERVAL (10 * MAD_MS)
+static constexpr uint64_t STARTING_INTERVAL = 10 * MAD_MS;
 
 /** How often to try a card that has taken too long to answer. */
-#define FAULTY_INTERVAL (100 * MAD_MS)
+static constexpr uint64_t FAULTY_INTERVAL = 100 * MAD_MS;
 
 /** How often to check a running card. The contract allows 2 s to notice
  * that something is wrong. */
-#define RUNNING_INTERVAL (500 * MAD_MS)
+static constexpr uint64_t RUNNING_INTERVAL = 500 * MAD_MS;
 
 /**
  * Sets or clears one fault.
@@ -148,7 +148,7 @@ void mad_card_set_present(mad_card *card, mad_instant now, bool present) {
         card->next_step = now;
         return;
     }
-    const mad_card_identity unknown = {0};
+    const mad_card_identity unknown = {};
     card->phase = MAD_CARD_ABSENT;
     card->next_step.ns = MAD_NEVER;
     card->power_off_due = card->powered;
@@ -252,6 +252,6 @@ void mad_card_done(mad_card *card, mad_instant now, bool answered,
  *
  */
 mad_instant mad_card_next_poll(const mad_card *card) {
-    const mad_instant at_once = {0};
+    const mad_instant at_once = {};
     return card->power_off_due ? at_once : card->next_step;
 }

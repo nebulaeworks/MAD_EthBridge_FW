@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -69,7 +68,7 @@ typedef struct mad_store {
  * @param store The bridge's copy.
  * @return The state. Its version is all zeros if the bridge holds none.
  */
-const mad_state *mad_store_held(const mad_store *store);
+[[nodiscard]] const mad_state *mad_store_held(const mad_store *store);
 
 /**
  * Whether the bridge holds an established state, rather than a new one or
@@ -78,7 +77,7 @@ const mad_state *mad_store_held(const mad_store *store);
  * @param store The bridge's copy.
  * @return Whether it does.
  */
-bool mad_store_is_established(const mad_store *store);
+[[nodiscard]] bool mad_store_is_established(const mad_store *store);
 
 /**
  * Takes one part of a state. A part of a different version, or for a
@@ -89,8 +88,9 @@ bool mad_store_is_established(const mad_store *store);
  * @param request_id The request it replies to, or 0 for a STATE message.
  * @return Whether every part has now arrived.
  */
-bool mad_store_take_part(mad_store *store, const mad_state_part *part,
-                         uint16_t request_id);
+[[nodiscard]] bool mad_store_take_part(mad_store *store,
+                                       const mad_state_part *part,
+                                       uint16_t request_id);
 
 /**
  * Holds the state whose parts have all arrived. A bridge that holds an
@@ -116,7 +116,7 @@ void mad_store_abandon(mad_store *store);
  * @param store The bridge's copy.
  * @return The state to change.
  */
-mad_state *mad_store_draft(mad_store *store);
+[[nodiscard]] mad_state *mad_store_draft(mad_store *store);
 
 /**
  * Holds the draft as the next state.

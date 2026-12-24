@@ -2,19 +2,19 @@
 #include "time_units.h"
 
 /** How long a bridge that has just started listens before taking over. */
-#define START_LISTENING (2 * MAD_SECOND)
+static constexpr uint64_t START_LISTENING = 2 * MAD_SECOND;
 
 /** Three announcements have been missed after this long: three intervals of
  * 250 ms, and a little for the third to arrive. */
-#define ANNOUNCEMENT_TIMEOUT (760 * MAD_MS)
+static constexpr uint64_t ANNOUNCEMENT_TIMEOUT = 760 * MAD_MS;
 
 /** How long each bridge has to take over before it is the next one's
  * turn. */
-#define TURN (250 * MAD_MS)
+static constexpr uint64_t TURN = 250 * MAD_MS;
 
 /** How long a bridge that has lost its coordinator waits to hear any other
  * before it reports that it is cut off. */
-#define CUT_OFF_DELAY (1 * MAD_SECOND)
+static constexpr uint64_t CUT_OFF_DELAY = 1 * MAD_SECOND;
 
 /**
  * When a peer's last announcement stops counting.
@@ -61,17 +61,18 @@ static bool stays(const mad_coordinator_message *a,
  *
  * @param bridge The bridge.
  * @param now The current time.
- * @return The coordinator, or NULL if there is none.
+ * @return The coordinator, or nullptr if there is none.
  */
 static const mad_peer *best_coordinator(const mad_bridge *bridge,
                                         mad_instant now) {
-    const mad_peer *best = NULL;
+    const mad_peer *best = nullptr;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
         const mad_peer *peer = &bridge->peers[i];
         // One that has stopped says in its BRIDGE messages who it follows.
         if (is_announcing(peer, now) &&
             mad_same_bridge(peer->message.follows, peer->id) &&
-            (best == NULL || stays(&peer->announcement, &best->announcement))) {
+            (best == nullptr ||
+             stays(&peer->announcement, &best->announcement))) {
             best = peer;
         }
     }
@@ -85,7 +86,7 @@ static const mad_peer *best_coordinator(const mad_bridge *bridge,
  * @param id The coordinator.
  */
 static void follow(mad_bridge *bridge, mad_bridge_id id) {
-    const mad_bridge_id none = {{0}};
+    const mad_bridge_id none = {};
     mad_coordination *coordination = &bridge->coordination;
     mad_exchange_cancel(bridge);
     coordination->follows = id;
@@ -100,7 +101,7 @@ static void follow(mad_bridge *bridge, mad_bridge_id id) {
  * @param now The current time.
  */
 static void lose(mad_bridge *bridge, mad_instant now) {
-    const mad_bridge_id none = {{0}};
+    const mad_bridge_id none = {};
     mad_coordination *coordination = &bridge->coordination;
     mad_exchange_cancel(bridge);
     coordination->lost = coordination->follows;
@@ -161,7 +162,7 @@ void mad_follower_start(mad_bridge *bridge, mad_instant now) {
  * they would all take over at once.
  */
 void mad_follower_hear(mad_bridge *bridge, mad_instant now) {
-    const mad_bridge_id none = {{0}};
+    const mad_bridge_id none = {};
     mad_coordination *coordination = &bridge->coordination;
     if (!is_alone_after_loss(coordination)) {
         return;
@@ -207,17 +208,18 @@ void mad_follower_poll(mad_bridge *bridge, mad_instant now) {
     if (!mad_bridge_id_is_none(coordination->follows)) {
         const mad_peer *followed =
             mad_bridge_find_peer(bridge, coordination->follows);
-        const bool audible = followed != NULL && is_announcing(followed, now);
+        const bool audible =
+            followed != nullptr && is_announcing(followed, now);
         const bool stopped =
             audible &&
             !mad_same_bridge(followed->message.follows, followed->id);
-        if (audible && !(stopped && best != NULL)) {
+        if (audible && !(stopped && best != nullptr)) {
             return;
         }
         lose(bridge, now);
     }
 
-    if (best != NULL) {
+    if (best != nullptr) {
         follow(bridge, best->id);
     } else if (is_alone_after_loss(coordination)) {
         if (mad_instant_reached(
@@ -225,7 +227,7 @@ void mad_follower_poll(mad_bridge *bridge, mad_instant now) {
             coordination->cut_off = true;
         }
     } else if (mad_instant_reached(own_turn(bridge), now)) {
-        const mad_bridge_id none = {{0}};
+        const mad_bridge_id none = {};
         coordination->lost = none;
         coordination->cut_off = false;
         mad_coordinator_begin(bridge, now);
@@ -244,7 +246,7 @@ mad_instant mad_follower_next_poll(const mad_bridge *bridge) {
     if (!mad_bridge_id_is_none(coordination->follows)) {
         const mad_peer *followed =
             mad_bridge_find_peer(bridge, coordination->follows);
-        return followed != NULL ? announcement_ends(followed) : never;
+        return followed != nullptr ? announcement_ends(followed) : never;
     }
     if (is_alone_after_loss(coordination)) {
         return coordination->cut_off
