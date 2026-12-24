@@ -19,16 +19,49 @@ mad_peer *mad_peers_find(mad_bridge *bridge, mad_bridge_id id) {
 }
 
 /**
- * Finds room for another peer. Once the list is full, that is the place of
- * the one that has been gone for longest.
+ * How important it is to keep track of a peer.
+ */
+typedef enum peer_rank : uint8_t {
+    /** It has no card. */
+    RANK_NO_CARD,
+
+    /** Its card may have to be reported as left out. */
+    RANK_CARD,
+
+    /** Its card is listed in the shared state. */
+    RANK_LISTED,
+
+    /** It acts as coordinator. */
+    RANK_COORDINATOR
+} peer_rank;
+
+/**
+ * Works out how important a peer is.
  *
  * @param bridge The bridge.
- * @return The place, or nullptr if every peer in a full list is present.
+ * @param sender What the peer says about itself.
+ * @param coordinates Whether the peer acts as coordinator.
+ * @return How important it is.
  */
-static mad_peer *find_room(mad_bridge *bridge) {
-    if (bridge->peer_count < MAD_PEERS_MAX) {
-        return &bridge->peers[bridge->peer_count++];
+static peer_rank rank_of(const mad_bridge *bridge, const mad_sender *sender,
+                         bool coordinates) {
+    if (coordinates) {
+        return RANK_COORDINATOR;
     }
+    if (mad_state_find_card(mad_store_held(&bridge->store), sender->id) !=
+        nullptr) {
+        return RANK_LISTED;
+    }
+    return sender->has_card ? RANK_CARD : RANK_NO_CARD;
+}
+
+/**
+ * Finds the peer that has been gone for longest.
+ *
+ * @param bridge The bridge.
+ * @return The peer, or nullptr if they are all present.
+ */
+static mad_peer *find_longest_gone(mad_bridge *bridge) {
     mad_peer *longest_gone = nullptr;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
         mad_peer *peer = &bridge->peers[i];
@@ -42,14 +75,51 @@ static mad_peer *find_room(mad_bridge *bridge) {
 }
 
 /**
+ * Finds the least important peer.
+ *
+ * @internal
+ * One that is dropped never comes back in place of another, because all of
+ * those that are left are at least as important.
+ *
+ * @param bridge The bridge.
+ * @param limit How important the one that needs its place is.
+ * @return The peer, or nullptr if none is less important than that.
+ */
+static mad_peer *find_less_important(mad_bridge *bridge, peer_rank limit) {
+    mad_peer *least = nullptr;
+    for (size_t i = 0; i < bridge->peer_count; ++i) {
+        mad_peer *peer = &bridge->peers[i];
+        const bool coordinates =
+            mad_same_bridge(peer->message.follows, peer->id);
+        const peer_rank rank =
+            rank_of(bridge, &peer->message.sender, coordinates);
+        if (rank < limit) {
+            least = peer;
+            limit = rank;
+        }
+    }
+    return least;
+}
+
+/**
  *
  */
-mad_peer *mad_peers_find_or_add(mad_bridge *bridge, mad_bridge_id id) {
+mad_peer *mad_peers_find_or_add(mad_bridge *bridge, const mad_sender *sender,
+                                bool coordinates) {
+    const mad_bridge_id id = sender->id;
     mad_peer *peer = mad_peers_find(bridge, id);
     if (peer != nullptr) {
         return peer;
     }
-    peer = find_room(bridge);
+    if (bridge->peer_count < MAD_PEERS_MAX) {
+        peer = &bridge->peers[bridge->peer_count++];
+    } else {
+        peer = find_longest_gone(bridge);
+    }
+    if (peer == nullptr) {
+        peer =
+            find_less_important(bridge, rank_of(bridge, sender, coordinates));
+    }
     if (peer == nullptr) {
         return nullptr;
     }

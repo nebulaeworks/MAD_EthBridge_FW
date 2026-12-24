@@ -60,6 +60,11 @@ foreach(LIB ${LIBS})
     target_compile_options(${LIB} PRIVATE ${STRICT_WARNINGS})
 endforeach()
 
+# It sets the size of the structs in the public headers, so everything that
+# uses the library has to be built with the same value.
+set(MAD_CAPACITY 4 CACHE STRING "The largest CAPACITY a bridge can declare, 1-45")
+target_compile_definitions(mad_bridge PUBLIC MAD_CAPACITY=${MAD_CAPACITY})
+
 target_link_libraries(mad_sim PUBLIC mad_bridge)
 
 file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS app/*.cpp)

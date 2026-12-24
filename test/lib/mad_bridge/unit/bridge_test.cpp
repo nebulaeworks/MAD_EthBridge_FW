@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <set>
+#include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -74,9 +75,11 @@ struct Bench {
      * Starts the bridge.
      *
      * @param seed Its seed.
+     * @param capacity The capacity it is given.
      */
-    explicit Bench(std::uint64_t seed = 1) {
-        const mad_bridge_config config{own_id, seed, {}};
+    explicit Bench(std::uint64_t seed = 1, std::uint8_t capacity = 0) {
+        mad_bridge_config config{own_id, seed, {}};
+        config.abilities.capacity = capacity;
         mad_bridge_start(&bridge, {now}, &config);
     }
 
@@ -186,6 +189,37 @@ TEST_CASE("A bridge announces itself at once and then every second") {
         WHEN("ten seconds have passed for each with nothing changing") {
             THEN("their regular messages are spread over the whole second") {
                 REQUIRE(phases.size() == 10);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Bridges that are given different capacities}
+ * @WHEN{They announce themselves}
+ * @THEN{None declares more than there is memory for, or nothing}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge declares a capacity that it has memory for") {
+    GIVEN("bridges that are given different capacities") {
+        struct Pair {
+            std::uint8_t given;
+            std::uint8_t declared;
+        };
+        for (const auto [given, declared] :
+             {Pair{0, MAD_CAPACITY}, Pair{1, 1},
+              Pair{MAD_CAPACITY + 1, MAD_CAPACITY}, Pair{255, MAD_CAPACITY}}) {
+            CAPTURE(given);
+            Bench bench(1, given);
+
+            WHEN("the one with " + std::to_string(given) + " starts") {
+                mad_bridge_set_link(&bench.bridge, {bench.now}, true);
+                bench.run_for(10 * ms);
+
+                THEN("it declares what it can work with") {
+                    REQUIRE(bench.last_frame.at(22 + 55) == declared);
+                }
             }
         }
     }

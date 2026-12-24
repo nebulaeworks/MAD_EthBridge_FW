@@ -58,7 +58,8 @@ mad_bridge_message distinct_message() {
                          .receive_time_us = 0x2003,
                          .max_delay_us = 0x2004,
                          .hot_plug = false,
-                         .aux_power = true};
+                         .aux_power = true,
+                         .capacity = 0x25};
     message.status = 0x3001;
     message.faults = 0x3002;
     message.restarts = 0x3003;
@@ -142,6 +143,7 @@ TEST_CASE("BRIDGE frames follow the specified layout") {
                 REQUIRE(at(bytes, 50) == 0x2003);
                 REQUIRE(at(bytes, 52) == 0x2004);
                 REQUIRE(bytes[body_at + 54] == 0b10);
+                REQUIRE(bytes[body_at + 55] == 0x25);
             }
 
             THEN("the card's state and settings are in place") {

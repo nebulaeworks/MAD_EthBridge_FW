@@ -294,6 +294,30 @@ bool mad_read_state_part(const uint8_t *body, size_t size,
 /**
  *
  */
+bool mad_capacity_allows(uint8_t capacity, size_t bridges, size_t cards,
+                         size_t routes) {
+    return bridges <= MAD_BRIDGES_PER_STEP * capacity &&
+           cards <= MAD_CARDS_PER_STEP * capacity &&
+           routes <= MAD_ROUTES_PER_STEP * capacity;
+}
+
+/**
+ *
+ */
+bool mad_state_part_fits(const mad_state_part *part, uint8_t capacity) {
+    if (part->parts > MAD_STATE_PARTS_MAX) {
+        return false;
+    }
+    if (part->part != 0 || part->size < SYSTEM_SIZE) {
+        return true;
+    }
+    return mad_capacity_allows(capacity, 0, mad_get_u16(part->data + 10),
+                               mad_get_u16(part->data + 12));
+}
+
+/**
+ *
+ */
 bool mad_read_state(const uint8_t *data, size_t size, mad_state *state) {
     if (size < SYSTEM_SIZE) {
         return false;

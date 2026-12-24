@@ -16,11 +16,30 @@
 extern "C" {
 #endif
 
-/** Cards that a state can list, including absent ones. */
-constexpr size_t MAD_CARDS_MAX = 64;
+#ifndef MAD_CAPACITY
+/** The largest CAPACITY that a bridge can declare, 1-45. It decides how much
+ * memory a bridge needs. Define it when building to change it, to the same
+ * value for everything that uses the library. */
+#define MAD_CAPACITY 4
+#endif
 
-/** Routes that a state can hold. Enough for 16 cards with 15 inputs. */
-constexpr size_t MAD_ROUTES_MAX = 256;
+static_assert(MAD_CAPACITY >= 1 && MAD_CAPACITY <= 45,
+              "MAD_CAPACITY has to be from 1 to 45");
+
+/** Bridges that a system can have for each step of CAPACITY. */
+constexpr size_t MAD_BRIDGES_PER_STEP = 16;
+
+/** Cards that a state can list for each step, including absent ones. */
+constexpr size_t MAD_CARDS_PER_STEP = 16;
+
+/** Routes that a state can hold for each step. */
+constexpr size_t MAD_ROUTES_PER_STEP = 64;
+
+/** Cards that there is memory for. */
+constexpr size_t MAD_CARDS_MAX = MAD_CARDS_PER_STEP * MAD_CAPACITY;
+
+/** Routes that there is memory for. */
+constexpr size_t MAD_ROUTES_MAX = MAD_ROUTES_PER_STEP * MAD_CAPACITY;
 
 /** Bytes of a state that fit in one frame. */
 constexpr size_t MAD_STATE_PART_SIZE = 458;
@@ -42,7 +61,10 @@ typedef enum mad_host_status_bit : uint16_t {
 
     /** The bridge is cut off. Never set in the shared state, because each
      * bridge has its own. */
-    MAD_HOST_CUT_OFF = 1 << 6
+    MAD_HOST_CUT_OFF = 1 << 6,
+
+    /** The system is full, and a card has been left out of it. */
+    MAD_HOST_FULL = 1 << 7
 } mad_host_status_bit;
 
 /**
@@ -230,6 +252,29 @@ size_t mad_write_no_state_frame(const mad_state_envelope *envelope,
  */
 [[nodiscard]] bool mad_read_state_part(const uint8_t *body, size_t size,
                                        mad_state_part *part);
+
+/**
+ * Whether a system stays within a CAPACITY.
+ *
+ * @param capacity The CAPACITY.
+ * @param bridges How many bridges it has.
+ * @param cards How many cards its state lists.
+ * @param routes How many routes its state holds.
+ * @return Whether it does.
+ */
+[[nodiscard]] bool mad_capacity_allows(uint8_t capacity, size_t bridges,
+                                       size_t cards, size_t routes);
+
+/**
+ * Whether a part could belong to a state that stays within a CAPACITY. Only
+ * the first part says for certain how large the state is.
+ *
+ * @param part The part, from mad_read_state_part().
+ * @param capacity The CAPACITY, up to MAD_CAPACITY.
+ * @return Whether it could.
+ */
+[[nodiscard]] bool mad_state_part_fits(const mad_state_part *part,
+                                       uint8_t capacity);
 
 /**
  * Reads a state from the data of all its parts, joined in order.

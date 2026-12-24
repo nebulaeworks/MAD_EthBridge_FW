@@ -68,7 +68,7 @@ static const mad_peer *best_holder(const mad_bridge *bridge) {
     const mad_peer *best = nullptr;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
         const mad_peer *peer = &bridge->peers[i];
-        if (!mad_peer_counts(peer) ||
+        if (!mad_peer_counts(peer) || mad_peer_is_too_small(bridge, peer) ||
             mad_state_version_is_none(peer->message.held)) {
             continue;
         }
@@ -249,16 +249,18 @@ static bool mark_absent(mad_state_card *entry) {
  *
  * @param state The state.
  * @param message What the bridge says.
+ * @param place The bridge's place in the system.
  * @return Whether anything changed.
  */
-static bool update_card(mad_state *state, const mad_bridge_message *message) {
+static bool update_card(mad_state *state, const mad_bridge_message *message,
+                        mad_place place) {
     mad_state_card *entry = find_entry(state, message->sender.id);
     if (!message->sender.has_card) {
         return entry != nullptr && mark_absent(entry);
     }
     const bool identified = message->card.contract != 0;
     if (entry == nullptr) {
-        if (!identified && message->faults == 0) {
+        if (place != MAD_PLACE_IN && place != MAD_PLACE_TOO_SMALL) {
             return false;
         }
         entry = add_entry(state, message->sender.id);
@@ -279,6 +281,9 @@ static bool update_card(mad_state *state, const mad_bridge_message *message) {
     }
     updated.abilities = message->abilities;
     updated.faults = message->faults;
+    if (place == MAD_PLACE_TOO_SMALL) {
+        updated.faults |= (uint16_t)(1U << (unsigned)MAD_FAULT_VERSION);
+    }
     updated.restarts = message->restarts;
     updated.present = true;
     updated.ready = (message->status & MAD_STATUS_READY) != 0;
@@ -290,6 +295,20 @@ static bool update_card(mad_state *state, const mad_bridge_message *message) {
 }
 
 /**
+ * Shows in HOST_STATUS whether any card has been left out.
+ *
+ * @param state The state.
+ * @param left_out Whether any has.
+ * @return Whether that changed anything.
+ */
+static bool show_full(mad_state *state, bool left_out) {
+    const uint16_t before = state->host_status;
+    state->host_status = (uint16_t)((before & ~(unsigned)MAD_HOST_FULL) |
+                                    (left_out ? MAD_HOST_FULL : 0));
+    return state->host_status != before;
+}
+
+/**
  * Brings the whole card list up to date.
  *
  * @param bridge The coordinator.
@@ -297,16 +316,22 @@ static bool update_card(mad_state *state, const mad_bridge_message *message) {
  * @param state The state to change.
  * @return Whether anything changed.
  */
-static bool update_cards(const mad_bridge *bridge, mad_instant now,
+static bool update_cards(mad_bridge *bridge, mad_instant now,
                          mad_state *state) {
+    mad_capacity_assign_places(bridge, state);
+    const mad_place own_place = bridge->coordination.coordinator.own_place;
     const mad_bridge_message own = mad_bridge_describe(bridge);
-    bool changed = update_card(state, &own);
+    bool changed = update_card(state, &own, own_place);
+    bool left_out = own_place == MAD_PLACE_LEFT_OUT;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
         const mad_peer *peer = &bridge->peers[i];
         if (mad_peer_counts(peer) && peer->described) {
-            changed |= update_card(state, &peer->message);
+            changed |= update_card(state, &peer->message, peer->place);
+            left_out |= peer->message.sender.has_card &&
+                        peer->place == MAD_PLACE_LEFT_OUT;
         }
     }
+    changed |= show_full(state, left_out);
 
     if (!mad_instant_reached(
             mad_instant_after(bridge->coordination.coordinator.since,
@@ -327,7 +352,6 @@ static bool update_cards(const mad_bridge *bridge, mad_instant now,
 
 /**
  * Whether a bridge's card, if it has one, has either started or failed to.
- * One that is not listed because the list is full never will.
  *
  * @param state The state.
  * @param message What the bridge says.
@@ -335,19 +359,15 @@ static bool update_cards(const mad_bridge *bridge, mad_instant now,
  */
 static bool has_settled(const mad_state *state,
                         const mad_bridge_message *message) {
-    if (!message->sender.has_card) {
-        return true;
-    }
     const mad_state_card *entry =
         mad_state_find_card(state, message->sender.id);
-    if (entry == nullptr) {
-        return state->card_count == MAD_CARDS_MAX;
-    }
-    return entry->ready || entry->faults != 0;
+    return !message->sender.has_card ||
+           (entry != nullptr && (entry->ready || entry->faults != 0));
 }
 
 /**
- * Whether startup can be declared complete.
+ * Whether startup can be declared complete. It does not wait for bridges or
+ * cards that there is no room for.
  *
  * @param bridge The coordinator.
  * @param now The current time.
@@ -359,11 +379,13 @@ static bool startup_is_over(const mad_bridge *bridge, mad_instant now,
     const mad_coordination *coordination = &bridge->coordination;
     const mad_bridge_message own = mad_bridge_describe(bridge);
     bool synchronised = own.synchronised;
-    bool settled = has_settled(state, &own);
+    bool settled = coordination->coordinator.own_place == MAD_PLACE_LEFT_OUT ||
+                   has_settled(state, &own);
     size_t others = 0;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
         const mad_peer *peer = &bridge->peers[i];
-        if (mad_peer_counts(peer)) {
+        if (mad_peer_counts(peer) && peer->place != MAD_PLACE_TOO_SMALL &&
+            peer->place != MAD_PLACE_LEFT_OUT) {
             ++others;
             synchronised &= peer->message.synchronised;
             settled &= peer->described && has_settled(state, &peer->message);
@@ -425,8 +447,10 @@ static void publish(mad_bridge *bridge, mad_instant now, mad_state *state) {
  *
  */
 void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
+    const mad_state_version none = {};
     mad_exchange_cancel(bridge);
     bridge->coordination.follows = bridge->config.id;
+    bridge->coordination.unfit = none;
 
     mad_coordinator *coordinator = &bridge->coordination.coordinator;
     memset(coordinator, 0, sizeof *coordinator);

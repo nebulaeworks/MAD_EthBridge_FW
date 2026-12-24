@@ -66,11 +66,14 @@ struct System {
      * @param number Its number, which decides its bridge ID.
      * @param where The switch it is cabled to.
      * @param link How its cable behaves.
+     * @param capacity Its CAPACITY.
      * @return The bridge.
      */
-    Node &add(std::uint16_t number, Switch &where, LinkConfig link = {}) {
-        Node &node = simulation.add_bridge(
-            {.id = numbered_bridge_id(number), .link = link}, where);
+    Node &add(std::uint16_t number, Switch &where, LinkConfig link = {},
+              std::uint8_t capacity = 4) {
+        NodeConfig config{.id = numbered_bridge_id(number), .link = link};
+        config.abilities.capacity = capacity;
+        Node &node = simulation.add_bridge(config, where);
         node.insert_card(
             {.id = static_cast<std::uint16_t>(first_card + nodes.size())});
         nodes.push_back(&node);
@@ -656,6 +659,128 @@ TEST_CASE("The card list follows the cards") {
                 REQUIRE_FALSE(card->ready);
                 REQUIRE(card->faults == 1 << MAD_FAULT_NO_ANSWER);
                 REQUIRE(card->card.id == first_card + 1);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A running system}
+ * @WHEN{A bridge joins that is too small for it, or that it has no room for}
+ * @THEN{That is reported, and disturbs nothing else}
+ * @END_SCENARIO
+ *
+ * @internal
+ * Key test 21. The bridge that joins has the lowest bridge ID, so it would
+ * be the first to take over if it were allowed to.
+ */
+TEST_CASE("A bridge that does not fit disturbs nothing") {
+    GIVEN("17 bridges, and one with a CAPACITY of 1") {
+        System system(1, 17);
+        system.plug_in();
+        REQUIRE(system.starts_up(system.nodes));
+        REQUIRE(system.settles(system.nodes));
+        const std::vector<Node *> others = system.nodes;
+        const mad_state before = others[1]->state();
+        Node &small = system.add(5, system.network, {}, 1);
+
+        WHEN("it joins") {
+            // It becomes the clock master, which needs no CAPACITY.
+            small.plug_in();
+            system.simulation.run_for(5s);
+
+            THEN("every other bridge sees its fault, and nothing else") {
+                REQUIRE(agreed_coordinator(others) == others[0]);
+                REQUIRE(std::ranges::all_of(others, [&](const Node *other) {
+                    return mad_state_version_equal(other->state().version,
+                                                   others[0]->state().version);
+                }));
+                REQUIRE(mad_bridge_is_too_small(&small.bridge()));
+                REQUIRE(listed(*others[1], small)->faults ==
+                        1 << MAD_FAULT_VERSION);
+                const mad_state &after = others[1]->state();
+                REQUIRE(after.card_count == 18);
+                REQUIRE(after.host_status == before.host_status);
+                for (const Node *other : others) {
+                    const mad_bridge_id id = other->bridge().config.id;
+                    REQUIRE(
+                        mad_state_card_equal(mad_state_find_card(&before, id),
+                                             mad_state_find_card(&after, id)));
+                }
+            }
+
+            THEN("it does not take over when the coordinator is lost") {
+                others[0]->unplug();
+                system.simulation.run_for(5s);
+                REQUIRE(agreed_coordinator(std::span(others).subspan(1)) ==
+                        others[1]);
+                REQUIRE_FALSE(mad_bridge_is_coordinator(&small.bridge()));
+            }
+        }
+    }
+
+    GIVEN("16 bridges with a CAPACITY of 1, and a larger one") {
+        System system(1, 0);
+        for (std::uint16_t i = 0; i < 16; ++i) {
+            system.add(static_cast<std::uint16_t>(10 * (i + 1)), system.network,
+                       {}, 1);
+        }
+        system.plug_in();
+        REQUIRE(system.starts_up(system.nodes));
+        REQUIRE(system.settles(system.nodes));
+        const mad_state before = system.nodes[1]->state();
+        REQUIRE((before.host_status & MAD_HOST_FULL) == 0);
+        Node &large = system.add(5, system.network);
+
+        WHEN("the larger one joins") {
+            large.plug_in();
+            system.simulation.run_for(5s);
+
+            THEN("its card is left out, and the others stay as they were") {
+                REQUIRE(system.settles(system.nodes));
+                REQUIRE(agreed_coordinator(system.nodes) == system.nodes[0]);
+                const mad_state &after = system.nodes[1]->state();
+                REQUIRE(after.host_status ==
+                        (before.host_status | MAD_HOST_FULL));
+                REQUIRE(after.card_count == 16);
+                for (std::size_t i = 0; i < 16; ++i) {
+                    REQUIRE(mad_state_card_equal(&before.cards[i],
+                                                 &after.cards[i]));
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{20 bridges with a CAPACITY of 1}
+ * @WHEN{They start at the same time}
+ * @THEN{16 of them become a system, and the others are left out}
+ * @END_SCENARIO
+ */
+TEST_CASE("Too many small bridges still become one system") {
+    GIVEN("20 bridges with a CAPACITY of 1") {
+        System system(1, 0);
+        for (std::uint16_t i = 0; i < 20; ++i) {
+            system.add(static_cast<std::uint16_t>(10 * (i + 1)), system.network,
+                       {}, 1);
+        }
+
+        WHEN("they start at the same time") {
+            system.plug_in();
+
+            THEN("16 cards are listed without a fault") {
+                REQUIRE(system.starts_up(system.nodes));
+                REQUIRE(system.settles(system.nodes));
+                const mad_state &state = system.nodes[0]->state();
+                REQUIRE((state.host_status & MAD_HOST_FULL) != 0);
+                REQUIRE(state.card_count == 16);
+                for (std::size_t i = 0; i < 16; ++i) {
+                    REQUIRE(state.cards[i].ready);
+                    REQUIRE(state.cards[i].faults == 0);
+                }
             }
         }
     }

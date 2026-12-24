@@ -127,18 +127,24 @@ static bool is_alone_after_loss(const mad_coordination *coordination) {
 }
 
 /**
- * When it is a bridge's turn to take over. The lowest bridge ID goes first.
+ * When it is a bridge's turn to take over. The lowest bridge ID goes first,
+ * leaving out those that are too small.
  *
  * @param bridge The bridge.
- * @return That time.
+ * @return That time, or MAD_NEVER if it is too small itself.
  */
 static mad_instant own_turn(const mad_bridge *bridge) {
+    const mad_instant never = {MAD_NEVER};
     const mad_coordination *coordination = &bridge->coordination;
+    if (mad_bridge_is_too_small(bridge)) {
+        return never;
+    }
     uint64_t earlier_turns = 0;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
         const mad_peer *peer = &bridge->peers[i];
         if (mad_peer_counts(peer) &&
             !mad_same_bridge(peer->id, coordination->lost) &&
+            !mad_peer_is_too_small(bridge, peer) &&
             mad_bridge_id_compare(peer->id, bridge->config.id) < 0) {
             ++earlier_turns;
         }

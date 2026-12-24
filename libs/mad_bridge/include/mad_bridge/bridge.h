@@ -27,8 +27,9 @@ extern "C" {
 #endif
 
 /** Other bridges that one bridge can keep track of. Any more are ignored
- * until one of them has gone. */
-constexpr size_t MAD_PEERS_MAX = 64;
+ * until one of them has gone. With the bridge itself, that is one more than
+ * it can work with, so that it can tell when there are too many. */
+constexpr size_t MAD_PEERS_MAX = MAD_BRIDGES_PER_STEP * MAD_CAPACITY;
 
 /**
  * What a bridge needs to know before it starts.
@@ -40,7 +41,8 @@ typedef struct mad_bridge_config {
     /** A random number that differs between bridges and between restarts. */
     uint64_t seed;
 
-    /** What the hardware can do. */
+    /** What the hardware can do. A capacity of 0, or more than there is
+     * memory for, stands for MAD_CAPACITY. */
     mad_bridge_abilities abilities;
 } mad_bridge_config;
 
@@ -72,6 +74,9 @@ typedef struct mad_peer {
 
     /** Its last announcement as coordinator. */
     mad_coordinator_message announcement;
+
+    /** What this bridge has decided about it, if it is the coordinator. */
+    mad_place place;
 } mad_peer;
 
 /**
@@ -113,7 +118,7 @@ typedef struct mad_bridge {
     size_t peer_count;
 
     /** The bridges it has heard since it started. Once the list is full, new
-     * ones take the places of those that have gone. */
+     * ones take the places of those that have gone, or that matter less. */
     mad_peer peers[MAD_PEERS_MAX];
 } mad_bridge;
 
@@ -220,6 +225,15 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
  * @return Whether it is.
  */
 [[nodiscard]] bool mad_bridge_is_coordinator(const mad_bridge *bridge);
+
+/**
+ * Whether a bridge is too small for the system that it has joined. Its card
+ * then has to stay muted, and it does not take over as coordinator.
+ *
+ * @param bridge The bridge.
+ * @return Whether it is.
+ */
+[[nodiscard]] bool mad_bridge_is_too_small(const mad_bridge *bridge);
 
 /**
  * The HOST_STATUS register, as this bridge's own controller sees it.

@@ -39,7 +39,8 @@ struct NodeConfig {
                                    .receive_time_us = 50,
                                    .max_delay_us = 2000,
                                    .hot_plug = true,
-                                   .aux_power = false};
+                                   .aux_power = false,
+                                   .capacity = 4};
 
     /** How its cable behaves. */
     LinkConfig link{};

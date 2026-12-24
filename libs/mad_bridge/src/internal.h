@@ -8,6 +8,7 @@
  * - coordinator.c does the coordinator's work: the shared state and its
  *   announcements.
  * - exchange.c moves the shared state between bridges.
+ * - capacity.c decides whether bridges are large enough for the system.
  * - peers.c knows which other bridges are there.
  * - self.c says what the bridge itself is and does.
  *
@@ -64,14 +65,17 @@ static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
 [[nodiscard]] mad_peer *mad_peers_find(mad_bridge *bridge, mad_bridge_id id);
 
 /**
- * Finds a peer, or makes room for a new one.
+ * Finds a peer, or makes room for a new one. Once the list is full, it takes
+ * the place of one that has gone, or else of one that is less important.
  *
  * @param bridge The bridge.
- * @param id The peer's bridge ID.
+ * @param sender What the peer says about itself.
+ * @param coordinates Whether the peer acts as coordinator.
  * @return The peer, or nullptr if there is no room.
  */
 [[nodiscard]] mad_peer *mad_peers_find_or_add(mad_bridge *bridge,
-                                              mad_bridge_id id);
+                                              const mad_sender *sender,
+                                              bool coordinates);
 
 /**
  * Notes that a peer has just been heard. If it counts, mad_follower_hear()
@@ -107,6 +111,39 @@ void mad_peers_poll(mad_bridge *bridge, mad_instant now);
  * @return Whether it counts.
  */
 [[nodiscard]] bool mad_peer_counts(const mad_peer *peer);
+
+/** @}
+ * @name capacity.c
+ * @{ */
+
+/**
+ * Whether a peer is too small for the system that this bridge is part of.
+ * mad_bridge_is_too_small() says the same about the bridge itself.
+ *
+ * @param bridge The bridge.
+ * @param peer The peer.
+ * @return Whether it is, as far as this bridge can tell.
+ */
+[[nodiscard]] bool mad_peer_is_too_small(const mad_bridge *bridge,
+                                         const mad_peer *peer);
+
+/**
+ * Whether enough is known about a card to list it: what it is, or that it
+ * has a fault.
+ *
+ * @param message What its bridge says.
+ * @return Whether there is.
+ */
+[[nodiscard]] bool mad_card_is_known(const mad_bridge_message *message);
+
+/**
+ * Decides which bridges and cards are part of the system, so that it never
+ * outgrows the smallest CAPACITY in it.
+ *
+ * @param bridge The coordinator, whose peers and own card are given places.
+ * @param state The state that is about to be changed.
+ */
+void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
 
 /** @}
  * @name follower.c
@@ -245,6 +282,10 @@ typedef enum mad_exchange_outcome {
 
     /** The state did not arrive, or was of no use. */
     MAD_EXCHANGE_FAILED,
+
+    /** The state is too large for this bridge, which must not coordinate the
+     * system that it belongs to. */
+    MAD_EXCHANGE_TOO_LARGE,
 } mad_exchange_outcome;
 
 /**

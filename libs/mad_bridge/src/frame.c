@@ -92,7 +92,7 @@ void mad_put_declared(uint8_t *at, const mad_card_identity *card,
     mad_put_u16(at + 20, abilities->max_delay_us);
     at[22] = (uint8_t)((abilities->hot_plug ? FEATURE_HOT_PLUG : 0) |
                        (abilities->aux_power ? FEATURE_AUX_POWER : 0));
-    at[23] = 0;
+    at[23] = abilities->capacity;
 }
 
 /**
@@ -115,4 +115,5 @@ void mad_get_declared(const uint8_t *at, mad_card_identity *card,
     abilities->max_delay_us = mad_get_u16(at + 20);
     abilities->hot_plug = (at[22] & FEATURE_HOT_PLUG) != 0;
     abilities->aux_power = (at[22] & FEATURE_AUX_POWER) != 0;
+    abilities->capacity = at[23];
 }

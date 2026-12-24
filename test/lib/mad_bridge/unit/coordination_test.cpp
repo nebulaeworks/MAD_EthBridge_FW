@@ -77,6 +77,7 @@ std::unique_ptr<mad_state> make_long_state(mad_state_version version,
     for (std::uint8_t i = 0; i < 24; ++i) {
         state->cards[i].bridge = {{0x02, 0, 0, 0, 1, i}};
         state->cards[i].handle.value = static_cast<std::uint16_t>(1 + i);
+        state->cards[i].abilities.capacity = MAD_CAPACITY;
     }
     REQUIRE(mad_state_part_count(state.get()) == 3);
     return state;
@@ -95,9 +96,14 @@ struct Bench {
     /** Every frame it has sent. */
     std::vector<Frame> sent;
 
-    /** Starts the bridge. */
-    Bench() {
-        const mad_bridge_config config{own_id, 1, {}};
+    /**
+     * Starts the bridge.
+     *
+     * @param capacity Its CAPACITY.
+     */
+    explicit Bench(std::uint8_t capacity = MAD_CAPACITY) {
+        mad_bridge_config config{own_id, 1, {}};
+        config.abilities.capacity = capacity;
         mad_bridge_start(bridge.get(), {now}, &config);
         mad_bridge_set_link(bridge.get(), {now}, true);
     }
@@ -149,6 +155,7 @@ struct Bench {
         message.sender = {from, false, true, false};
         message.follows = follows;
         message.held = held;
+        message.abilities.capacity = MAD_CAPACITY;
         Frame frame(MAD_BRIDGE_FRAME_SIZE);
         mad_write_bridge_frame(&message, frame.data());
         deliver(frame);
@@ -158,9 +165,11 @@ struct Bench {
      * Delivers a BRIDGE message from a bridge whose card is READY.
      *
      * @param from Who sends it.
+     * @param capacity Its CAPACITY.
      */
-    void hear_card(mad_bridge_id from) {
+    void hear_card(mad_bridge_id from, std::uint8_t capacity = MAD_CAPACITY) {
         mad_bridge_message message{};
+        message.abilities.capacity = capacity;
         message.sender = {from, true, false, false};
         message.card.id = 0x0042;
         message.card.contract = MAD_VERSION_CODE(2, 0, 0);
@@ -607,7 +616,8 @@ TEST_CASE("A state takes effect at its time") {
  * @START_SCENARIO
  * @GIVEN{A bridge that has heard as many others as it can keep track of}
  * @WHEN{It hears another}
- * @THEN{That one takes the place of the one that has been gone for longest}
+ * @THEN{That one takes the place of the one that has been gone for longest,
+ * or else of one that matters less}
  * @END_SCENARIO
  */
 TEST_CASE("A new bridge takes the place of one that has gone") {
@@ -634,6 +644,34 @@ TEST_CASE("A new bridge takes the place of one that has gone") {
             }
         }
 
+        WHEN("it hears one with a card while they are all present") {
+            bench.hear_card(peer_id);
+
+            THEN("that one takes the place of one without a card") {
+                REQUIRE(knows(peer_id));
+                REQUIRE_FALSE(knows(other(0)));
+                REQUIRE(knows(other(1)));
+            }
+
+            THEN("the one it replaced does not come back") {
+                bench.hear_bridge(other(0), {}, {});
+                REQUIRE_FALSE(knows(other(0)));
+            }
+        }
+
+        WHEN("it hears a coordinator while they are all present") {
+            const auto state = make_state({5, 1, old_id}, 111);
+            bench.hear_coordinator(*state);
+
+            THEN("it follows that one, and keeps it when more cards appear") {
+                REQUIRE(bench.held().network_time_us == 111);
+                for (std::uint8_t i = 0; i < 100; ++i) {
+                    bench.hear_card({{0x02, 0, 0, 0, 2, i}});
+                }
+                REQUIRE(knows(old_id));
+            }
+        }
+
         WHEN("it hears another after all but the first have gone") {
             bench.run_for(2 * second);
             bench.hear_bridge(other(0), {}, {});
@@ -645,6 +683,208 @@ TEST_CASE("A new bridge takes the place of one that has gone") {
                 REQUIRE(knows(other(0)));
                 REQUIRE_FALSE(knows(other(1)));
                 REQUIRE(knows(other(2)));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge with a CAPACITY of 1}
+ * @WHEN{It hears bridges whose state lists more than 16 cards}
+ * @THEN{It does not hold that state or act as coordinator, until those
+ * bridges have gone}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge does not coordinate a system that is too large for it") {
+    GIVEN("a bridge with a CAPACITY of 1") {
+        Bench bench(1);
+        const mad_state_version version{5, 1, old_id};
+        const auto state = make_long_state(version, 333);
+        // Lets time pass while another bridge that holds the state is heard.
+        const auto takes_over_within = [&](std::uint64_t duration) {
+            const std::uint64_t end = bench.now + duration;
+            while (bench.now < end) {
+                bench.hear_bridge(peer_id, old_id, version);
+                bench.run_for(100 * ms);
+                if (mad_bridge_is_coordinator(bench.bridge.get())) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        WHEN("it follows their coordinator") {
+            for (int i = 0; i < 12; ++i) {
+                bench.hear_coordinator(*state);
+                bench.run_for(250 * ms);
+            }
+
+            THEN("it is too small, and does not ask for the state") {
+                REQUIRE(mad_bridge_is_too_small(bench.bridge.get()));
+                REQUIRE(mad_state_version_is_none(bench.held().version));
+                REQUIRE(bench.requests().empty());
+            }
+
+            THEN("it does not take over when the coordinator is lost") {
+                REQUIRE_FALSE(takes_over_within(5 * second));
+            }
+
+            THEN("it is no longer too small once the state fits") {
+                bench.hear_coordinator(*make_state({5, 2, old_id}, 222));
+                REQUIRE_FALSE(mad_bridge_is_too_small(bench.bridge.get()));
+                REQUIRE(bench.held().network_time_us == 222);
+                REQUIRE(takes_over_within(5 * second));
+            }
+        }
+
+        WHEN("the state fits, but lists it as too small") {
+            // The coordinator also counts bridges that this one can't hear.
+            const auto small_state = make_state({5, 2, old_id}, 222);
+            small_state->card_count = 1;
+            small_state->cards[0].bridge = own_id;
+            small_state->cards[0].handle.value = 1;
+            small_state->cards[0].faults = 1 << MAD_FAULT_VERSION;
+            small_state->cards[0].present = true;
+            bench.hear_coordinator(*small_state);
+            REQUIRE(bench.held().network_time_us == 222);
+
+            THEN("it believes that for as long as it has a coordinator") {
+                REQUIRE(mad_bridge_is_too_small(bench.bridge.get()));
+            }
+
+            THEN("it takes over if the bridges that are left are few enough") {
+                REQUIRE(takes_over_within(5 * second));
+            }
+        }
+
+        WHEN("it takes over before it has seen the state") {
+            REQUIRE(takes_over_within(3 * second));
+            const auto requests = bench.requests();
+            REQUIRE(requests.size() == 1);
+            bench.send_state(*state,
+                             {peer_id, own_id, request_id(requests[0])});
+
+            THEN("it steps down, and stays down") {
+                REQUIRE_FALSE(mad_bridge_is_coordinator(bench.bridge.get()));
+                REQUIRE(mad_bridge_is_too_small(bench.bridge.get()));
+                REQUIRE_FALSE(takes_over_within(5 * second));
+            }
+
+            THEN("it takes over again once the other bridge has gone") {
+                bench.run_for(4 * second);
+                REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator with a CAPACITY of 4, whose own bridge has no card}
+ * @WHEN{Bridges with a CAPACITY of 1 join it, before or after many others}
+ * @THEN{The first ones keep the system small, and the last ones are reported
+ * as too small}
+ * @END_SCENARIO
+ */
+TEST_CASE("A system does not outgrow the smallest bridge in it") {
+    GIVEN("a coordinator with a CAPACITY of 4") {
+        Bench bench(4);
+        constexpr std::uint16_t fault = 1 << MAD_FAULT_VERSION;
+        constexpr mad_bridge_id small{{0x02, 0, 0, 0, 2, 0}};
+        const auto large = [](std::size_t number) {
+            return mad_bridge_id{
+                {0x02, 0, 0, 0, 1, static_cast<std::uint8_t>(number)}};
+        };
+        // Lets time pass while some large bridges, and maybe the small one,
+        // are heard once a second. The small one comes last.
+        const auto run_with = [&](std::size_t count, bool with_small,
+                                  int seconds) {
+            for (int i = 0; i < seconds; ++i) {
+                for (std::size_t number = 0; number < count; ++number) {
+                    bench.hear_card(large(number));
+                }
+                if (with_small) {
+                    bench.hear_card(small, 1);
+                }
+                bench.run_for(1 * second);
+            }
+        };
+        const auto listed = [&bench](mad_bridge_id id) {
+            return mad_state_find_card(&bench.held(), id);
+        };
+        const auto is_full = [&bench] {
+            return (bench.held().host_status & MAD_HOST_FULL) != 0;
+        };
+
+        WHEN("a small bridge joins 20 others") {
+            run_with(20, false, 4);
+            REQUIRE(bench.held().card_count == 20);
+            run_with(20, true, 2);
+
+            THEN("its card is listed with a fault, and nothing is left out") {
+                REQUIRE(bench.held().card_count == 21);
+                REQUIRE(listed(small)->faults == fault);
+                REQUIRE(listed(small)->present);
+                REQUIRE_FALSE(is_full());
+            }
+
+            THEN("the system can still grow") {
+                run_with(25, true, 2);
+                REQUIRE(bench.held().card_count == 26);
+                REQUIRE(listed(large(24))->faults == 0);
+                REQUIRE_FALSE(is_full());
+            }
+        }
+
+        WHEN("20 others join a small bridge") {
+            run_with(0, true, 4);
+            run_with(20, true, 6);
+
+            THEN("there is room for 16 bridges, and the rest are left out") {
+                // The coordinator has no card.
+                REQUIRE(bench.held().card_count == 15);
+                REQUIRE(listed(small)->faults == 0);
+                REQUIRE(listed(large(13))->faults == 0);
+                REQUIRE(listed(large(14)) == nullptr);
+                REQUIRE(is_full());
+            }
+
+            THEN("startup does not wait for those that are left out") {
+                // None of them is synchronised, which it waits 10 s for.
+                run_with(20, true, 6);
+                REQUIRE(is_full());
+                REQUIRE((bench.held().host_status &
+                         MAD_HOST_STARTUP_COMPLETE) != 0);
+            }
+
+            THEN("the system is no longer full once they have gone") {
+                run_with(14, true, 4);
+                REQUIRE_FALSE(is_full());
+                REQUIRE(bench.held().card_count == 15);
+            }
+
+            THEN("it stays small while the small bridge is away") {
+                run_with(20, false, 5);
+                REQUIRE_FALSE(listed(small)->present);
+                REQUIRE(bench.held().card_count == 15);
+                REQUIRE(is_full());
+                run_with(20, true, 2);
+                REQUIRE(listed(small)->present);
+                REQUIRE(listed(small)->faults == 0);
+            }
+        }
+
+        WHEN("a small bridge joins just before the system would be too large") {
+            run_with(14, false, 4);
+            run_with(14, true, 2);
+            REQUIRE(listed(small)->faults == 0);
+            run_with(15, true, 2);
+
+            THEN("it stays, and the next one is left out") {
+                REQUIRE(listed(small)->faults == 0);
+                REQUIRE(listed(large(14)) == nullptr);
+                REQUIRE(is_full());
             }
         }
     }

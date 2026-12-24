@@ -260,6 +260,7 @@ static void check_same_card(const mad_state_card *a, const mad_state_card *b) {
     require(can->max_delay_us == other->max_delay_us);
     require(can->hot_plug == other->hot_plug);
     require(can->aux_power == other->aux_power);
+    require(can->capacity == other->capacity);
 }
 
 /**
@@ -654,7 +655,9 @@ static void deliver_strangers(fuzz_network *network, size_t to) {
             const mad_bridge_message message = {
                 .sender = sender,
                 .follows = network->bridges[to]->coordination.follows,
-                .held = held};
+                .held = held,
+                .faults = take(input),
+                .abilities = {.capacity = take(input)}};
             size = mad_write_bridge_frame(&message, frame);
         }
         deliver(network, to, frame, size);

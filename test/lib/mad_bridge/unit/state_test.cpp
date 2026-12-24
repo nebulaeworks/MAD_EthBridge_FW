@@ -74,7 +74,8 @@ std::unique_ptr<mad_state> make_state(std::uint16_t cards,
                           .receive_time_us = 52,
                           .max_delay_us = 2000,
                           .hot_plug = i % 2 == 0,
-                          .aux_power = i % 2 != 0};
+                          .aux_power = i % 2 != 0,
+                          .capacity = static_cast<std::uint8_t>(1 + i % 45)};
         card.faults = 1 << MAD_FAULT_NO_STREAM;
         card.restarts = static_cast<std::uint16_t>(0x300 + i);
         card.present = i % 2 == 0;

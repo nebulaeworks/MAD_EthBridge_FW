@@ -269,6 +269,9 @@ typedef struct mad_bridge_abilities {
 
     /** Whether it supplies V_AUX. */
     bool aux_power;
+
+    /** How large a system it can be part of, 1-45. */
+    uint8_t capacity;
 } mad_bridge_abilities;
 
 /**

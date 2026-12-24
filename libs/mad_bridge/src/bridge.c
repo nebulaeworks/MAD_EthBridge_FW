@@ -97,7 +97,8 @@ static void take_bridge_message(mad_bridge *bridge, mad_instant now,
     if (!readable || !mad_same_bridge(message.sender.id, source)) {
         return;
     }
-    mad_peer *peer = mad_peers_find_or_add(bridge, source);
+    mad_peer *peer = mad_peers_find_or_add(
+        bridge, &message.sender, mad_same_bridge(message.follows, source));
     if (peer == nullptr) {
         return;
     }
@@ -131,7 +132,7 @@ static void take_coordinator_message(mad_bridge *bridge, mad_instant now,
         !mad_same_bridge(message.sender.id, source)) {
         return;
     }
-    mad_peer *peer = mad_peers_find_or_add(bridge, source);
+    mad_peer *peer = mad_peers_find_or_add(bridge, &message.sender, true);
     if (peer == nullptr) {
         return;
     }
@@ -170,8 +171,13 @@ static uint64_t time_to_apply(const mad_bridge *bridge, mad_instant now) {
  */
 static void pass_on(mad_bridge *bridge, mad_instant now,
                     mad_exchange_outcome outcome) {
-    if (outcome != MAD_EXCHANGE_NOT_ENDED &&
-        mad_bridge_is_coordinator(bridge)) {
+    if (outcome == MAD_EXCHANGE_NOT_ENDED ||
+        !mad_bridge_is_coordinator(bridge)) {
+        return;
+    }
+    if (outcome == MAD_EXCHANGE_TOO_LARGE) {
+        mad_coordinator_stop(bridge);
+    } else {
         mad_coordinator_adopted(bridge, now,
                                 bridge->coordination.request.target,
                                 outcome == MAD_EXCHANGE_RECEIVED);
@@ -211,6 +217,10 @@ void mad_bridge_start(mad_bridge *bridge, mad_instant now,
                       const mad_bridge_config *config) {
     memset(bridge, 0, sizeof *bridge);
     bridge->config = *config;
+    uint8_t *capacity = &bridge->config.abilities.capacity;
+    if (*capacity == 0 || *capacity > MAD_CAPACITY) {
+        *capacity = MAD_CAPACITY;
+    }
     bridge->random.state = config->seed;
     bridge->regular_due.ns = MAD_NEVER;
     bridge->change_due.ns = MAD_NEVER;

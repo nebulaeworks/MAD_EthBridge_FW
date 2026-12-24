@@ -26,7 +26,8 @@ static constexpr uint64_t PART_INTERVAL = 1 * MAD_MS;
  */
 static bool is_wanted(const mad_bridge *bridge, mad_state_version version) {
     const mad_state_version held = mad_store_held(&bridge->store)->version;
-    if (!mad_same_bridge(version.coordinator, bridge->coordination.follows)) {
+    if (!mad_same_bridge(version.coordinator, bridge->coordination.follows) ||
+        mad_state_version_equal(version, bridge->coordination.unfit)) {
         return false;
     }
     return !mad_same_bridge(held.coordinator, version.coordinator) ||
@@ -51,6 +52,37 @@ static bool misses_state(const mad_bridge *bridge) {
     const mad_assembly *assembly = &bridge->store.assembly;
     return (is_wanted(bridge, announced->held) && !refused) ||
            (assembly->active && is_wanted(bridge, assembly->version));
+}
+
+/**
+ * Whether a bridge has room for the state that a part belongs to. If not, it
+ * remembers that, so that it does not ask for the same state again.
+ *
+ * @param bridge The bridge.
+ * @param part The part.
+ * @return Whether it has, as far as the part shows.
+ */
+static bool has_room(mad_bridge *bridge, const mad_state_part *part) {
+    if (mad_state_part_fits(part, bridge->config.abilities.capacity)) {
+        return true;
+    }
+    bridge->coordination.unfit = part->version;
+    return false;
+}
+
+/**
+ * Holds the state whose parts have all arrived.
+ *
+ * @param bridge The bridge.
+ * @return Whether the state is now held.
+ */
+static bool hold(mad_bridge *bridge) {
+    const mad_state_version none = {};
+    if (!mad_store_finish(&bridge->store)) {
+        return false;
+    }
+    bridge->coordination.unfit = none;
+    return true;
 }
 
 /**
@@ -151,11 +183,15 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
         !is_wanted(bridge, part.version)) {
         return finish(bridge, false);
     }
+    if (!has_room(bridge, &part)) {
+        mad_exchange_cancel(bridge);
+        return MAD_EXCHANGE_TOO_LARGE;
+    }
     request->due = mad_instant_after(now, PARTS_TIMEOUT);
     if (!mad_store_take_part(&bridge->store, &part, header->request_id)) {
         return MAD_EXCHANGE_NOT_ENDED;
     }
-    return finish(bridge, mad_store_finish(&bridge->store));
+    return finish(bridge, hold(bridge));
 }
 
 /**
@@ -176,8 +212,10 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_bridge_id source,
     }
     // If parts are still missing, the next poll starts the wait again.
     bridge->coordination.fetch_due.ns = MAD_NEVER;
-    if (mad_store_take_part(&bridge->store, &part, 0)) {
-        mad_store_finish(&bridge->store);
+    if (!has_room(bridge, &part)) {
+        mad_store_abandon(&bridge->store);
+    } else if (mad_store_take_part(&bridge->store, &part, 0)) {
+        hold(bridge);
     }
 }
 

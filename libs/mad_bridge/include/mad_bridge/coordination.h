@@ -64,10 +64,30 @@ typedef struct mad_state_reply {
 } mad_state_reply;
 
 /**
+ * What the coordinator has decided about a bridge and its card.
+ */
+typedef enum mad_place : uint8_t {
+    /** Nothing yet, because too little is known about it. */
+    MAD_PLACE_UNDECIDED,
+
+    /** It is part of the system. */
+    MAD_PLACE_IN,
+
+    /** The system is too large for it. Its card is listed with a fault. */
+    MAD_PLACE_TOO_SMALL,
+
+    /** There is no room for it. Its card is not listed. */
+    MAD_PLACE_LEFT_OUT
+} mad_place;
+
+/**
  * A bridge's work as coordinator. It only matters while the bridge follows
  * itself.
  */
 typedef struct mad_coordinator {
+    /** Whether there is room for its own card. */
+    mad_place own_place;
+
     /** When it became coordinator. */
     mad_instant since;
 
@@ -141,6 +161,10 @@ typedef struct mad_coordination {
 
     /** The state it has asked for. */
     mad_state_request request;
+
+    /** The last state it was sent that is too large for it, or none if it has
+     * since held one that is not. */
+    mad_state_version unfit;
 
     /** The states it is sending to those who asked. */
     mad_state_reply replies[MAD_REPLIES_MAX];
