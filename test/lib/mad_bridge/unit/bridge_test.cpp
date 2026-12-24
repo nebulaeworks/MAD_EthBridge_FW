@@ -122,6 +122,14 @@ struct Bench {
         mad_bridge_card_done(&bridge, {now}, true, values);
     }
 
+    /** Lets the read that the bridge last asked for fail. */
+    void miss() {
+        REQUIRE_FALSE(card_actions.empty());
+        REQUIRE(card_actions.back().kind == MAD_ACTION_CARD_READ);
+        card_actions.clear();
+        mad_bridge_card_done(&bridge, {now}, false, nullptr);
+    }
+
     /**
      * Delivers a BRIDGE frame from another bridge.
      *
@@ -366,6 +374,52 @@ TEST_CASE("A card is powered and reset and then identified") {
                 REQUIRE(bench.card_actions[0].kind == MAD_ACTION_CARD_WRITE);
                 REQUIRE(bench.card_actions[0].address == MAD_REG_INT_FLAGS);
                 REQUIRE(bench.card_actions[0].value == MAD_INT_READY);
+            }
+
+            THEN("one read that fails is only tried again") {
+                const auto restarts = bench.bridge.card.restarts;
+                bench.run_for(500 * ms);
+                bench.miss();
+                REQUIRE(bench.card_actions.empty());
+                bench.run_for(10 * ms);
+                REQUIRE(bench.bridge.card.faults == 0);
+                REQUIRE(bench.bridge.card.status == MAD_STATUS_READY);
+                bench.answer(ready_card().data());
+
+                // The next failures are counted from nothing again.
+                bench.run_for(500 * ms);
+                bench.miss();
+                bench.run_for(10 * ms);
+                bench.miss();
+                bench.run_for(10 * ms);
+                bench.answer(ready_card().data());
+                REQUIRE(bench.bridge.card.phase == MAD_CARD_RUNNING);
+                REQUIRE(bench.bridge.card.faults == 0);
+                REQUIRE(bench.bridge.card.restarts == restarts);
+            }
+
+            THEN("three in a row are a fault, and it is reset for 10 ms") {
+                bench.run_for(500 * ms);
+                bench.miss();
+                bench.run_for(10 * ms);
+                bench.miss();
+                bench.run_for(10 * ms);
+                bench.miss();
+                REQUIRE(bench.bridge.card.faults == 1 << MAD_FAULT_NO_ANSWER);
+                REQUIRE(bench.bridge.card.status == 0);
+
+                bench.run_for(10 * ms - 1);
+                REQUIRE(bench.card_actions.size() == 1);
+                REQUIRE(bench.card_actions[0].kind == MAD_ACTION_CARD_RESET);
+                REQUIRE(bench.card_actions[0].on);
+                bench.run_for(1);
+                REQUIRE(bench.card_actions.size() == 3);
+                REQUIRE(bench.card_actions[1].kind == MAD_ACTION_CARD_RESET);
+                REQUIRE_FALSE(bench.card_actions[1].on);
+
+                bench.answer(ready_card().data());
+                REQUIRE(bench.bridge.card.phase == MAD_CARD_RUNNING);
+                REQUIRE(bench.bridge.card.faults == 0);
             }
 
             THEN("removing it cuts its power and forgets it") {

@@ -1,8 +1,8 @@
 /**
  * @file
- * A bridge's own card: powering it, identifying it and watching its
- * STATUS. This covers steps 1 to 5 of the card lifecycle in section 8 of
- * the card contract.
+ * A bridge's own card: powering it, identifying it, watching its STATUS and
+ * resetting it if it stops answering. This covers steps 1 to 5 of the card
+ * lifecycle in section 8 of the card contract.
  */
 
 #pragma once
@@ -49,6 +49,13 @@ typedef struct mad_card {
 
     /** Whether a card was removed, and its power is still to be cut. */
     bool power_off_due;
+
+    /** Whether it has stopped answering, and is still to be reset. */
+    bool reset_due;
+
+    /** How many reads and writes in a row it has not answered, since it last
+     * did. */
+    uint8_t missed;
 
     /** Whether a read or write has been asked for and has not finished. */
     bool busy;

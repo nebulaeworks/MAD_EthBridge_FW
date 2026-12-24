@@ -122,7 +122,7 @@ class Switch {
     [[nodiscard]] const SwitchCounters &counters() const { return counters_; }
 
   private:
-    /** An Ethernet address. */
+    /** A MAC address. */
     using Address = std::array<std::uint8_t, 6>;
 
     /**

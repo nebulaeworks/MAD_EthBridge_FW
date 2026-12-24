@@ -140,6 +140,9 @@ class Card {
     /** Makes the card stop answering, until it is reset or loses power. */
     void hang();
 
+    /** Makes the card stop answering for good, whatever is done to it. */
+    void break_down();
+
   private:
     /**
      * Starts again from reset if the card has power and is not held in
@@ -207,6 +210,9 @@ class Card {
 
     /** Whether the clocks run. */
     bool clocks_running_{};
+
+    /** Whether the card has stopped working for good. */
+    bool broken_{};
 
     /** Whether the card answers on I2C. */
     bool answering_{};

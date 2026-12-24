@@ -215,6 +215,17 @@ TEST_CASE("Card forgets its settings when it restarts") {
             }
         }
 
+        WHEN("it breaks down") {
+            card.break_down();
+
+            THEN("a reset does not bring it back") {
+                card.set_reset(true);
+                card.set_reset(false);
+                scheduler.run_for(10s);
+                REQUIRE_FALSE(card.read(MAD_REG_ID, 1));
+            }
+        }
+
         WHEN("it is told to shut down") {
             write_one(card, MAD_REG_CONTROL,
                       MAD_CONTROL_MUTE | MAD_CONTROL_SHUTDOWN);

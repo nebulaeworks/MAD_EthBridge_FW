@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "frame.h"
 #include "internal.h"
 #include "mad_bridge/registers.h"
 #include "time_units.h"
@@ -79,7 +80,7 @@ static void hear(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
  *
  * @param bridge The bridge that heard it.
  * @param now The current time.
- * @param source The Ethernet address it came from.
+ * @param source The MAC address it came from.
  * @param header Its control header.
  * @param body What follows the header.
  */
@@ -115,7 +116,7 @@ static void take_bridge_message(mad_bridge *bridge, mad_instant now,
  *
  * @param bridge The bridge that heard it.
  * @param now The current time.
- * @param source The Ethernet address it came from.
+ * @param source The MAC address it came from.
  * @param header Its control header.
  * @param body What follows the header.
  */
@@ -181,7 +182,7 @@ static void pass_on(mad_bridge *bridge, mad_instant now,
  *
  * @param bridge The bridge that heard it.
  * @param now The current time.
- * @param source The Ethernet address it came from.
+ * @param source The MAC address it came from.
  * @param header Its control header.
  * @param body What follows the header.
  */
@@ -282,8 +283,12 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
         hear(bridge, now, peer);
     }
 
+    // A switch sends a frame to every port if it does not know the way, so
+    // this may be a message for another bridge.
     mad_control_header header;
     if (frame.ethertype != MAD_ETHERTYPE ||
+        !(mad_same_bridge(frame.destination, bridge->config.id) ||
+          mad_same_bridge(frame.destination, MAD_CONTROL_TO_ALL)) ||
         !mad_read_control_header(frame.payload, frame.payload_size, &header)) {
         return;
     }

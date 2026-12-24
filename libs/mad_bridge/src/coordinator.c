@@ -144,19 +144,38 @@ static mad_state_card *find_entry(mad_state *state, mad_bridge_id bridge) {
 }
 
 /**
- * Picks a handle that no card has.
+ * Whether a handle stands for a card or for the Host.
+ *
+ * @param state The state.
+ * @param handle The handle.
+ * @return Whether it is taken.
+ */
+static bool is_taken(const mad_state *state, mad_handle handle) {
+    if (handle.value == MAD_HOST_HANDLE) {
+        return true;
+    }
+    for (size_t i = 0; i < state->card_count; ++i) {
+        if (state->cards[i].handle.value == handle.value) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Picks the lowest handle that no card has.
+ *
+ * @internal
+ * A card's entry stays for as long as the system runs, so this never gives
+ * away the handle of a card that has gone. There are far more handles than
+ * entries, so it always finds one.
  *
  * @param state The state.
  * @return The handle.
  */
 static mad_handle free_handle(const mad_state *state) {
     mad_handle handle = {1};
-    for (size_t i = 0; i < state->card_count; ++i) {
-        if (state->cards[i].handle.value >= handle.value) {
-            handle.value = (uint16_t)(state->cards[i].handle.value + 1);
-        }
-    }
-    if (handle.value == MAD_HOST_HANDLE) {
+    while (is_taken(state, handle)) {
         ++handle.value;
     }
     return handle;
@@ -307,8 +326,8 @@ static bool update_cards(const mad_bridge *bridge, mad_instant now,
 }
 
 /**
- * Whether a bridge's card, if it has one, is listed and has either started
- * or failed to.
+ * Whether a bridge's card, if it has one, has either started or failed to.
+ * One that is not listed because the list is full never will.
  *
  * @param state The state.
  * @param message What the bridge says.
@@ -321,7 +340,10 @@ static bool has_settled(const mad_state *state,
     }
     const mad_state_card *entry =
         mad_state_find_card(state, message->sender.id);
-    return entry != nullptr && (entry->ready || entry->faults != 0);
+    if (entry == nullptr) {
+        return state->card_count == MAD_CARDS_MAX;
+    }
+    return entry->ready || entry->faults != 0;
 }
 
 /**

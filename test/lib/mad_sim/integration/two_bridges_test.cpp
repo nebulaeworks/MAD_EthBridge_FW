@@ -151,13 +151,29 @@ TEST_CASE("A bridge hears about changes to the other card") {
             }
         }
 
-        WHEN("the card hangs") {
-            pair.second.card()->hang();
+        WHEN("the card breaks down") {
+            pair.second.card()->break_down();
             pair.simulation.run_for(2s);
 
             THEN("fault 1 is reported within 2 s") {
                 REQUIRE(message->faults == 1 << MAD_FAULT_NO_ANSWER);
                 REQUIRE(message->status == 0);
+            }
+        }
+
+        WHEN("the card hangs") {
+            pair.second.card()->hang();
+            bool reported = false;
+            for (int i = 0; i < 200; ++i) {
+                pair.simulation.run_for(10ms);
+                reported |= message->faults == 1 << MAD_FAULT_NO_ANSWER;
+            }
+
+            THEN("fault 1 is reported, and a reset brings the card back") {
+                REQUIRE(reported);
+                REQUIRE(message->faults == 0);
+                REQUIRE(message->status == MAD_STATUS_READY);
+                REQUIRE(message->restarts != restarts);
             }
         }
 

@@ -129,11 +129,19 @@ void Card::hang() {
 /**
  *
  */
+void Card::break_down() {
+    broken_ = true;
+    hang();
+}
+
+/**
+ *
+ */
 void Card::begin() {
     ++*run_;
     answering_ = false;
     registers_.fill(0);
-    if (!powered_ || held_in_reset_) {
+    if (!powered_ || held_in_reset_ || broken_) {
         return;
     }
 

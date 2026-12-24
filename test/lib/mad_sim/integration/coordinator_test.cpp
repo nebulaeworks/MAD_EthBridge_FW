@@ -647,7 +647,7 @@ TEST_CASE("The card list follows the cards") {
         }
 
         WHEN("a card stops answering") {
-            changed.card()->hang();
+            changed.card()->break_down();
             system.simulation.run_for(3s);
 
             THEN("its fault is listed, and it is still present") {

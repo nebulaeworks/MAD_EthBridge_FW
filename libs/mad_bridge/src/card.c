@@ -25,6 +25,13 @@ static constexpr uint64_t FAULTY_INTERVAL = 100 * MAD_MS;
  * that something is wrong. */
 static constexpr uint64_t RUNNING_INTERVAL = 500 * MAD_MS;
 
+/** How many times in a row a card may miss before it has stopped answering.
+ * A single miss can be noise on the bus. */
+static constexpr uint8_t MISSES = 3;
+
+/** How soon to try again after a miss. */
+static constexpr uint64_t RETRY_INTERVAL = 10 * MAD_MS;
+
 /**
  * Sets or clears one fault.
  *
@@ -127,6 +134,33 @@ static void take_registers(mad_card *card, mad_instant now,
 }
 
 /**
+ * Notes that the card has not answered.
+ *
+ * @param card The card.
+ * @param now The current time.
+ */
+static void miss(mad_card *card, mad_instant now) {
+    if (card->phase == MAD_CARD_IDENTIFYING) {
+        if (overdue(card, now, ANSWER_LIMIT)) {
+            set_fault(card, MAD_FAULT_NO_ANSWER, true);
+        }
+        wait(card, now);
+        return;
+    }
+    if (++card->missed < MISSES) {
+        card->next_step = mad_instant_after(now, RETRY_INTERVAL);
+        return;
+    }
+    set_fault(card, MAD_FAULT_NO_ANSWER, true);
+    card->missed = 0;
+    card->status = 0;
+    card->flags_to_clear = 0;
+    card->phase = MAD_CARD_POWERING;
+    card->reset_due = true;
+    card->next_step = now;
+}
+
+/**
  *
  */
 void mad_card_start(mad_card *card, uint16_t restarts) {
@@ -152,6 +186,8 @@ void mad_card_set_present(mad_card *card, mad_instant now, bool present) {
     card->phase = MAD_CARD_ABSENT;
     card->next_step.ns = MAD_NEVER;
     card->power_off_due = card->powered;
+    card->reset_due = false;
+    card->missed = 0;
     card->stale = card->busy;
     card->flags_to_clear = 0;
     card->identity = unknown;
@@ -182,6 +218,13 @@ bool mad_card_poll(mad_card *card, mad_instant now, mad_action *action) {
             card->powered = true;
             card->next_step = mad_instant_after(now, RESET_TIME);
             action->kind = MAD_ACTION_CARD_POWER;
+            action->on = true;
+            return true;
+        }
+        if (card->reset_due) {
+            card->reset_due = false;
+            card->next_step = mad_instant_after(now, RESET_TIME);
+            action->kind = MAD_ACTION_CARD_RESET;
             action->on = true;
             return true;
         }
@@ -231,16 +274,11 @@ void mad_card_done(mad_card *card, mad_instant now, bool answered,
     }
 
     if (!answered) {
-        card->status = 0;
-        card->flags_to_clear = 0;
-        if (card->phase != MAD_CARD_IDENTIFYING) {
-            identify(card, now);
-            set_fault(card, MAD_FAULT_NO_ANSWER, true);
-        } else if (overdue(card, now, ANSWER_LIMIT)) {
-            set_fault(card, MAD_FAULT_NO_ANSWER, true);
-        }
-        wait(card, now);
-    } else if (card->flags_to_clear != 0) {
+        miss(card, now);
+        return;
+    }
+    card->missed = 0;
+    if (card->flags_to_clear != 0) {
         card->flags_to_clear = 0;
         wait(card, now);
     } else {

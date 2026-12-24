@@ -6,9 +6,11 @@
  * so a whole simulated system rarely gets into them.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -128,6 +130,22 @@ struct Bench {
         message.sender = {from, false, true, false};
         message.follows = follows;
         message.held = held;
+        Frame frame(MAD_BRIDGE_FRAME_SIZE);
+        mad_write_bridge_frame(&message, frame.data());
+        deliver(frame);
+    }
+
+    /**
+     * Delivers a BRIDGE message from a bridge whose card is READY.
+     *
+     * @param from Who sends it.
+     */
+    void hear_card(mad_bridge_id from) {
+        mad_bridge_message message{};
+        message.sender = {from, true, false, false};
+        message.card.id = 0x0042;
+        message.card.contract = MAD_VERSION_CODE(2, 0, 0);
+        message.status = MAD_STATUS_READY;
         Frame frame(MAD_BRIDGE_FRAME_SIZE);
         mad_write_bridge_frame(&message, frame.data());
         deliver(frame);
@@ -480,6 +498,122 @@ TEST_CASE("A new bridge takes the place of one that has gone") {
                 REQUIRE_FALSE(knows(other(1)));
                 REQUIRE(knows(other(2)));
             }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator whose own card never answers}
+ * @WHEN{The cards of other bridges fill the card list, or almost}
+ * @THEN{Startup waits for the card only if there is room to list it}
+ * @END_SCENARIO
+ */
+TEST_CASE("Startup does not wait for a card that does not fit") {
+    GIVEN("a coordinator whose own card never answers") {
+        Bench bench;
+        mad_bridge_set_card_present(bench.bridge.get(), {bench.now}, true);
+        const auto run_with = [&bench](std::size_t others) {
+            for (int i = 0; i < 20; ++i) {
+                for (std::size_t other = 0; other < others; ++other) {
+                    bench.hear_card(
+                        {{0x02, 0, 0, 0, 1, static_cast<std::uint8_t>(other)}});
+                }
+                bench.run_for(1 * second);
+            }
+            REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+            REQUIRE(bench.held().card_count == others);
+            return (bench.held().host_status & MAD_HOST_STARTUP_COMPLETE) != 0;
+        };
+
+        WHEN("other cards fill the list") {
+            const bool complete = run_with(MAD_CARDS_MAX);
+
+            THEN("startup completes without it") { REQUIRE(complete); }
+        }
+
+        WHEN("there is room for one more") {
+            const bool complete = run_with(MAD_CARDS_MAX - 1);
+
+            THEN("startup waits for it") { REQUIRE_FALSE(complete); }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge that has taken over a state with the highest handle}
+ * @WHEN{New cards appear}
+ * @THEN{They get handles that are free}
+ * @END_SCENARIO
+ */
+TEST_CASE("Handles do not run out after the highest one") {
+    GIVEN("a bridge that has taken over a state with the highest handle") {
+        Bench bench;
+        const auto state = make_state({5, 1, old_id}, 111);
+        state->card_count = 1;
+        state->cards[0].bridge = old_id;
+        state->cards[0].handle.value = UINT16_MAX;
+        bench.run_for(2 * second);
+        bench.hear_coordinator(*state);
+
+        WHEN("enough new cards appear to pass the Host's handle") {
+            // Once the coordinator is lost, so that it is not cut off.
+            bench.run_for(800 * ms);
+            for (std::uint8_t i = 0; i < 9; ++i) {
+                bench.hear_card({{0x02, 0, 0, 0, 1, i}});
+            }
+            bench.run_for(500 * ms);
+            REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+
+            THEN("each has its own, and none is 0 or the Host's") {
+                REQUIRE(bench.held().card_count == 10);
+                std::set<std::uint16_t> handles;
+                for (std::size_t i = 0; i < 10; ++i) {
+                    handles.insert(bench.held().cards[i].handle.value);
+                }
+                REQUIRE(handles.size() == 10);
+                REQUIRE_FALSE(handles.contains(0));
+                REQUIRE_FALSE(handles.contains(MAD_HOST_HANDLE));
+                REQUIRE(handles.contains(UINT16_MAX));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge that holds a state}
+ * @WHEN{A request reaches it through a switch that sends it everywhere}
+ * @THEN{It replies only if the request is for itself}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge ignores messages for other bridges") {
+    GIVEN("a bridge that holds a state") {
+        Bench bench;
+        bench.run_for(3 * second);
+        const auto replies_to = [&bench](mad_bridge_id target) {
+            bench.sent.clear();
+            Frame frame(MAD_CONTROL_FRAME_MAX);
+            frame.resize(
+                mad_write_get_state_frame(peer_id, target, 77, frame.data()));
+            bench.deliver(frame);
+            bench.run_for(50 * ms);
+            return std::ranges::count_if(bench.sent, [](const Frame &sent) {
+                return sent[15] == MAD_FRAME_REPLY;
+            });
+        };
+
+        WHEN("a request arrives for it") {
+            const auto replies = replies_to(own_id);
+
+            THEN("it replies") { REQUIRE(replies == 1); }
+        }
+
+        WHEN("a request arrives for another bridge") {
+            const auto replies = replies_to(old_id);
+
+            THEN("it does not reply") { REQUIRE(replies == 0); }
         }
     }
 }
