@@ -119,9 +119,29 @@ bool mad_state_version_is_none(mad_state_version version) {
 /**
  *
  */
+uint32_t mad_generation_after(uint32_t generation) {
+    return generation == UINT32_MAX ? 1 : generation + 1;
+}
+
+/**
+ *
+ */
+bool mad_generation_higher(uint32_t a, uint32_t b) {
+    if (a == 0 || b == 0) {
+        return a != 0 && b == 0;
+    }
+    // Counting past the largest number skips 0, which saves a step.
+    const uint32_t steps = a >= b ? a - b : a - b - 1;
+    return steps != 0 && steps < UINT32_C(1) << 31U;
+}
+
+/**
+ *
+ */
 bool mad_state_version_newer(mad_state_version a, mad_state_version b) {
-    return a.generation != b.generation ? a.generation > b.generation
-                                        : a.change > b.change;
+    return a.generation != b.generation
+               ? mad_generation_higher(a.generation, b.generation)
+               : a.change > b.change;
 }
 
 /**

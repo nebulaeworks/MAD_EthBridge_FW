@@ -38,10 +38,14 @@ typedef struct mad_assembly {
     /** How many have arrived. */
     uint8_t arrived;
 
-    /** Bytes in each part, or 0 if it has not arrived. */
-    uint16_t sizes[MAD_STATE_PARTS_MAX];
+    /** Whether each part has arrived. */
+    bool has_part[MAD_STATE_PARTS_MAX];
 
-    /** The parts, each with room for the largest one. */
+    /** Bytes in the parts that have arrived. */
+    size_t size;
+
+    /** The parts, in order. All but the last are full, so once they have all
+     * arrived there are no gaps. */
     uint8_t bytes[MAD_STATE_PARTS_MAX * MAD_STATE_PART_SIZE];
 } mad_assembly;
 
@@ -84,7 +88,7 @@ typedef struct mad_store {
  * different request, starts again from nothing.
  *
  * @param store The bridge's copy.
- * @param part The part.
+ * @param part The part, from mad_read_state_part().
  * @param request_id The request it replies to, or 0 for a STATE message.
  * @return Whether every part has now arrived.
  */

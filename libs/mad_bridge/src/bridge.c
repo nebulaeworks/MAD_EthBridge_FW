@@ -56,7 +56,8 @@ static void announce_changes(mad_bridge *bridge, mad_instant now) {
  * @param version A version that has been heard.
  */
 static void note_generation(mad_bridge *bridge, mad_state_version version) {
-    if (version.generation > bridge->coordination.highest_generation) {
+    if (mad_generation_higher(version.generation,
+                              bridge->coordination.highest_generation)) {
         bridge->coordination.highest_generation = version.generation;
     }
 }

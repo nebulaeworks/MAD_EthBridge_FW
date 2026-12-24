@@ -396,10 +396,8 @@ static void publish(mad_bridge *bridge, mad_instant now, mad_state *state) {
     mad_store *store = &bridge->store;
 
     if (coordinator->new_generation) {
-        // After the highest number comes 0, which means that there is no state.
-        if (coordination->highest_generation < UINT32_MAX) {
-            ++coordination->highest_generation;
-        }
+        coordination->highest_generation =
+            mad_generation_after(coordination->highest_generation);
         state->version.generation = coordination->highest_generation;
         state->version.change = 1;
         state->version.coordinator = bridge->config.id;

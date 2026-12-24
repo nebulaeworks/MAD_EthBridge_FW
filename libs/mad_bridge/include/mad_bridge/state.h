@@ -225,7 +225,8 @@ size_t mad_write_no_state_frame(const mad_state_envelope *envelope,
  * @param body What follows the control header.
  * @param size The LENGTH from the control header.
  * @param part Where to put the result, which points into body.
- * @return Whether it is a possible part of a state.
+ * @return Whether it is a possible part of a state. Every part except the
+ * last has to be full.
  */
 [[nodiscard]] bool mad_read_state_part(const uint8_t *body, size_t size,
                                        mad_state_part *part);

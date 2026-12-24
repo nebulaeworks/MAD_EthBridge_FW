@@ -582,7 +582,7 @@ static void deliver_state(fuzz_network *network, size_t to) {
     put_u16(state + 12, (how & 0x02U) != 0 ? take_u16(input) : routes);
     put_u16(state + 14, (how & 0x04U) != 0 ? take_u16(input) : settings);
 
-    // Other bridges may split it differently, and wrongly.
+    // Sometimes the parts are not full, or too long.
     const size_t part_size = take(input) % 4 != 0
                                  ? MAD_STATE_PART_SIZE
                                  : 100 + take_u16(input) % (PART_SIZE_MAX - 99);

@@ -38,10 +38,8 @@ typedef struct mad_state_request {
     /** How many times it has been sent. */
     uint8_t sent;
 
-    /** Whether any part of the reply has arrived. */
-    bool answered;
-
-    /** When to send it again, or give up. */
+    /** When to send it again, or give up. Each part of the reply that arrives
+     * puts this off. */
     mad_instant due;
 } mad_state_request;
 

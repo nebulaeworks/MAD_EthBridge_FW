@@ -189,8 +189,9 @@ void mad_follower_take_announcement(mad_bridge *bridge, const mad_peer *peer) {
     if (!stays(&announced, &peer->announcement)) {
         mad_coordinator_stop(bridge);
         follow(bridge, peer->id);
-    } else if (peer->announcement.held.generation >=
-               mad_store_held(&bridge->store)->version.generation) {
+    } else if (!mad_generation_higher(
+                   mad_store_held(&bridge->store)->version.generation,
+                   peer->announcement.held.generation)) {
         own->new_generation = true;
     }
 }

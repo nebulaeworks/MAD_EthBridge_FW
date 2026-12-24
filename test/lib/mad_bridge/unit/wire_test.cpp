@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -302,6 +303,60 @@ TEST_CASE("Frames shorter than their LENGTH are refused") {
                 const std::uint8_t *body = bytes.data() + body_at;
                 REQUIRE_FALSE(mad_read_bridge_message(body, 133, &read));
                 REQUIRE_FALSE(mad_read_bridge_message(body, 135, &read));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Pairs of generation numbers}
+ * @WHEN{Counting up from one reaches the other in fewer than 2^31 steps}
+ * @THEN{The other is higher, even past the largest number}
+ * @END_SCENARIO
+ */
+TEST_CASE("Generation numbers start again after the largest one") {
+    GIVEN("pairs of generation numbers") {
+        struct Pair {
+            std::uint32_t higher;
+            std::uint32_t lower;
+        };
+        constexpr std::uint32_t half = 0x80000000;
+        for (const auto [higher, lower] :
+             {Pair{2, 1}, Pair{1, UINT32_MAX}, Pair{5, UINT32_MAX - 5},
+              // The most steps that count, which is 2^31 - 1.
+              Pair{half, 1}, Pair{half - 1, UINT32_MAX},
+              // It takes 2^31 steps up to the larger one, so the smaller one
+              // is higher.
+              Pair{1, half + 1},
+              // 0 means that there is no state.
+              Pair{1, 0}, Pair{UINT32_MAX, 0}}) {
+            CAPTURE(higher, lower);
+
+            WHEN(std::to_string(higher) + " is compared with " +
+                 std::to_string(lower)) {
+                THEN("only one of them is higher") {
+                    REQUIRE(mad_generation_higher(higher, lower));
+                    REQUIRE_FALSE(mad_generation_higher(lower, higher));
+                    REQUIRE_FALSE(mad_generation_higher(higher, higher));
+                    REQUIRE_FALSE(mad_generation_higher(lower, lower));
+                }
+
+                THEN("its version is newer, whatever the change number") {
+                    const mad_state_version newer{higher, 1, {}};
+                    const mad_state_version older{lower, 9, {}};
+                    REQUIRE(mad_state_version_newer(newer, older));
+                    REQUIRE_FALSE(mad_state_version_newer(older, newer));
+                }
+            }
+        }
+
+        WHEN("the next one is taken") {
+            THEN("it is one higher, but never 0") {
+                REQUIRE(mad_generation_after(0) == 1);
+                REQUIRE(mad_generation_after(1) == 2);
+                REQUIRE(mad_generation_after(UINT32_MAX - 1) == UINT32_MAX);
+                REQUIRE(mad_generation_after(UINT32_MAX) == 1);
             }
         }
     }

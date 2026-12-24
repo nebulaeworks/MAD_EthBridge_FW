@@ -186,6 +186,26 @@ typedef struct mad_state_version {
 [[nodiscard]] bool mad_state_version_is_none(mad_state_version version);
 
 /**
+ * The generation number after a given one. After the largest number comes 1,
+ * because 0 means that there is no state.
+ *
+ * @param generation The number to start from, or 0 for the first one.
+ * @return The next number, never 0.
+ */
+[[nodiscard]] uint32_t mad_generation_after(uint32_t generation);
+
+/**
+ * Whether one generation number is higher than another: whether counting up
+ * from the other, back through 1 if necessary, reaches it in fewer than 2^31
+ * steps. Every number is higher than 0.
+ *
+ * @param a The first number.
+ * @param b The second number.
+ * @return Whether a is higher than b.
+ */
+[[nodiscard]] bool mad_generation_higher(uint32_t a, uint32_t b);
+
+/**
  * Whether one version is newer than another: a higher generation, or the
  * same one with a higher change number.
  *

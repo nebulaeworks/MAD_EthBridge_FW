@@ -64,6 +64,25 @@ std::unique_ptr<mad_state> make_state(mad_state_version version,
 }
 
 /**
+ * An established state that can be recognised, and takes three parts.
+ *
+ * @param version Its version.
+ * @param mark A value to recognise it by.
+ * @return The state.
+ */
+std::unique_ptr<mad_state> make_long_state(mad_state_version version,
+                                           std::uint16_t mark) {
+    auto state = make_state(version, mark);
+    state->card_count = 24;
+    for (std::uint8_t i = 0; i < 24; ++i) {
+        state->cards[i].bridge = {{0x02, 0, 0, 0, 1, i}};
+        state->cards[i].handle.value = static_cast<std::uint16_t>(1 + i);
+    }
+    REQUIRE(mad_state_part_count(state.get()) == 3);
+    return state;
+}
+
+/**
  * A bridge with its own time, whose link is up.
  */
 struct Bench {
@@ -168,16 +187,32 @@ struct Bench {
     }
 
     /**
-     * Delivers a state that fits in one part.
+     * Delivers one part of a state.
+     *
+     * @param state The state.
+     * @param envelope Who sends it, and to whom.
+     * @param part The number of the part, from 0.
+     */
+    void send_part(const mad_state &state, const mad_state_envelope &envelope,
+                   std::uint8_t part) {
+        Frame frame(MAD_CONTROL_FRAME_MAX);
+        frame.resize(
+            mad_write_state_frame(&state, part, &envelope, frame.data()));
+        deliver(frame);
+    }
+
+    /**
+     * Delivers every part of a state.
      *
      * @param state The state.
      * @param envelope Who sends it, and to whom.
      */
     void send_state(const mad_state &state,
                     const mad_state_envelope &envelope) {
-        Frame frame(MAD_CONTROL_FRAME_MAX);
-        frame.resize(mad_write_state_frame(&state, 0, &envelope, frame.data()));
-        deliver(frame);
+        for (std::uint8_t part = 0; part < mad_state_part_count(&state);
+             ++part) {
+            send_part(state, envelope, part);
+        }
     }
 
     /**
@@ -259,6 +294,40 @@ TEST_CASE("A new coordinator takes over the newest state") {
             }
         }
 
+        WHEN("part of its reply is lost") {
+            const auto longer = make_long_state(newer->version, 222);
+            bench.send_part(*longer, {peer_id, own_id, request_id(requests[0])},
+                            0);
+            bench.run_for(101 * ms);
+            const auto again = bench.requests();
+            REQUIRE(again.size() == 2);
+            REQUIRE(request_id(again[1]) != request_id(again[0]));
+            bench.send_state(*longer, {peer_id, own_id, request_id(again[1])});
+            bench.run_for(1 * ms);
+
+            THEN("it asks again, and still takes over the newer state") {
+                REQUIRE(bench.held().network_time_us == 222);
+                REQUIRE(bench.held().version.generation == 6);
+            }
+        }
+
+        WHEN("part of every reply is lost") {
+            const auto longer = make_long_state(newer->version, 222);
+            for (std::size_t i = 0; i < 4; ++i) {
+                const auto tries = bench.requests();
+                REQUIRE(tries.size() == i + 1);
+                bench.send_part(*longer,
+                                {peer_id, own_id, request_id(tries[i])}, 0);
+                bench.run_for(101 * ms);
+            }
+
+            THEN("it tries four times and then uses what it has") {
+                REQUIRE(bench.requests().size() == 4);
+                REQUIRE(bench.held().network_time_us == 111);
+                REQUIRE(bench.held().version.generation == 6);
+            }
+        }
+
         WHEN("a reply to some other request arrives") {
             bench.send_state(*newer, {peer_id, own_id,
                                       static_cast<std::uint16_t>(
@@ -335,12 +404,24 @@ TEST_CASE("A coordinator outranks every state its followers hold") {
             }
         }
 
-        WHEN("a follower holds one with the highest generation there is") {
+        WHEN("followers hold ones that go up to the largest generation") {
+            bench.hear_bridge(peer_id, own_id, {0x80000000, 1, old_id});
+            bench.run_for(100 * ms);
+            REQUIRE(bench.held().version.generation == 0x80000001);
             bench.hear_bridge(peer_id, own_id, {UINT32_MAX, 1, old_id});
             bench.run_for(100 * ms);
 
-            THEN("it uses that number, because the next one is 0") {
-                REQUIRE(bench.held().version.generation == UINT32_MAX);
+            THEN("it starts again at 1, because 0 means no state") {
+                REQUIRE(bench.held().version.generation == 1);
+            }
+        }
+
+        WHEN("a follower holds one from just before the numbers start again") {
+            bench.hear_bridge(peer_id, own_id, {UINT32_MAX, 1, old_id});
+            bench.run_for(100 * ms);
+
+            THEN("its own is already higher") {
+                REQUIRE(bench.held().version.generation == 1);
             }
         }
 
@@ -400,6 +481,73 @@ TEST_CASE("A follower never goes back to an older state") {
             THEN("it asks for it after 100 ms") {
                 REQUIRE(bench.requests().size() == 1);
                 REQUIRE(bench.requests()[0][5] == old_id.bytes[5]);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge that is receiving a state in three parts}
+ * @WHEN{The parts arrive slowly, or one of them is lost}
+ * @THEN{It asks for the state 100 ms after the last part that arrived}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge waits 100 ms after each part of a state") {
+    GIVEN("a bridge that is receiving a state in three parts") {
+        Bench bench;
+        const mad_state_envelope to_all{old_id, {}, 0};
+        const auto next = make_long_state({5, 3, old_id}, 333);
+        bench.hear_coordinator(*make_state({5, 2, old_id}, 222));
+        bench.send_part(*next, to_all, 0);
+        bench.run_for(80 * ms);
+        bench.send_part(*next, to_all, 1);
+        bench.run_for(80 * ms);
+        REQUIRE(bench.requests().empty());
+
+        WHEN("the last part arrives 80 ms after the second") {
+            bench.send_part(*next, to_all, 2);
+            bench.run_for(200 * ms);
+
+            THEN("it holds the state without having asked for it") {
+                REQUIRE(bench.held().network_time_us == 333);
+                REQUIRE(bench.requests().empty());
+            }
+        }
+
+        WHEN("an earlier part is repeated") {
+            bench.send_part(*next, to_all, 0);
+            bench.run_for(99 * ms);
+
+            THEN("the wait starts again") {
+                REQUIRE(bench.requests().empty());
+                bench.run_for(12 * ms);
+                REQUIRE(bench.requests().size() == 1);
+            }
+        }
+
+        WHEN("the last part never arrives") {
+            bench.run_for(19 * ms);
+            REQUIRE(bench.requests().empty());
+            bench.run_for(12 * ms);
+            auto requests = bench.requests();
+            REQUIRE(requests.size() == 1);
+
+            THEN("it waits as long for each part of the reply") {
+                const mad_state_envelope reply{old_id, own_id,
+                                               request_id(requests[0])};
+                for (std::uint8_t part = 0; part < 2; ++part) {
+                    bench.send_part(*next, reply, part);
+                    bench.run_for(99 * ms);
+                    REQUIRE(bench.requests().size() == 1);
+                }
+                bench.run_for(1 * ms);
+                requests = bench.requests();
+                REQUIRE(requests.size() == 2);
+                REQUIRE(bench.held().network_time_us == 222);
+                bench.send_state(*next,
+                                 {old_id, own_id, request_id(requests[1])});
+                REQUIRE(bench.held().network_time_us == 333);
             }
         }
     }

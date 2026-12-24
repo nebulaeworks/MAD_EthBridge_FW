@@ -9,8 +9,8 @@ static constexpr uint64_t REPLY_TIMEOUT = 20 * MAD_MS;
 /** How many times to ask in all: once, then three times more. */
 static constexpr uint8_t TRIES = 4;
 
-/** How long to wait for the rest of a state once part of it has arrived, or
- * once it is known to exist. */
+/** How long to wait for the rest of a state after each part of it, or for the
+ * first part once the state is known to exist. */
 static constexpr uint64_t PARTS_TIMEOUT = 100 * MAD_MS;
 
 /** Time between the parts of a reply. */
@@ -75,7 +75,6 @@ void mad_exchange_ask(mad_bridge *bridge, mad_instant now,
     request->active = true;
     request->target = target;
     request->sent = 0;
-    request->answered = false;
     request->due = now;
 }
 
@@ -152,10 +151,7 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
         !is_wanted(bridge, part.version)) {
         return finish(bridge, false);
     }
-    if (!request->answered) {
-        request->answered = true;
-        request->due = mad_instant_after(now, PARTS_TIMEOUT);
-    }
+    request->due = mad_instant_after(now, PARTS_TIMEOUT);
     if (!mad_store_take_part(&bridge->store, &part, header->request_id)) {
         return MAD_EXCHANGE_NOT_ENDED;
     }
@@ -178,6 +174,8 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_bridge_id source,
         !is_wanted(bridge, part.version)) {
         return;
     }
+    // If parts are still missing, the next poll starts the wait again.
+    bridge->coordination.fetch_due.ns = MAD_NEVER;
     if (mad_store_take_part(&bridge->store, &part, 0)) {
         mad_store_finish(&bridge->store);
     }
@@ -190,8 +188,8 @@ mad_exchange_outcome mad_exchange_poll(mad_bridge *bridge, mad_instant now) {
     mad_coordination *coordination = &bridge->coordination;
     const mad_state_request *request = &coordination->request;
     if (request->active) {
-        const bool given_up = mad_instant_reached(request->due, now) &&
-                              (request->answered || request->sent == TRIES);
+        const bool given_up =
+            mad_instant_reached(request->due, now) && request->sent == TRIES;
         return given_up ? finish(bridge, false) : MAD_EXCHANGE_NOT_ENDED;
     }
     if (mad_bridge_is_coordinator(bridge) || !bridge->link_up ||
@@ -213,8 +211,7 @@ bool mad_exchange_send(mad_bridge *bridge, mad_instant now,
                        mad_action *action) {
     mad_coordination *coordination = &bridge->coordination;
     mad_state_request *request = &coordination->request;
-    if (request->active && !request->answered &&
-        mad_instant_reached(request->due, now)) {
+    if (request->active && mad_instant_reached(request->due, now)) {
         // 0 stands for a state that was not asked for.
         if (++coordination->next_request_id == 0) {
             ++coordination->next_request_id;

@@ -285,7 +285,9 @@ bool mad_read_state_part(const uint8_t *body, size_t size,
     part->parts = body[25];
     part->data = body + PART_HEADER_SIZE;
     part->size = size - PART_HEADER_SIZE;
+    const bool is_last = part->part + 1 == part->parts;
     return part->part < part->parts &&
+           (is_last || part->size == MAD_STATE_PART_SIZE) &&
            !mad_state_version_is_none(part->version);
 }
 

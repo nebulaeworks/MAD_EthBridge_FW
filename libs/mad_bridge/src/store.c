@@ -37,38 +37,28 @@ bool mad_store_take_part(mad_store *store, const mad_state_part *part,
         assembly->apply_at = part->apply_at;
         assembly->parts = part->parts;
         assembly->arrived = 0;
-        memset(assembly->sizes, 0, sizeof assembly->sizes);
+        assembly->size = 0;
+        memset(assembly->has_part, 0, sizeof assembly->has_part);
     }
     uint8_t *at = assembly->bytes + (size_t)part->part * MAD_STATE_PART_SIZE;
-    if (assembly->sizes[part->part] == 0 &&
+    if (!assembly->has_part[part->part] &&
         mad_copy(at, MAD_STATE_PART_SIZE, part->data, part->size)) {
-        assembly->sizes[part->part] = (uint16_t)part->size;
+        assembly->has_part[part->part] = true;
+        assembly->size += part->size;
         assembly->arrived++;
     }
     return assembly->arrived == assembly->parts;
 }
 
 /**
- * @internal
- * Other bridges may split a state differently, so the parts are first moved
- * together.
+ *
  */
 bool mad_store_finish(mad_store *store) {
     mad_assembly *assembly = &store->assembly;
     assembly->active = false;
-    size_t size = 0;
-    for (size_t part = 0; part < assembly->parts; ++part) {
-        const uint8_t *from = assembly->bytes + part * MAD_STATE_PART_SIZE;
-        if (!mad_copy(assembly->bytes + size, sizeof assembly->bytes - size,
-                      from, assembly->sizes[part])) {
-            return false;
-        }
-        size += assembly->sizes[part];
-    }
-
-    if ((mad_state_data_is_new(assembly->bytes, size) &&
+    if ((mad_state_data_is_new(assembly->bytes, assembly->size) &&
          mad_store_is_established(store)) ||
-        !mad_read_state(assembly->bytes, size, &store->next)) {
+        !mad_read_state(assembly->bytes, assembly->size, &store->next)) {
         return false;
     }
     store->next.version = assembly->version;

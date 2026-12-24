@@ -312,6 +312,38 @@ TEST_CASE("A state that does not add up is refused") {
 
 /**
  * @START_SCENARIO
+ * @GIVEN{A state that takes two parts}
+ * @WHEN{A part is not full}
+ * @THEN{It is refused, unless it is the last one}
+ * @END_SCENARIO
+ */
+TEST_CASE("Every part of a state except the last has to be full") {
+    GIVEN("a state that takes two parts") {
+        const auto frames = write_all(*make_state(12, 0));
+        REQUIRE(frames.size() == 2);
+        const auto can_read = [](const Frame &frame, std::size_t size) {
+            mad_state_part part{};
+            return mad_read_state_part(frame.data() + headers, size, &part);
+        };
+
+        WHEN("the first part is one byte short") {
+            THEN("it is refused") {
+                REQUIRE(can_read(frames[0], 28 + 458));
+                REQUIRE_FALSE(can_read(frames[0], 28 + 457));
+            }
+        }
+
+        WHEN("the last part is short") {
+            THEN("it is read, as long as it holds something") {
+                REQUIRE(can_read(frames[1], 28 + 1));
+                REQUIRE_FALSE(can_read(frames[1], 28));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
  * @GIVEN{A state that takes several parts}
  * @WHEN{Parts are repeated, or belong to another version or request}
  * @THEN{Only parts that belong together are joined}
