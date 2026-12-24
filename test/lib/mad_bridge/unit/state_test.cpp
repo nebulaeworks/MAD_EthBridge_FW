@@ -54,6 +54,7 @@ std::unique_ptr<mad_state> make_state(std::uint16_t cards,
     state->host_status = MAD_HOST_STARTUP_COMPLETE;
     state->network_time_us = 125;
     state->on = true;
+    state->is_chosen = true;
     state->card_count = cards;
     state->route_count = routes;
     for (std::uint16_t i = 0; i < cards; ++i) {
@@ -224,7 +225,7 @@ TEST_CASE("A state is laid out as the specification says") {
                 REQUIRE(data[1] == (480 & 0xFF));
                 REQUIRE(data[5] == 1 << 5);
                 REQUIRE(data[7] == 125);
-                REQUIRE(data[8] == 0b001);
+                REQUIRE(data[8] == 0b1001);
                 REQUIRE(data[11] == 1);
                 REQUIRE(data[13] == 1);
                 REQUIRE(data[15] == 0);
@@ -296,6 +297,16 @@ TEST_CASE("A state that does not add up is refused") {
             THEN("it is refused") {
                 REQUIRE_FALSE(
                     mad_read_state(data.data(), data.size(), result.get()));
+            }
+        }
+
+        WHEN("it claims to be both new and chosen") {
+            data[8] = 0b1101;
+
+            THEN("it is new") {
+                REQUIRE(mad_read_state(data.data(), data.size(), result.get()));
+                REQUIRE(result->is_new);
+                REQUIRE_FALSE(result->is_chosen);
             }
         }
 
@@ -402,6 +413,7 @@ TEST_CASE("An established state is not replaced by a new one") {
         const auto fresh = make_state(1, 0);
         fresh->version = {9, 1, other};
         fresh->is_new = true;
+        fresh->is_chosen = false;
         REQUIRE_FALSE(mad_store_is_established(store.get()));
 
         WHEN("a new state arrives and then an established one") {

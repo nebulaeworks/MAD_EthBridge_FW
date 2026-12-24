@@ -144,7 +144,7 @@ static void take_coordinator_message(mad_bridge *bridge, mad_instant now,
     peer->message.follows = source;
     note_generation(bridge, message.held);
     hear(bridge, now, peer);
-    mad_follower_take_announcement(bridge, peer);
+    mad_follower_take_announcement(bridge, now, peer);
 }
 
 /**
@@ -199,7 +199,7 @@ static void take_state_message(mad_bridge *bridge, mad_instant now,
                                const uint8_t *body) {
     const bool request = header->type == MAD_FRAME_REQUEST;
     if (request && header->message == MAD_MESSAGE_STATE) {
-        mad_exchange_take_state(bridge, source, header, body);
+        mad_exchange_take_state(bridge, now, source, header, body);
     } else if (header->message == MAD_MESSAGE_GET_STATE) {
         if (header->type == MAD_FRAME_REPLY) {
             pass_on(bridge, now,
@@ -249,6 +249,7 @@ void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up) {
         bridge->regular_due.ns = MAD_NEVER;
         mad_clock_lose_link(&bridge->clock);
         mad_exchange_lose_link(bridge);
+        mad_peers_lose_link(bridge);
     }
     mad_coordinator_change_link(bridge, now);
 }

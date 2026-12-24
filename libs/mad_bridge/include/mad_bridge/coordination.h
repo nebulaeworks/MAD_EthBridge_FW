@@ -88,12 +88,16 @@ typedef struct mad_coordinator {
     /** Whether there is room for its own card. */
     mad_place own_place;
 
-    /** When it became coordinator. */
+    /** When it became coordinator, or last took over a state. */
     mad_instant since;
 
     /** Whether it still has to look for the newest state that any bridge
      * holds. */
     bool adopting;
+
+    /** The last state that lost to another, because only one of them was
+     * chosen, or none. It is not fetched again. */
+    mad_state_version turned_down;
 
     /** Whether its next change has to start a new generation. */
     bool new_generation;
@@ -129,6 +133,9 @@ typedef struct mad_coordinator {
 typedef struct mad_coordination {
     /** The coordinator it follows, which can be itself, or none. */
     mad_bridge_id follows;
+
+    /** When it began to follow that one, if it is another bridge. */
+    mad_instant follows_since;
 
     /** When the first bridge's turn to take over begins. Until then, all of
      * them listen for a coordinator. */

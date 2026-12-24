@@ -83,13 +83,15 @@ static const mad_peer *best_coordinator(const mad_bridge *bridge,
  * Follows a coordinator.
  *
  * @param bridge The bridge.
+ * @param now The current time.
  * @param id The coordinator.
  */
-static void follow(mad_bridge *bridge, mad_bridge_id id) {
+static void follow(mad_bridge *bridge, mad_instant now, mad_bridge_id id) {
     const mad_bridge_id none = {};
     mad_coordination *coordination = &bridge->coordination;
     mad_exchange_cancel(bridge);
     coordination->follows = id;
+    coordination->follows_since = now;
     coordination->lost = none;
     coordination->cut_off = false;
 }
@@ -185,7 +187,8 @@ void mad_follower_hear(mad_bridge *bridge, mad_instant now) {
 /**
  *
  */
-void mad_follower_take_announcement(mad_bridge *bridge, const mad_peer *peer) {
+void mad_follower_take_announcement(mad_bridge *bridge, mad_instant now,
+                                    const mad_peer *peer) {
     if (!mad_bridge_is_coordinator(bridge)) {
         return;
     }
@@ -194,7 +197,7 @@ void mad_follower_take_announcement(mad_bridge *bridge, const mad_peer *peer) {
         own->has_announced ? own->announced : mad_coordinator_describe(bridge);
     if (!stays(&announced, &peer->announcement)) {
         mad_coordinator_stop(bridge);
-        follow(bridge, peer->id);
+        follow(bridge, now, peer->id);
     } else if (!mad_generation_higher(
                    mad_store_held(&bridge->store)->version.generation,
                    peer->announcement.held.generation)) {
@@ -227,7 +230,7 @@ void mad_follower_poll(mad_bridge *bridge, mad_instant now) {
     }
 
     if (best != nullptr) {
-        follow(bridge, best->id);
+        follow(bridge, now, best->id);
     } else if (is_alone_after_loss(coordination)) {
         if (mad_instant_reached(
                 mad_instant_after(coordination->lost_at, CUT_OFF_DELAY), now)) {

@@ -310,6 +310,7 @@ static void check_state_survives(const mad_bridge *bridge) {
     require(arrived->rate_request == held->rate_request);
     require(arrived->network_time_us == held->network_time_us);
     require(arrived->on == held->on && arrived->is_new == held->is_new);
+    require(arrived->is_chosen == held->is_chosen);
     require(arrived->defaults_apply == held->defaults_apply);
     require(arrived->card_count == held->card_count &&
             arrived->route_count == held->route_count);
@@ -644,7 +645,8 @@ static void deliver_strangers(fuzz_network *network, size_t to) {
             .id = {{0x02, 0, 0, 0, 1, (uint8_t)(first + i)}},
             .has_card = (how & 0x08U) != 0,
             .startup_complete = (how & 0x10U) != 0,
-            .state_is_new = (how & 0x20U) != 0};
+            .state_is_new = (how & 0x20U) != 0,
+            .state_is_chosen = (how & 0x80U) != 0};
         uint8_t frame[MAD_CONTROL_FRAME_MAX];
         size_t size = 0;
         if ((how & 0x40U) != 0) {

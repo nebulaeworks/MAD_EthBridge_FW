@@ -40,7 +40,9 @@ enum sender_flag {
     /** Startup is complete. */
     SENDER_STARTUP_COMPLETE = 1 << 1,
     /** The state it holds is new. */
-    SENDER_STATE_IS_NEW = 1 << 2
+    SENDER_STATE_IS_NEW = 1 << 2,
+    /** The state it holds is chosen. */
+    SENDER_STATE_IS_CHOSEN = 1 << 3
 };
 
 /** Bits of the BRIDGE_FLAGS field. */
@@ -61,7 +63,8 @@ static void put_sender(uint8_t *at, const mad_sender *sender) {
     mad_put_id(at, sender->id);
     at[6] = (uint8_t)((sender->has_card ? SENDER_HAS_CARD : 0) |
                       (sender->startup_complete ? SENDER_STARTUP_COMPLETE : 0) |
-                      (sender->state_is_new ? SENDER_STATE_IS_NEW : 0));
+                      (sender->state_is_new ? SENDER_STATE_IS_NEW : 0) |
+                      (sender->state_is_chosen ? SENDER_STATE_IS_CHOSEN : 0));
     at[7] = 0;
 }
 
@@ -188,6 +191,8 @@ bool mad_read_sender(const uint8_t *body, size_t size, mad_sender *sender) {
     sender->has_card = (body[6] & SENDER_HAS_CARD) != 0;
     sender->startup_complete = (body[6] & SENDER_STARTUP_COMPLETE) != 0;
     sender->state_is_new = (body[6] & SENDER_STATE_IS_NEW) != 0;
+    sender->state_is_chosen =
+        !sender->state_is_new && (body[6] & SENDER_STATE_IS_CHOSEN) != 0;
     return true;
 }
 

@@ -151,6 +151,9 @@ typedef struct mad_sender {
 
     /** Whether the state it holds is new. */
     bool state_is_new;
+
+    /** Whether the state it holds is chosen. Never set for a new one. */
+    bool state_is_chosen;
 } mad_sender;
 
 /**

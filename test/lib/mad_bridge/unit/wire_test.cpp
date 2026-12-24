@@ -177,6 +177,7 @@ TEST_CASE("COORDINATOR frames follow the specified layout") {
         mad_coordinator_message message{};
         message.sender = source.sender;
         message.sender.state_is_new = false;
+        message.sender.state_is_chosen = true;
         message.sender.startup_complete = true;
         message.held = source.held;
         message.followers = 0x0708;
@@ -189,7 +190,7 @@ TEST_CASE("COORDINATOR frames follow the specified layout") {
             THEN("every field is in place") {
                 REQUIRE(size == 14 + 8 + 28);
                 REQUIRE(at(bytes, 0) == 0x0211);
-                REQUIRE(bytes[body_at + 6] == 0b011);
+                REQUIRE(bytes[body_at + 6] == 0b1011);
                 REQUIRE(at(bytes, 8) == 0x0102);
                 REQUIRE(at(bytes, 14) == 0x0708);
                 REQUIRE(at(bytes, 16) == 0x02A1);
@@ -208,6 +209,14 @@ TEST_CASE("COORDINATOR frames follow the specified layout") {
                 REQUIRE(again == bytes);
                 REQUIRE_FALSE(mad_read_coordinator_message(
                     bytes.data() + body_at, 27, &read));
+            }
+
+            THEN("a state that claims to be both new and chosen is new") {
+                bytes[body_at + 6] = 0b1111;
+                mad_sender sender{};
+                REQUIRE(mad_read_sender(bytes.data() + body_at, 28, &sender));
+                REQUIRE(sender.state_is_new);
+                REQUIRE_FALSE(sender.state_is_chosen);
             }
         }
     }

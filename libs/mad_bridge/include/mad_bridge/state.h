@@ -159,6 +159,9 @@ typedef struct mad_state {
     /** Whether it is new, rather than established. */
     bool is_new;
 
+    /** Whether a user has decided on it. Never set in a new one. */
+    bool is_chosen;
+
     /** Entries in use in cards. */
     uint16_t card_count;
 
@@ -297,6 +300,40 @@ size_t mad_write_no_state_frame(const mad_state_envelope *envelope,
  * @return Whether the state is new.
  */
 [[nodiscard]] bool mad_state_data_is_new(const uint8_t *data, size_t size);
+
+/**
+ * Whether the data of a state says that it is chosen, without reading the
+ * rest.
+ *
+ * @param data The data of all its parts, joined in order.
+ * @param size How many bytes it has.
+ * @return Whether the state is chosen.
+ */
+[[nodiscard]] bool mad_state_data_is_chosen(const uint8_t *data, size_t size);
+
+/**
+ * Whether the data of a state says that it stays within a CAPACITY, without
+ * reading the rest.
+ *
+ * @param data The data of all its parts, joined in order, or of the first.
+ * @param size How many bytes it has.
+ * @param capacity The CAPACITY.
+ * @return Whether its cards and routes do.
+ */
+[[nodiscard]] bool mad_state_data_fits(const uint8_t *data, size_t size,
+                                       uint8_t capacity);
+
+/**
+ * Reads one card entry from the data of a state, without reading the rest.
+ *
+ * @param data The data of all its parts, joined in order.
+ * @param size How many bytes it has.
+ * @param index Which entry, from 0.
+ * @param card Where to put the card.
+ * @return Whether there is such an entry.
+ */
+[[nodiscard]] bool mad_read_state_card(const uint8_t *data, size_t size,
+                                       size_t index, mad_state_card *card);
 
 /**
  * Looks up the card on a bridge.

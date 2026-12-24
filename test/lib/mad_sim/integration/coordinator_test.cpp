@@ -170,14 +170,16 @@ class ScriptedCoordinator {
      * first card to each of the others.
      *
      * @param system The system to hand it to.
+     * @param is_chosen Whether it says that a user has decided on the state.
      */
-    explicit ScriptedCoordinator(System &system)
+    explicit ScriptedCoordinator(System &system, bool is_chosen = false)
         : system_(system),
           port_(system.network.add_port([](const Frame & /*frame*/) {})) {
         state_.version = {1, 1, id_};
         state_.rate = 480;
         state_.host_status = MAD_HOST_STARTUP_COMPLETE;
         state_.on = true;
+        state_.is_chosen = is_chosen;
         for (std::size_t i = 0; i < system.nodes.size(); ++i) {
             const mad_bridge &bridge = system.nodes[i]->bridge();
             mad_state_card &card = state_.cards[state_.card_count++];
@@ -215,7 +217,7 @@ class ScriptedCoordinator {
         system_.network.set_plugged_in(port_, true);
         for (int i = 0; i < 12; ++i) {
             mad_coordinator_message announcement{};
-            announcement.sender = {id_, false, true, false};
+            announcement.sender = {id_, false, true, false, state_.is_chosen};
             announcement.held = state_.version;
             announcement.followers = 100;
             Frame frame(MAD_CONTROL_FRAME_MAX);
@@ -244,7 +246,8 @@ class ScriptedCoordinator {
      */
     [[nodiscard]] bool survives_in(const Node &node) const {
         const mad_state &state = node.state();
-        if (state.route_count != state_.route_count) {
+        if (state.route_count != state_.route_count ||
+            state.is_chosen != state_.is_chosen) {
             return false;
         }
         for (std::size_t i = 0; i < state.route_count; ++i) {
@@ -597,6 +600,109 @@ TEST_CASE("Two systems that meet become one") {
         WHEN("a cable has joined the switches") {
             THEN("each pair became one system (key test 10)") {
                 SUCCEED("checked for every seed above");
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A system of three bridges with routes that a user chose, with many
+ * different seeds}
+ * @WHEN{One is unplugged, the others restart with nothing, and it returns}
+ * @THEN{The routes come back, unless a new card would fall silent}
+ * @END_SCENARIO
+ */
+TEST_CASE("A setup that a user chose is brought back") {
+    GIVEN("systems whose routes only survive in an unplugged bridge") {
+        for (std::uint64_t seed = 0; seed < 12; ++seed) {
+            CAPTURE(seed);
+            System system(seed, 3);
+            system.simulation.run_for(1s);
+            ScriptedCoordinator script(system, true);
+            system.plug_in();
+            script.run();
+            REQUIRE(system.settles(system.nodes));
+
+            Node *kept = system.nodes[seed % 3];
+            std::vector<Node *> others = system.nodes;
+            std::erase(others, kept);
+            kept->unplug();
+            system.simulation.run_for(5s);
+            for (Node *node : others) {
+                node->power_off();
+                node->power_on(100ms);
+            }
+            REQUIRE(system.starts_up(others, 20s));
+            REQUIRE(others[0]->state().route_count == 0);
+            const bool has_new_card = seed % 4 == 3;
+            if (has_new_card) {
+                others[0]->insert_card({.id = 0x0999});
+                system.simulation.run_for(2s);
+            }
+
+            kept->plug_in();
+            REQUIRE(system.settles(system.nodes));
+            REQUIRE(script.survives_in(*kept) == !has_new_card);
+            REQUIRE(script.survives_in(*others[0]) == !has_new_card);
+            REQUIRE(std::ranges::all_of(system.nodes, [&](const Node *node) {
+                return listed(*kept, *node)->ready;
+            }));
+        }
+
+        WHEN("that bridge has returned to each") {
+            THEN("the routes came back, unless there was a new card "
+                 "(key test 18)") {
+                SUCCEED("checked for every seed above");
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A small system that a user has set up, and a larger one that nobody
+ * has touched}
+ * @WHEN{A cable joins them}
+ * @THEN{The setup of the small one does not replace that of the larger one}
+ * @END_SCENARIO
+ */
+TEST_CASE("A setup does not silence another system") {
+    GIVEN("a small system with a chosen setup and a larger one without") {
+        System system(1, 2);
+        const std::vector<Node *> small_nodes = system.nodes;
+        system.simulation.run_for(1s);
+        ScriptedCoordinator script(system, true);
+        Switch &large = system.simulation.add_switch();
+        system.add(100, large);
+        system.add(110, large);
+        system.add(120, large);
+        const std::span large_nodes = std::span(system.nodes).subspan(2);
+        Trunk between(system.network, large);
+        system.plug_in();
+        script.run();
+        REQUIRE(system.settles(small_nodes));
+        REQUIRE(small_nodes[0]->state().is_chosen);
+        REQUIRE(small_nodes[0]->state().route_count == 1);
+        REQUIRE(system.starts_up(large_nodes));
+        const mad_state before = large_nodes[0]->state();
+
+        WHEN("a cable joins them") {
+            between.plug_in();
+            REQUIRE(system.settles(system.nodes, 15s));
+
+            THEN("the larger one is as it was, with two more cards "
+                 "(key test 19)") {
+                const mad_state &after = small_nodes[0]->state();
+                REQUIRE(after.card_count == 5);
+                REQUIRE(after.route_count == 0);
+                REQUIRE_FALSE(after.is_chosen);
+                for (const Node *node : large_nodes) {
+                    const mad_bridge_id id = node->bridge().config.id;
+                    REQUIRE(
+                        mad_state_card_equal(mad_state_find_card(&before, id),
+                                             mad_state_find_card(&after, id)));
+                }
             }
         }
     }

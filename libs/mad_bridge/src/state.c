@@ -27,7 +27,9 @@ enum system_flag {
     /** Defaults apply. */
     SYSTEM_DEFAULTS_APPLY = 1 << 1,
     /** The state is new. */
-    SYSTEM_STATE_IS_NEW = 1 << 2
+    SYSTEM_STATE_IS_NEW = 1 << 2,
+    /** The state is chosen. */
+    SYSTEM_STATE_IS_CHOSEN = 1 << 3
 };
 
 /** Bits of the CARD_FLAGS field. */
@@ -102,7 +104,8 @@ static void put_system(uint8_t *at, const mad_state *state) {
     mad_put_u16(at + 6, state->network_time_us);
     at[8] = (uint8_t)((state->on ? SYSTEM_ON : 0) |
                       (state->defaults_apply ? SYSTEM_DEFAULTS_APPLY : 0) |
-                      (state->is_new ? SYSTEM_STATE_IS_NEW : 0));
+                      (state->is_new ? SYSTEM_STATE_IS_NEW : 0) |
+                      (state->is_chosen ? SYSTEM_STATE_IS_CHOSEN : 0));
     mad_put_u16(at + 10, state->card_count);
     mad_put_u16(at + 12, state->route_count);
 }
@@ -308,11 +311,8 @@ bool mad_state_part_fits(const mad_state_part *part, uint8_t capacity) {
     if (part->parts > MAD_STATE_PARTS_MAX) {
         return false;
     }
-    if (part->part != 0 || part->size < SYSTEM_SIZE) {
-        return true;
-    }
-    return mad_capacity_allows(capacity, 0, mad_get_u16(part->data + 10),
-                               mad_get_u16(part->data + 12));
+    return part->part != 0 || part->size < SYSTEM_SIZE ||
+           mad_state_data_fits(part->data, part->size, capacity);
 }
 
 /**
@@ -338,7 +338,8 @@ bool mad_read_state(const uint8_t *data, size_t size, mad_state *state) {
     state->network_time_us = mad_get_u16(data + 6);
     state->on = (data[8] & SYSTEM_ON) != 0;
     state->defaults_apply = (data[8] & SYSTEM_DEFAULTS_APPLY) != 0;
-    state->is_new = (data[8] & SYSTEM_STATE_IS_NEW) != 0;
+    state->is_new = mad_state_data_is_new(data, size);
+    state->is_chosen = mad_state_data_is_chosen(data, size);
     state->card_count = cards;
     state->route_count = routes;
 
@@ -357,6 +358,36 @@ bool mad_read_state(const uint8_t *data, size_t size, mad_state *state) {
  */
 bool mad_state_data_is_new(const uint8_t *data, size_t size) {
     return size >= SYSTEM_SIZE && (data[8] & SYSTEM_STATE_IS_NEW) != 0;
+}
+
+/**
+ *
+ */
+bool mad_state_data_is_chosen(const uint8_t *data, size_t size) {
+    return size >= SYSTEM_SIZE && (data[8] & SYSTEM_STATE_IS_CHOSEN) != 0 &&
+           !mad_state_data_is_new(data, size);
+}
+
+/**
+ *
+ */
+bool mad_state_data_fits(const uint8_t *data, size_t size, uint8_t capacity) {
+    return size >= SYSTEM_SIZE &&
+           mad_capacity_allows(capacity, 0, mad_get_u16(data + 10),
+                               mad_get_u16(data + 12));
+}
+
+/**
+ *
+ */
+bool mad_read_state_card(const uint8_t *data, size_t size, size_t index,
+                         mad_state_card *card) {
+    const size_t at = SYSTEM_SIZE + index * CARD_SIZE;
+    if (size < at + CARD_SIZE || index >= mad_get_u16(data + 10)) {
+        return false;
+    }
+    get_card(data + at, card);
+    return true;
 }
 
 /**

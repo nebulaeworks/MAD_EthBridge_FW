@@ -16,6 +16,26 @@ static constexpr uint64_t PARTS_TIMEOUT = 100 * MAD_MS;
 /** Time between the parts of a reply. */
 static constexpr uint64_t PART_INTERVAL = 1 * MAD_MS;
 
+/** How long a bridge keeps a chosen state after it starts to follow a
+ * coordinator whose state is not chosen. That one may want to fetch it. */
+static constexpr uint64_t KEEP_CHOSEN = 1 * MAD_SECOND;
+
+/**
+ * Until when a bridge refuses any state that is not chosen.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @return That time, or now if it refuses none.
+ */
+static mad_instant keeps_until(const mad_bridge *bridge, mad_instant now) {
+    const mad_instant end =
+        mad_instant_after(bridge->coordination.follows_since, KEEP_CHOSEN);
+    const bool keeps = mad_store_held(&bridge->store)->is_chosen &&
+                       !mad_bridge_is_coordinator(bridge) &&
+                       !mad_instant_reached(end, now);
+    return keeps ? end : now;
+}
+
 /**
  * Whether a state from the coordinator that a bridge follows would replace
  * the one it holds.
@@ -26,12 +46,24 @@ static constexpr uint64_t PART_INTERVAL = 1 * MAD_MS;
  */
 static bool is_wanted(const mad_bridge *bridge, mad_state_version version) {
     const mad_state_version held = mad_store_held(&bridge->store)->version;
-    if (!mad_same_bridge(version.coordinator, bridge->coordination.follows) ||
-        mad_state_version_equal(version, bridge->coordination.unfit)) {
-        return false;
-    }
-    return !mad_same_bridge(held.coordinator, version.coordinator) ||
-           mad_state_version_newer(version, held);
+    return mad_same_bridge(version.coordinator, bridge->coordination.follows) &&
+           (!mad_same_bridge(held.coordinator, version.coordinator) ||
+            mad_state_version_newer(version, held));
+}
+
+/**
+ * Whether a state is worth asking for. One that was too large is not, but if
+ * its version arrives again by itself, it may be a different state from a
+ * coordinator that has restarted.
+ *
+ * @param bridge The bridge.
+ * @param version The version of that state.
+ * @return Whether it is.
+ */
+static bool is_worth_asking_for(const mad_bridge *bridge,
+                                mad_state_version version) {
+    return is_wanted(bridge, version) &&
+           !mad_state_version_equal(version, bridge->coordination.unfit);
 }
 
 /**
@@ -50,8 +82,8 @@ static bool misses_state(const mad_bridge *bridge) {
     const bool refused = announced->sender.state_is_new &&
                          mad_store_is_established(&bridge->store);
     const mad_assembly *assembly = &bridge->store.assembly;
-    return (is_wanted(bridge, announced->held) && !refused) ||
-           (assembly->active && is_wanted(bridge, assembly->version));
+    return (is_worth_asking_for(bridge, announced->held) && !refused) ||
+           (assembly->active && is_worth_asking_for(bridge, assembly->version));
 }
 
 /**
@@ -71,13 +103,55 @@ static bool has_room(mad_bridge *bridge, const mad_state_part *part) {
 }
 
 /**
- * Holds the state whose parts have all arrived.
+ * Whether a bridge has to keep its own state, rather than the one whose parts
+ * have all arrived.
  *
  * @param bridge The bridge.
+ * @param now The current time.
+ * @return Whether it does.
+ */
+static bool keeps_own(mad_bridge *bridge, mad_instant now) {
+    const mad_assembly *arrived = &bridge->store.assembly;
+    if (!mad_bridge_is_coordinator(bridge)) {
+        return keeps_until(bridge, now).ns != now.ns &&
+               !mad_state_data_is_chosen(arrived->bytes, arrived->size);
+    }
+    const bool takes_over = mad_choice_takes_over(bridge);
+    bridge->coordination.coordinator.turned_down =
+        takes_over ? mad_store_held(&bridge->store)->version : arrived->version;
+    return !takes_over;
+}
+
+/**
+ * Whether a coordinator has asked for a state that it can do without: a
+ * chosen one, when its own is established but not chosen.
+ *
+ * @param bridge The bridge.
+ * @return Whether it has.
+ */
+static bool can_do_without(const mad_bridge *bridge) {
+    const mad_peer *peer =
+        mad_bridge_find_peer(bridge, bridge->coordination.request.target);
+    return mad_bridge_is_coordinator(bridge) && peer != nullptr &&
+           peer->message.sender.state_is_chosen &&
+           mad_store_is_established(&bridge->store) &&
+           !mad_store_held(&bridge->store)->is_chosen;
+}
+
+/**
+ * Holds the state whose parts have all arrived, unless the bridge has to keep
+ * its own.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
  * @return Whether the state is now held.
  */
-static bool hold(mad_bridge *bridge) {
+static bool hold(mad_bridge *bridge, mad_instant now) {
     const mad_state_version none = {};
+    if (keeps_own(bridge, now)) {
+        mad_store_abandon(&bridge->store);
+        return false;
+    }
     if (!mad_store_finish(&bridge->store)) {
         return false;
     }
@@ -184,6 +258,12 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
         return finish(bridge, false);
     }
     if (!has_room(bridge, &part)) {
+        if (can_do_without(bridge)) {
+            const mad_state_version none = {};
+            bridge->coordination.unfit = none;
+            bridge->coordination.coordinator.turned_down = part.version;
+            return finish(bridge, false);
+        }
         mad_exchange_cancel(bridge);
         return MAD_EXCHANGE_TOO_LARGE;
     }
@@ -191,7 +271,7 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
     if (!mad_store_take_part(&bridge->store, &part, header->request_id)) {
         return MAD_EXCHANGE_NOT_ENDED;
     }
-    return finish(bridge, hold(bridge));
+    return finish(bridge, hold(bridge, now));
 }
 
 /**
@@ -199,7 +279,8 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
  * While a reply is arriving, STATE messages are left alone. Only one state
  * can be put together at a time, and mixing the two would finish neither.
  */
-void mad_exchange_take_state(mad_bridge *bridge, mad_bridge_id source,
+void mad_exchange_take_state(mad_bridge *bridge, mad_instant now,
+                             mad_bridge_id source,
                              const mad_control_header *header,
                              const uint8_t *body) {
     mad_state_part part;
@@ -215,7 +296,7 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_bridge_id source,
     if (!has_room(bridge, &part)) {
         mad_store_abandon(&bridge->store);
     } else if (mad_store_take_part(&bridge->store, &part, 0)) {
-        hold(bridge);
+        hold(bridge, now);
     }
 }
 
@@ -234,8 +315,9 @@ mad_exchange_outcome mad_exchange_poll(mad_bridge *bridge, mad_instant now) {
         !misses_state(bridge)) {
         coordination->fetch_due.ns = MAD_NEVER;
     } else if (coordination->fetch_due.ns == MAD_NEVER) {
+        const mad_instant from = keeps_until(bridge, now);
         coordination->fetch_due =
-            mad_instant_after(mad_bridge_soon(bridge, now), PARTS_TIMEOUT);
+            mad_instant_after(mad_bridge_soon(bridge, from), PARTS_TIMEOUT);
     } else if (mad_instant_reached(coordination->fetch_due, now)) {
         mad_exchange_ask(bridge, now, coordination->follows);
     }

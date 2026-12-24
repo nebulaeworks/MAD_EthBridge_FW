@@ -84,6 +84,23 @@ std::unique_ptr<mad_state> make_long_state(mad_state_version version,
 }
 
 /**
+ * Adds a card that is there to a state, after those it lists already.
+ *
+ * @param state The state.
+ * @param bridge The card's bridge.
+ * @param card_id Its card ID.
+ */
+void add_card(mad_state &state, mad_bridge_id bridge, std::uint16_t card_id) {
+    mad_state_card &card = state.cards[state.card_count++];
+    card.bridge = bridge;
+    card.handle.value = static_cast<std::uint16_t>(0x700 + state.card_count);
+    card.card.id = card_id;
+    card.card.contract = MAD_VERSION_CODE(2, 0, 0);
+    card.abilities.capacity = MAD_CAPACITY;
+    card.present = true;
+}
+
+/**
  * A bridge with its own time, whose link is up.
  */
 struct Bench {
@@ -148,11 +165,12 @@ struct Bench {
      * @param from Who sends it.
      * @param follows Which coordinator it follows.
      * @param held Which state it holds, which is established.
+     * @param is_chosen Whether that state is chosen.
      */
     void hear_bridge(mad_bridge_id from, mad_bridge_id follows,
-                     mad_state_version held) {
+                     mad_state_version held, bool is_chosen = false) {
         mad_bridge_message message{};
-        message.sender = {from, false, true, false};
+        message.sender = {from, false, true, false, is_chosen};
         message.follows = follows;
         message.held = held;
         message.abilities.capacity = MAD_CAPACITY;
@@ -166,11 +184,14 @@ struct Bench {
      *
      * @param from Who sends it.
      * @param capacity Its CAPACITY.
+     * @param follows Which coordinator it follows.
      */
-    void hear_card(mad_bridge_id from, std::uint8_t capacity = MAD_CAPACITY) {
+    void hear_card(mad_bridge_id from, std::uint8_t capacity = MAD_CAPACITY,
+                   mad_bridge_id follows = {}) {
         mad_bridge_message message{};
+        message.follows = follows;
         message.abilities.capacity = capacity;
-        message.sender = {from, true, false, false};
+        message.sender = {from, true, false, false, false};
         message.card.id = 0x0042;
         message.card.contract = MAD_VERSION_CODE(2, 0, 0);
         message.status = MAD_STATUS_READY;
@@ -180,19 +201,30 @@ struct Bench {
     }
 
     /**
-     * Delivers an announcement from the old coordinator, and its state.
+     * Delivers an announcement from the coordinator that made a state.
      *
      * @param state The state.
      */
-    void hear_coordinator(const mad_state &state) {
+    void hear_announcement(const mad_state &state) {
         mad_coordinator_message message{};
-        message.sender = {old_id, false, true, false};
+        message.sender = {state.version.coordinator, false, true, false,
+                          state.is_chosen};
         message.held = state.version;
         message.followers = 3;
         Frame frame(MAD_CONTROL_FRAME_MAX);
         frame.resize(mad_write_coordinator_frame(&message, frame.data()));
         deliver(frame);
-        send_state(state, {old_id, {}, 0});
+    }
+
+    /**
+     * Delivers an announcement from the coordinator that made a state, and
+     * then the state.
+     *
+     * @param state The state.
+     */
+    void hear_coordinator(const mad_state &state) {
+        hear_announcement(state);
+        send_state(state, {state.version.coordinator, {}, 0});
     }
 
     /**
@@ -477,12 +509,7 @@ TEST_CASE("A follower never goes back to an older state") {
         }
 
         WHEN("the coordinator announces a state that never arrives") {
-            mad_coordinator_message message{};
-            message.sender = {old_id, false, true, false};
-            message.held = {5, 3, old_id};
-            Frame frame(MAD_CONTROL_FRAME_MAX);
-            frame.resize(mad_write_coordinator_frame(&message, frame.data()));
-            bench.deliver(frame);
+            bench.hear_announcement(*make_state({5, 3, old_id}, 333));
             bench.run_for(99 * ms);
             REQUIRE(bench.requests().empty());
             bench.run_for(12 * ms);
@@ -490,6 +517,72 @@ TEST_CASE("A follower never goes back to an older state") {
             THEN("it asks for it after 100 ms") {
                 REQUIRE(bench.requests().size() == 1);
                 REQUIRE(bench.requests()[0][5] == old_id.bytes[5]);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge that holds a chosen state}
+ * @WHEN{It starts to follow a coordinator whose state is not chosen}
+ * @THEN{It keeps its own for 1 s, or until the coordinator's is chosen}
+ * @END_SCENARIO
+ */
+TEST_CASE("A follower keeps a chosen state for a second") {
+    GIVEN("a bridge with a chosen state that starts to follow another") {
+        Bench bench;
+        const auto chosen = make_state({5, 1, old_id}, 111);
+        chosen->is_chosen = true;
+        const auto untouched = make_state({6, 1, peer_id}, 222);
+        bench.hear_coordinator(*chosen);
+        bench.run_for(100 * ms);
+        bench.hear_announcement(*untouched);
+        bench.hear_bridge(old_id, peer_id, chosen->version, true);
+        REQUIRE(mad_bridge_id_compare(bench.bridge->coordination.follows,
+                                      peer_id) == 0);
+
+        WHEN("it is sent that state again and again") {
+            for (int i = 0; i < 9; ++i) {
+                bench.hear_coordinator(*untouched);
+                bench.run_for(100 * ms);
+            }
+            bench.run_for(99 * ms);
+            bench.hear_coordinator(*untouched);
+            const std::uint16_t before = bench.held().network_time_us;
+            bench.run_for(1 * ms);
+            bench.hear_coordinator(*untouched);
+
+            THEN("it takes it after 1 s") {
+                REQUIRE(before == 111);
+                REQUIRE(bench.held().network_time_us == 222);
+                REQUIRE(bench.requests().empty());
+            }
+        }
+
+        WHEN("it only hears of that state") {
+            for (int i = 0; i < 4; ++i) {
+                bench.hear_announcement(*untouched);
+                bench.run_for(250 * ms);
+            }
+            bench.hear_announcement(*untouched);
+            const std::size_t before = bench.requests().size();
+            bench.run_for(111 * ms);
+
+            THEN("it asks for it after 1 s") {
+                REQUIRE(before == 0);
+                REQUIRE(bench.requests().size() == 1);
+                REQUIRE(bench.requests()[0][5] == peer_id.bytes[5]);
+            }
+        }
+
+        WHEN("the coordinator takes over a chosen state") {
+            const auto other = make_state({6, 2, peer_id}, 333);
+            other->is_chosen = true;
+            bench.send_state(*other, {peer_id, {}, 0});
+
+            THEN("it takes that at once") {
+                REQUIRE(bench.held().network_time_us == 333);
             }
         }
     }
@@ -557,6 +650,303 @@ TEST_CASE("A bridge waits 100 ms after each part of a state") {
                 bench.send_state(*next,
                                  {old_id, own_id, request_id(requests[1])});
                 REQUIRE(bench.held().network_time_us == 333);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator whose state is established, but not chosen}
+ * @WHEN{It hears a bridge that holds a chosen one}
+ * @THEN{It takes that over if it lists every card that is there, and there is
+ * room for it}
+ * @END_SCENARIO
+ */
+TEST_CASE("A coordinator takes over a chosen state that suits it") {
+    GIVEN("a coordinator with a card in its system") {
+        Bench bench;
+        constexpr std::uint16_t card_id = 0x0042;
+        constexpr mad_bridge_id absent_id{{0x02, 0, 0, 0, 1, 0}};
+        // Long enough that it no longer waits for bridges to be heard.
+        bench.run_for(6 * second);
+        bench.hear_card(peer_id);
+        bench.run_for(300 * ms);
+        bench.bridge->store.current.is_new = false;
+        REQUIRE(bench.held().card_count == 1);
+        const auto chosen = make_state({9, 1, old_id}, 333);
+        chosen->is_chosen = true;
+        // Has it hear of the chosen state, and sends that if it asks.
+        const auto offer = [&bench](const mad_state &state) {
+            bench.hear_bridge(old_id, own_id, state.version, true);
+            bench.run_for(50 * ms);
+            const auto requests = bench.requests();
+            REQUIRE(requests.size() == 1);
+            REQUIRE(requests[0][5] == old_id.bytes[5]);
+            bench.send_state(state, {old_id, own_id, request_id(requests[0])});
+            bench.run_for(50 * ms);
+        };
+        const auto keeps_its_own = [&](const mad_state &state) {
+            bench.hear_bridge(old_id, own_id, state.version, true);
+            bench.run_for(200 * ms);
+            return mad_bridge_is_coordinator(bench.bridge.get()) &&
+                   !bench.held().is_chosen && bench.requests().size() == 1;
+        };
+
+        WHEN("the chosen state lists that card, and another") {
+            add_card(*chosen, peer_id, card_id);
+            add_card(*chosen, absent_id, card_id);
+            offer(*chosen);
+
+            THEN("it publishes that as its own, handles and all") {
+                REQUIRE(bench.held().network_time_us == 333);
+                REQUIRE(bench.held().is_chosen);
+                REQUIRE(bench.held().version.generation == 10);
+                REQUIRE(bench.held().cards[0].handle.value == 0x701);
+                REQUIRE(bench.held().cards[0].ready);
+            }
+
+            THEN("it gives the other card's bridge 3 s to be heard") {
+                REQUIRE(bench.held().cards[1].present);
+                bench.run_for(3100 * ms);
+                REQUIRE_FALSE(bench.held().cards[1].present);
+            }
+        }
+
+        WHEN("the chosen state lists a different card in its place") {
+            add_card(*chosen, peer_id, card_id + 1);
+            offer(*chosen);
+
+            THEN("it keeps its own, and does not ask again") {
+                REQUIRE(keeps_its_own(*chosen));
+            }
+        }
+
+        WHEN("the chosen state lists only another card") {
+            add_card(*chosen, absent_id, card_id);
+            offer(*chosen);
+
+            THEN("it keeps its own") { REQUIRE(keeps_its_own(*chosen)); }
+        }
+
+        WHEN("the card that the chosen state does not list has gone") {
+            bench.run_for(4 * second);
+            REQUIRE_FALSE(bench.held().cards[0].present);
+            offer(*chosen);
+
+            THEN("it takes over the chosen state") {
+                REQUIRE(bench.held().network_time_us == 333);
+            }
+        }
+
+        WHEN("the card that the chosen state does not list never answered") {
+            mad_bridge_message message{};
+            message.sender.id = absent_id;
+            message.sender.has_card = true;
+            message.abilities.capacity = MAD_CAPACITY;
+            message.faults = 1 << MAD_FAULT_NO_ANSWER;
+            Frame frame(MAD_BRIDGE_FRAME_SIZE);
+            mad_write_bridge_frame(&message, frame.data());
+            bench.deliver(frame);
+            bench.run_for(300 * ms);
+            REQUIRE(bench.held().card_count == 2);
+            add_card(*chosen, peer_id, card_id);
+            offer(*chosen);
+
+            THEN("it takes over the chosen state, and adds that card") {
+                REQUIRE(bench.held().network_time_us == 333);
+                REQUIRE(bench.held().card_count == 2);
+            }
+        }
+
+        WHEN("the chosen state is too large for another bridge") {
+            const auto large = make_long_state({9, 1, old_id}, 333);
+            large->is_chosen = true;
+            large->cards[0].bridge = peer_id;
+            large->cards[0].card.id = card_id;
+            bench.hear_card(peer_id, 1);
+            offer(*large);
+
+            THEN("it keeps its own") { REQUIRE(keeps_its_own(*large)); }
+        }
+
+        WHEN("its own state is chosen as well") {
+            bench.bridge->store.current.is_chosen = true;
+            add_card(*chosen, peer_id, card_id);
+            bench.hear_bridge(old_id, own_id, chosen->version, true);
+            bench.run_for(100 * ms);
+
+            THEN("it does not even ask") {
+                REQUIRE(bench.requests().empty());
+                REQUIRE(bench.held().network_time_us == 0);
+            }
+        }
+    }
+
+    GIVEN("a coordinator with a CAPACITY of 1") {
+        Bench bench(1);
+        bench.run_for(3 * second);
+        bench.bridge->store.current.is_new = false;
+
+        WHEN("the chosen state is too large for it") {
+            const auto large = make_long_state({9, 1, old_id}, 333);
+            large->is_chosen = true;
+            bench.hear_bridge(old_id, own_id, large->version, true);
+            bench.run_for(50 * ms);
+            REQUIRE(bench.requests().size() == 1);
+            bench.send_state(*large,
+                             {old_id, own_id, request_id(bench.requests()[0])});
+            bench.hear_bridge(old_id, own_id, large->version, true);
+            bench.run_for(200 * ms);
+
+            THEN("it stays coordinator, and keeps its own") {
+                REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+                REQUIRE_FALSE(bench.held().is_chosen);
+                REQUIRE(bench.requests().size() == 1);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator that hears a bridge of another system}
+ * @WHEN{That bridge follows its own coordinator, and later this one}
+ * @THEN{Its card is only listed once it follows this one}
+ * @END_SCENARIO
+ *
+ * @internal
+ * Otherwise a coordinator that is about to stop would add the cards of the
+ * other system to a chosen state, which would then seem to suit it.
+ */
+TEST_CASE("A coordinator does not list the cards of another system") {
+    GIVEN("a coordinator") {
+        Bench bench;
+        bench.run_for(3 * second);
+        REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+
+        WHEN("it hears a card whose bridge follows another coordinator") {
+            bench.hear_card(peer_id, MAD_CAPACITY, old_id);
+            bench.run_for(300 * ms);
+            const std::uint16_t before = bench.held().card_count;
+            bench.hear_card(peer_id, MAD_CAPACITY, own_id);
+            bench.run_for(300 * ms);
+
+            THEN("it lists the card once that bridge follows it instead") {
+                REQUIRE(before == 0);
+                REQUIRE(bench.held().card_count == 1);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator with a follower}
+ * @WHEN{They cannot hear each other for a while, and then it hears a frame
+ * that does not say who the follower follows now}
+ * @THEN{It no longer counts that one as a follower}
+ * @END_SCENARIO
+ *
+ * @internal
+ * The number of followers can decide which of two coordinators stays, so a
+ * coordinator that returns must not count those it has lost.
+ */
+TEST_CASE("A coordinator that returns does not count its old followers") {
+    GIVEN("a coordinator with a follower") {
+        Bench bench;
+        bench.run_for(3 * second);
+        bench.hear_bridge(peer_id, own_id, {});
+        // How many followers it announces, after a PTP frame from the other.
+        const auto announced = [&bench] {
+            Frame ptp(60);
+            std::ranges::copy(peer_id.bytes, ptp.begin() + 6);
+            ptp[12] = 0x88;
+            ptp[13] = 0xF7;
+            bench.deliver(ptp);
+            bench.sent.clear();
+            bench.run_for(250 * ms);
+            const auto found =
+                std::ranges::find_if(bench.sent, [](const Frame &frame) {
+                    return frame[16] == MAD_MESSAGE_COORDINATOR;
+                });
+            REQUIRE(found != bench.sent.end());
+            mad_coordinator_message message{};
+            REQUIRE(mad_read_coordinator_message(
+                found->data() + 22, MAD_COORDINATOR_MESSAGE_SIZE, &message));
+            return message.followers;
+        };
+        REQUIRE(announced() == 2);
+
+        WHEN("its link has been down for a moment") {
+            mad_bridge_set_link(bench.bridge.get(), {bench.now}, false);
+            bench.run_for(1 * second);
+            mad_bridge_set_link(bench.bridge.get(), {bench.now}, true);
+
+            THEN("it only counts itself") { REQUIRE(announced() == 1); }
+        }
+
+        WHEN("the other has been silent for longer than 3 s") {
+            bench.run_for(4 * second);
+
+            THEN("it only counts itself") { REQUIRE(announced() == 1); }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge with a chosen state whose coordinator is lost}
+ * @WHEN{It takes over, and hears of a newer state that is not chosen}
+ * @THEN{It keeps its own only if that lists every card in the newer one}
+ * @END_SCENARIO
+ */
+TEST_CASE("A new coordinator does not give up a chosen state lightly") {
+    GIVEN("a bridge with a chosen state that takes over") {
+        Bench bench;
+        const auto chosen = make_state({5, 1, old_id}, 111);
+        chosen->is_chosen = true;
+        add_card(*chosen, old_id, 0x0042);
+        const auto untouched = make_state({6, 1, old_id}, 222);
+        bench.hear_coordinator(*chosen);
+        bench.run_for(2 * second);
+        bench.hear_coordinator(*chosen);
+        bench.sent.clear();
+        bench.run_for(755 * ms);
+        while (!mad_bridge_is_coordinator(bench.bridge.get())) {
+            bench.hear_bridge(peer_id, {}, untouched->version);
+            bench.run_for(1 * ms);
+        }
+        const auto requests = bench.requests();
+        REQUIRE(requests.size() == 1);
+        const mad_state_envelope reply{peer_id, own_id,
+                                       request_id(requests[0])};
+
+        WHEN("the newer state lists the same card") {
+            add_card(*untouched, old_id, 0x0042);
+            bench.send_state(*untouched, reply);
+            bench.hear_bridge(peer_id, {}, untouched->version);
+            bench.run_for(100 * ms);
+
+            THEN("it publishes its own, and does not ask again") {
+                REQUIRE(bench.held().network_time_us == 111);
+                REQUIRE(bench.held().is_chosen);
+                REQUIRE(bench.held().version.generation == 7);
+                REQUIRE(bench.requests().size() == 1);
+            }
+        }
+
+        WHEN("the newer state lists a card that the chosen one does not") {
+            add_card(*untouched, peer_id, 0x0042);
+            add_card(*untouched, old_id, 0x0042);
+            bench.send_state(*untouched, reply);
+            bench.run_for(100 * ms);
+
+            THEN("it publishes the newer one") {
+                REQUIRE(bench.held().network_time_us == 222);
+                REQUIRE_FALSE(bench.held().is_chosen);
+                REQUIRE(bench.held().version.generation == 7);
+                REQUIRE(bench.requests().size() == 1);
             }
         }
     }
@@ -735,6 +1125,13 @@ TEST_CASE("A bridge does not coordinate a system that is too large for it") {
                 REQUIRE_FALSE(mad_bridge_is_too_small(bench.bridge.get()));
                 REQUIRE(bench.held().network_time_us == 222);
                 REQUIRE(takes_over_within(5 * second));
+            }
+
+            THEN("it takes one that fits, even if it has the same version") {
+                // The coordinator has restarted, and lost count.
+                bench.hear_coordinator(*make_state(version, 222));
+                REQUIRE_FALSE(mad_bridge_is_too_small(bench.bridge.get()));
+                REQUIRE(bench.held().network_time_us == 222);
             }
         }
 

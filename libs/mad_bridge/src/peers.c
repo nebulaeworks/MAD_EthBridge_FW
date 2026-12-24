@@ -144,12 +144,27 @@ void mad_peers_hear(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
 /**
  *
  */
+void mad_peers_lose_link(mad_bridge *bridge) {
+    const mad_bridge_id none = {};
+    for (size_t i = 0; i < bridge->peer_count; ++i) {
+        bridge->peers[i].message.follows = none;
+    }
+}
+
+/**
+ * @internal
+ * A peer that is heard again may not say at once which coordinator it
+ * follows, because any frame counts. It must not be taken for a follower of
+ * the one it followed before.
+ */
 void mad_peers_poll(mad_bridge *bridge, mad_instant now) {
+    const mad_bridge_id none = {};
     for (size_t i = 0; i < bridge->peer_count; ++i) {
         mad_peer *peer = &bridge->peers[i];
         if (mad_instant_reached(
                 mad_instant_after(peer->last_heard, PEER_TIMEOUT), now)) {
             peer->present = false;
+            peer->message.follows = none;
         }
     }
 }

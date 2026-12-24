@@ -15,6 +15,7 @@ mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
     message.sender.startup_complete =
         (held->host_status & MAD_HOST_STARTUP_COMPLETE) != 0;
     message.sender.state_is_new = held->is_new;
+    message.sender.state_is_chosen = held->is_chosen;
     message.follows = bridge->coordination.follows;
     message.synchronised = bridge->clock.synchronised;
     // Nothing has given the settings back yet, so a card's settings are

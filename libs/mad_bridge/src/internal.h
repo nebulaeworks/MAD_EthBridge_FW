@@ -8,6 +8,7 @@
  * - coordinator.c does the coordinator's work: the shared state and its
  *   announcements.
  * - exchange.c moves the shared state between bridges.
+ * - choice.c decides which state a coordinator takes over from another bridge.
  * - capacity.c decides whether bridges are large enough for the system.
  * - peers.c knows which other bridges are there.
  * - self.c says what the bridge itself is and does.
@@ -88,6 +89,14 @@ static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
 void mad_peers_hear(mad_bridge *bridge, mad_instant now, mad_peer *peer);
 
 /**
+ * Forgets which coordinators the peers follow, because that may change while
+ * the link is down.
+ *
+ * @param bridge The bridge.
+ */
+void mad_peers_lose_link(mad_bridge *bridge);
+
+/**
  * Notices peers that have not been heard for too long.
  *
  * @param bridge The bridge.
@@ -146,6 +155,29 @@ void mad_peers_poll(mad_bridge *bridge, mad_instant now);
 void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
 
 /** @}
+ * @name choice.c
+ * @{ */
+
+/**
+ * Finds a peer whose state the coordinator has to fetch, because it may have
+ * to replace its own.
+ *
+ * @param bridge The coordinator.
+ * @return The peer, or nullptr if there is none.
+ */
+[[nodiscard]] const mad_peer *mad_choice_find_state(const mad_bridge *bridge);
+
+/**
+ * Whether the state that has just arrived is to replace the coordinator's
+ * own. A chosen state wins over one that is not, but only if it lists every
+ * card that is there.
+ *
+ * @param bridge The coordinator, which has every part of the state.
+ * @return Whether it is.
+ */
+[[nodiscard]] bool mad_choice_takes_over(const mad_bridge *bridge);
+
+/** @}
  * @name follower.c
  * @{ */
 
@@ -171,9 +203,11 @@ void mad_follower_hear(mad_bridge *bridge, mad_instant now);
  * stored in the peer.
  *
  * @param bridge The bridge.
+ * @param now The current time.
  * @param peer The peer.
  */
-void mad_follower_take_announcement(mad_bridge *bridge, const mad_peer *peer);
+void mad_follower_take_announcement(mad_bridge *bridge, mad_instant now,
+                                    const mad_peer *peer);
 
 /**
  * Follows, leaves or replaces a coordinator if it is time to.
@@ -343,11 +377,13 @@ mad_exchange_take_reply(mad_bridge *bridge, mad_instant now,
  * Takes a STATE message.
  *
  * @param bridge The bridge.
+ * @param now The current time.
  * @param source Who sent it.
  * @param header Its control header.
  * @param body What follows the header.
  */
-void mad_exchange_take_state(mad_bridge *bridge, mad_bridge_id source,
+void mad_exchange_take_state(mad_bridge *bridge, mad_instant now,
+                             mad_bridge_id source,
                              const mad_control_header *header,
                              const uint8_t *body);
 
