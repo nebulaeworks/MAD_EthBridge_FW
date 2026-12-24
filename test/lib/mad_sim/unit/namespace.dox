@@ -1,0 +1,10 @@
+/**
+ * @namespace mad::sim::test::unit
+ * Unit tests: each exercises one part of the simulator in isolation.
+ */
+
+/**
+ * @defgroup mad_sim_test_unit Unit tests
+ * @ingroup mad_sim_test
+ * Unit tests: each exercises one part of the simulator in isolation.
+ */

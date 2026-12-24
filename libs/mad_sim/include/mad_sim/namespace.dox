@@ -1,0 +1,11 @@
+/**
+ * @namespace mad
+ * The Modular Audio Device: everything here that is written in C++. The
+ * portable C library uses the prefix `mad_` instead.
+ */
+
+/**
+ * @namespace mad::sim
+ * A simulated MAD network: bridges running the real bridge logic, with
+ * simulated cards, cables, switch and time.
+ */

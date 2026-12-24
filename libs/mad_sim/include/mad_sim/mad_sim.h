@@ -1,0 +1,9 @@
+#pragma once
+
+#include "mad_sim/card.h"
+#include "mad_sim/node.h"
+#include "mad_sim/random.h"
+#include "mad_sim/scheduler.h"
+#include "mad_sim/simulation.h"
+#include "mad_sim/switch.h"
+#include "mad_sim/time.h"

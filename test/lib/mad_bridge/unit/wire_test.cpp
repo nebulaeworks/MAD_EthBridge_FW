@@ -1,0 +1,231 @@
+/**
+ * @file
+ * @test
+ * BRIDGE frames, checked against the offsets in section 8 of the transport
+ * specification rather than against the library's own constants.
+ */
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "mad_bridge/mad_bridge.h"
+
+namespace mad::bridge::test::unit {
+
+/**
+ * @defgroup mad_bridge_test_unit_wire Wire format
+ * @ingroup mad_bridge_test_unit
+ * @{
+ */
+
+namespace {
+
+/** Where the control header starts in a frame. */
+constexpr std::size_t header_at = 14;
+
+/** Where the message starts in a frame. */
+constexpr std::size_t body_at = 22;
+
+/** A frame as it would be sent. */
+using Bytes = std::array<std::uint8_t, MAD_CONTROL_FRAME_MAX>;
+
+/**
+ * A message in which every field has a value of its own.
+ *
+ * @return The message.
+ */
+mad_bridge_message distinct_message() {
+    mad_bridge_message message{};
+    message.sender.id = {{0x02, 0x11, 0x22, 0x33, 0x44, 0x55}};
+    message.sender.has_card = true;
+    message.sender.state_is_new = true;
+    message.follows = {{0x02, 0x66, 0x77, 0x88, 0x99, 0xAA}};
+    message.settings_lost = true;
+    message.held.generation = 0x01020304;
+    message.held.change = 0x05060708;
+    message.held.coordinator = {{0x02, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}};
+    message.card = {0x1001, 0x1002, 0x1003, 0x1004, 0x1005};
+    message.abilities = {.rates = 0x2001,
+                         .inputs = 0x21,
+                         .safe_size = 0x22,
+                         .min_size = 0x23,
+                         .receive_frames = 0x24,
+                         .send_time_us = 0x2002,
+                         .receive_time_us = 0x2003,
+                         .max_delay_us = 0x2004,
+                         .hot_plug = false,
+                         .aux_power = true};
+    message.status = 0x3001;
+    message.faults = 0x3002;
+    message.restarts = 0x3003;
+    message.settings.enable = 0x4001;
+    message.settings.mute = 0x4002;
+    message.settings.input_enable = 0x4003;
+    message.settings.gain_left = 0x4004;
+    message.settings.gain_right = 0x4005;
+    for (std::uint16_t i = 0; i < MAD_MIXER_INPUTS; ++i) {
+        message.settings.input_gain[i] = static_cast<std::uint16_t>(0x5001 + i);
+        message.settings.input_pan[i] = static_cast<std::uint16_t>(0x6001 + i);
+    }
+    return message;
+}
+
+/**
+ * A big-endian 16-bit number from the message part of a frame.
+ *
+ * @param bytes The frame.
+ * @param offset Where it starts, counted from the end of the header.
+ * @return The number.
+ */
+unsigned at(const Bytes &bytes, std::size_t offset) {
+    return static_cast<unsigned>(bytes[body_at + offset] << 8 |
+                                 bytes[body_at + offset + 1]);
+}
+
+} // namespace
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A BRIDGE message in which every field is different}
+ * @WHEN{It is written as a frame}
+ * @THEN{Every field is where the specification puts it}
+ * @END_SCENARIO
+ */
+TEST_CASE("BRIDGE frames follow the specified layout") {
+    GIVEN("a BRIDGE message in which every field is different") {
+        const mad_bridge_message message = distinct_message();
+
+        WHEN("it is written as a frame") {
+            Bytes bytes{};
+            const std::size_t size =
+                mad_write_bridge_frame(&message, bytes.data());
+
+            THEN("the Ethernet and control headers are right") {
+                REQUIRE(size == 14 + 8 + 134);
+                const std::array<std::uint8_t, body_at> expected{
+                    0x03, 0x4D, 0x41, 0x44, 0x00, 0x00, // to all bridges
+                    0x02, 0x11, 0x22, 0x33, 0x44, 0x55, // from the sender
+                    0x88, 0xB5,                         // EtherType
+                    1,    2,    1,    0,                // BRIDGE request
+                    0,    0,    0,    134};             // LENGTH
+                for (std::size_t i = 0; i < expected.size(); ++i) {
+                    CAPTURE(i);
+                    REQUIRE(bytes[i] == expected[i]);
+                }
+            }
+
+            THEN("the bridge's own fields are in place") {
+                REQUIRE(at(bytes, 0) == 0x0211);
+                REQUIRE(at(bytes, 4) == 0x4455);
+                REQUIRE(bytes[body_at + 6] == 0b101);
+                REQUIRE(at(bytes, 8) == 0x0266);
+                REQUIRE(bytes[body_at + 14] == 0b10);
+                REQUIRE(at(bytes, 16) == 0x0102);
+                REQUIRE(at(bytes, 18) == 0x0304);
+                REQUIRE(at(bytes, 20) == 0x0506);
+                REQUIRE(at(bytes, 24) == 0x02A1);
+            }
+
+            THEN("the declared values are in place") {
+                for (std::size_t i = 0; i < 5; ++i) {
+                    CAPTURE(i);
+                    REQUIRE(at(bytes, 32 + 2 * i) == 0x1001 + i);
+                }
+                REQUIRE(at(bytes, 42) == 0x2001);
+                REQUIRE(at(bytes, 44) == 0x2122);
+                REQUIRE(at(bytes, 46) == 0x2324);
+                REQUIRE(at(bytes, 48) == 0x2002);
+                REQUIRE(at(bytes, 50) == 0x2003);
+                REQUIRE(at(bytes, 52) == 0x2004);
+                REQUIRE(bytes[body_at + 54] == 0b10);
+            }
+
+            THEN("the card's state and settings are in place") {
+                REQUIRE(at(bytes, 56) == 0x3001);
+                REQUIRE(at(bytes, 58) == 0x3002);
+                REQUIRE(at(bytes, 60) == 0x3003);
+                for (std::size_t i = 0; i < 5; ++i) {
+                    CAPTURE(i);
+                    REQUIRE(at(bytes, 64 + 2 * i) == 0x4001 + i);
+                }
+                for (std::size_t i = 0; i < 15; ++i) {
+                    CAPTURE(i);
+                    REQUIRE(at(bytes, 74 + 2 * i) == 0x5001 + i);
+                    REQUIRE(at(bytes, 104 + 2 * i) == 0x6001 + i);
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A BRIDGE frame}
+ * @WHEN{It is read and written again}
+ * @THEN{Nothing has changed}
+ * @END_SCENARIO
+ */
+TEST_CASE("BRIDGE frames survive being read and written again") {
+    GIVEN("a BRIDGE frame") {
+        const mad_bridge_message message = distinct_message();
+        Bytes bytes{};
+        const std::size_t size = mad_write_bridge_frame(&message, bytes.data());
+
+        WHEN("it is read and written again") {
+            mad_ethernet_frame frame{};
+            mad_control_header header{};
+            mad_bridge_message read{};
+            REQUIRE(mad_read_ethernet(bytes.data(), size, &frame));
+            REQUIRE(mad_read_control_header(frame.payload, frame.payload_size,
+                                            &header));
+            REQUIRE(mad_read_bridge_message(frame.payload + 8, header.length,
+                                            &read));
+            Bytes again{};
+            mad_write_bridge_frame(&read, again.data());
+
+            THEN("nothing has changed") { REQUIRE(again == bytes); }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A BRIDGE frame}
+ * @WHEN{It is cut short at every possible length}
+ * @THEN{Its header is refused each time}
+ * @END_SCENARIO
+ */
+TEST_CASE("Frames shorter than their LENGTH are refused") {
+    GIVEN("a BRIDGE frame") {
+        const mad_bridge_message message = distinct_message();
+        Bytes bytes{};
+        const std::size_t size = mad_write_bridge_frame(&message, bytes.data());
+
+        WHEN("it is cut short at every possible length") {
+            THEN("its header is refused each time") {
+                mad_control_header header{};
+                for (std::size_t cut = 0; cut < size - header_at; ++cut) {
+                    CAPTURE(cut);
+                    REQUIRE_FALSE(mad_read_control_header(
+                        bytes.data() + header_at, cut, &header));
+                }
+                REQUIRE(mad_read_control_header(bytes.data() + header_at,
+                                                size - header_at, &header));
+            }
+
+            THEN("a LENGTH that is wrong for BRIDGE is refused too") {
+                mad_bridge_message read{};
+                const std::uint8_t *body = bytes.data() + body_at;
+                REQUIRE_FALSE(mad_read_bridge_message(body, 133, &read));
+                REQUIRE_FALSE(mad_read_bridge_message(body, 135, &read));
+            }
+        }
+    }
+}
+
+/** @} */
+
+} // namespace mad::bridge::test::unit

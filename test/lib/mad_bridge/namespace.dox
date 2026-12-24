@@ -1,0 +1,15 @@
+/**
+ * @namespace mad::bridge
+ * Holds the tests of the portable C library, which has no namespace of its
+ * own.
+ */
+
+/**
+ * @namespace mad::bridge::test
+ * Tests for the portable C library.
+ */
+
+/**
+ * @defgroup mad_bridge_test Bridge library tests
+ * Tests for the portable C library.
+ */

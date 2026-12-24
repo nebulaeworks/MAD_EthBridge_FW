@@ -1,0 +1,10 @@
+/**
+ * @namespace mad::bridge::test::unit
+ * Unit tests: each exercises one part of the C library in isolation.
+ */
+
+/**
+ * @defgroup mad_bridge_test_unit Unit tests
+ * @ingroup mad_bridge_test
+ * Unit tests: each exercises one part of the C library in isolation.
+ */

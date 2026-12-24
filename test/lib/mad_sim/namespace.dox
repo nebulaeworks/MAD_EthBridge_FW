@@ -1,0 +1,9 @@
+/**
+ * @namespace mad::sim::test
+ * Tests for the simulator, and for the bridges running in it.
+ */
+
+/**
+ * @defgroup mad_sim_test Simulator tests
+ * Tests for the simulator, and for the bridges running in it.
+ */

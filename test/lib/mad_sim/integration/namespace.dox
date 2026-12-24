@@ -1,0 +1,10 @@
+/**
+ * @namespace mad::sim::test::integration
+ * Integration tests: whole simulated systems.
+ */
+
+/**
+ * @defgroup mad_sim_test_integration Integration tests
+ * @ingroup mad_sim_test
+ * Integration tests: whole simulated systems.
+ */
