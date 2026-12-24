@@ -30,6 +30,17 @@ static inline void mad_put_u32(uint8_t *at, uint32_t value) {
 }
 
 /**
+ * Writes a 64-bit number.
+ *
+ * @param at Where to write it.
+ * @param value The number.
+ */
+static inline void mad_put_u64(uint8_t *at, uint64_t value) {
+    mad_put_u32(at, (uint32_t)(value >> 32));
+    mad_put_u32(at + 4, (uint32_t)(value & UINT32_MAX));
+}
+
+/**
  * Reads a 16-bit number.
  *
  * @param at Where to read it.
@@ -47,4 +58,14 @@ static inline uint16_t mad_get_u16(const uint8_t *at) {
  */
 static inline uint32_t mad_get_u32(const uint8_t *at) {
     return ((uint32_t)mad_get_u16(at) << 16) | mad_get_u16(at + 2);
+}
+
+/**
+ * Reads a 64-bit number.
+ *
+ * @param at Where to read it.
+ * @return The number.
+ */
+static inline uint64_t mad_get_u64(const uint8_t *at) {
+    return ((uint64_t)mad_get_u32(at) << 32) | mad_get_u32(at + 4);
 }

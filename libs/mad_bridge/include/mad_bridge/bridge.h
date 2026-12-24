@@ -16,7 +16,10 @@
 
 #include "mad_bridge/action.h"
 #include "mad_bridge/card.h"
+#include "mad_bridge/clock.h"
+#include "mad_bridge/coordination.h"
 #include "mad_bridge/random.h"
+#include "mad_bridge/store.h"
 #include "mad_bridge/types.h"
 #include "mad_bridge/wire.h"
 
@@ -58,9 +61,18 @@ typedef struct mad_peer {
     /** The protocol version it speaks. */
     uint8_t version;
 
+    /** Whether it has sent a BRIDGE message that could be read in full. */
+    bool described;
+
     /** Its last BRIDGE message. If it speaks another version, only the
      * sender is known. */
     mad_bridge_message message;
+
+    /** When it last announced itself as coordinator, or MAD_NEVER. */
+    mad_instant announced_at;
+
+    /** Its last announcement as coordinator. */
+    mad_coordinator_message announcement;
 } mad_peer;
 
 /**
@@ -76,6 +88,15 @@ typedef struct mad_bridge {
 
     /** Its own card. */
     mad_card card;
+
+    /** Its view of shared time. */
+    mad_clock clock;
+
+    /** Its copy of the shared state. */
+    mad_store store;
+
+    /** What it remembers about coordinators. */
+    mad_coordination coordination;
 
     /** Whether its network link is up. */
     bool link_up;
@@ -100,9 +121,11 @@ typedef struct mad_bridge {
  * Starts a bridge, with its link down and no card.
  *
  * @param bridge The bridge to set up.
+ * @param now The current time.
  * @param config What it needs to know.
  */
-void mad_bridge_start(mad_bridge *bridge, const mad_bridge_config *config);
+void mad_bridge_start(mad_bridge *bridge, mad_instant now,
+                      const mad_bridge_config *config);
 
 /**
  * Says whether the network link is up.
@@ -112,6 +135,20 @@ void mad_bridge_start(mad_bridge *bridge, const mad_bridge_config *config);
  * @param up Whether the link is up.
  */
 void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up);
+
+/**
+ * Takes the shared time from PTP. Call it whenever the difference from the
+ * bridge's own clock changes, and regularly while following a clock master
+ * or acting as one.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param shared The shared time at that moment.
+ * @param locked Whether the bridge follows a clock master closely enough,
+ * or is the clock master itself.
+ */
+void mad_bridge_set_clock(mad_bridge *bridge, mad_instant now,
+                          mad_shared_time shared, bool locked);
 
 /**
  * Says whether a card is plugged in.
@@ -174,6 +211,22 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge);
  */
 const mad_peer *mad_bridge_find_peer(const mad_bridge *bridge,
                                      mad_bridge_id id);
+
+/**
+ * Whether a bridge is the coordinator.
+ *
+ * @param bridge The bridge.
+ * @return Whether it is.
+ */
+bool mad_bridge_is_coordinator(const mad_bridge *bridge);
+
+/**
+ * The HOST_STATUS register, as this bridge's own controller sees it.
+ *
+ * @param bridge The bridge.
+ * @return The value, see mad_host_status_bit.
+ */
+uint16_t mad_bridge_host_status(const mad_bridge *bridge);
 
 #ifdef __cplusplus
 }

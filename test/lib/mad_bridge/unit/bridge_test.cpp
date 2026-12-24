@@ -61,10 +61,10 @@ struct Bench {
     /** The time, in nanoseconds. */
     std::uint64_t now{};
 
-    /** When each frame was sent. */
+    /** When each BRIDGE frame was sent. */
     std::vector<std::uint64_t> sent;
 
-    /** The last frame sent. */
+    /** The last BRIDGE frame sent. */
     std::vector<std::uint8_t> last_frame;
 
     /** Everything else it asked for, in order. */
@@ -77,19 +77,20 @@ struct Bench {
      */
     explicit Bench(std::uint64_t seed = 1) {
         const mad_bridge_config config{own_id, seed, {}};
-        mad_bridge_start(&bridge, &config);
+        mad_bridge_start(&bridge, {now}, &config);
     }
 
     /** Collects everything the bridge asks for now. */
     void collect() {
         mad_action action;
         while (mad_bridge_poll(&bridge, {now}, &action)) {
-            if (action.kind == MAD_ACTION_SEND_FRAME) {
+            constexpr std::size_t message = 16;
+            if (action.kind != MAD_ACTION_SEND_FRAME) {
+                card_actions.push_back(action);
+            } else if (action.frame[message] == MAD_MESSAGE_BRIDGE) {
                 sent.push_back(now);
                 last_frame.assign(action.frame,
                                   action.frame + action.frame_size);
-            } else {
-                card_actions.push_back(action);
             }
         }
     }
@@ -143,7 +144,7 @@ struct Bench {
 /**
  * @START_SCENARIO
  * @GIVEN{A bridge whose link comes up, with many different seeds}
- * @WHEN{Ten seconds pass}
+ * @WHEN{Ten seconds pass in which nothing changes}
  * @THEN{It announces itself within 10 ms, then once a second at a time that
  * depends on the seed}
  * @END_SCENARIO
@@ -159,19 +160,22 @@ TEST_CASE("A bridge announces itself at once and then every second") {
             mad_bridge_set_link(&bench.bridge, {bench.now}, true);
             const std::uint64_t up = bench.now;
 
+            // It hears no other bridge, so it becomes coordinator after 2 s
+            // and says so. Nothing changes after that.
+            bench.run_for(3 * second);
+            REQUIRE(bench.sent.front() < up + 10 * ms);
+            REQUIRE(mad_bridge_is_coordinator(&bench.bridge));
+            bench.sent.clear();
             bench.run_for(10 * second);
 
-            // The regular message can come first, and stand in for the one
-            // that the link caused only if both are due at the same time.
-            REQUIRE(bench.sent.size() == 11);
-            REQUIRE(bench.sent.front() < up + 10 * ms);
-            for (std::size_t i = 3; i < bench.sent.size(); ++i) {
+            REQUIRE(bench.sent.size() == 10);
+            for (std::size_t i = 1; i < bench.sent.size(); ++i) {
                 REQUIRE(bench.sent[i] - bench.sent[i - 1] == 1 * second);
             }
             phases.insert(bench.sent.back() / (100 * ms) % 10);
         }
 
-        WHEN("ten seconds have passed for each") {
+        WHEN("ten seconds have passed for each with nothing changing") {
             THEN("their regular messages are spread over the whole second") {
                 REQUIRE(phases.size() == 10);
             }

@@ -163,6 +163,87 @@ TEST_CASE("BRIDGE frames follow the specified layout") {
 
 /**
  * @START_SCENARIO
+ * @GIVEN{A COORDINATOR message in which every field is different}
+ * @WHEN{It is written as a frame and read again}
+ * @THEN{Every field is where the specification puts it, and comes back}
+ * @END_SCENARIO
+ */
+TEST_CASE("COORDINATOR frames follow the specified layout") {
+    GIVEN("a COORDINATOR message in which every field is different") {
+        const mad_bridge_message source = distinct_message();
+        mad_coordinator_message message{};
+        message.sender = source.sender;
+        message.sender.state_is_new = false;
+        message.sender.startup_complete = true;
+        message.held = source.held;
+        message.followers = 0x0708;
+
+        WHEN("it is written as a frame") {
+            Bytes bytes{};
+            const std::size_t size =
+                mad_write_coordinator_frame(&message, bytes.data());
+
+            THEN("every field is in place") {
+                REQUIRE(size == 14 + 8 + 28);
+                REQUIRE(at(bytes, 0) == 0x0211);
+                REQUIRE(bytes[body_at + 6] == 0b011);
+                REQUIRE(at(bytes, 8) == 0x0102);
+                REQUIRE(at(bytes, 14) == 0x0708);
+                REQUIRE(at(bytes, 16) == 0x02A1);
+                REQUIRE(at(bytes, 24) == 0x0708);
+                REQUIRE(bytes[header_at + 1] == 2);
+                REQUIRE(bytes[header_at + 2] == 2);
+                REQUIRE(bytes[header_at + 7] == 28);
+            }
+
+            THEN("it can be read again") {
+                mad_coordinator_message read{};
+                REQUIRE(mad_read_coordinator_message(bytes.data() + body_at, 28,
+                                                     &read));
+                Bytes again{};
+                mad_write_coordinator_frame(&read, again.data());
+                REQUIRE(again == bytes);
+                REQUIRE_FALSE(mad_read_coordinator_message(
+                    bytes.data() + body_at, 27, &read));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Two bridges}
+ * @WHEN{One asks the other for its state}
+ * @THEN{The request goes to that bridge alone and holds only a header}
+ * @END_SCENARIO
+ */
+TEST_CASE("GET_STATE requests are a header and nothing else") {
+    GIVEN("two bridges") {
+        const mad_bridge_id from{{0x02, 0, 0, 0, 0, 1}};
+        const mad_bridge_id to{{0x02, 0, 0, 0, 0, 2}};
+
+        WHEN("one asks the other for its state") {
+            Bytes bytes{};
+            const std::size_t size =
+                mad_write_get_state_frame(from, to, 0x1234, bytes.data());
+
+            THEN("the request goes to that bridge alone") {
+                REQUIRE(size == 14 + 8);
+                REQUIRE(bytes[5] == 2);
+                REQUIRE(bytes[11] == 1);
+                const std::array<std::uint8_t, 8> expected{1,    2,    4, 0,
+                                                           0x12, 0x34, 0, 0};
+                for (std::size_t i = 0; i < expected.size(); ++i) {
+                    CAPTURE(i);
+                    REQUIRE(bytes[header_at + i] == expected[i]);
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
  * @GIVEN{A BRIDGE frame}
  * @WHEN{It is read and written again}
  * @THEN{Nothing has changed}

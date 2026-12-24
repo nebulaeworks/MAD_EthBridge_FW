@@ -36,7 +36,11 @@ extern "C" {
     (MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE +                      \
      MAD_BRIDGE_MESSAGE_SIZE)
 
-/** Leading bytes of a BRIDGE message that are the same in every version. */
+/** Bytes in a COORDINATOR message, after the control header. */
+#define MAD_COORDINATOR_MESSAGE_SIZE 28
+
+/** Leading bytes of a BRIDGE or COORDINATOR message that are the same in
+ * every version. */
 #define MAD_SENDER_SIZE 8
 
 /** The longest control frame, without the 4-byte checksum that the
@@ -66,8 +70,28 @@ typedef enum mad_frame_type {
  */
 typedef enum mad_message {
     /** What each bridge says about itself and its card. */
-    MAD_MESSAGE_BRIDGE = 1
+    MAD_MESSAGE_BRIDGE = 1,
+
+    /** What the coordinator says about itself. */
+    MAD_MESSAGE_COORDINATOR = 2,
+
+    /** A new shared state. */
+    MAD_MESSAGE_STATE = 3,
+
+    /** A request for the shared state, and its reply. */
+    MAD_MESSAGE_GET_STATE = 4
 } mad_message;
+
+/**
+ * The RESULT field of a reply. Only the results in use so far are listed.
+ */
+typedef enum mad_result {
+    /** The request was carried out. */
+    MAD_RESULT_SUCCESS = 0,
+
+    /** The request was wrong, or was refused. */
+    MAD_RESULT_REFUSED = 4
+} mad_result;
 
 /**
  * An Ethernet frame, taken apart.
@@ -113,7 +137,8 @@ typedef struct mad_control_header {
 } mad_control_header;
 
 /**
- * Who sent a BRIDGE message. Every version sends this part the same way.
+ * Who sent a BRIDGE or COORDINATOR message. Every version sends this part
+ * the same way.
  */
 typedef struct mad_sender {
     /** The sender. */
@@ -142,6 +167,33 @@ typedef struct mad_state_version {
     /** The coordinator that made it. */
     mad_bridge_id coordinator;
 } mad_state_version;
+
+/**
+ * Whether two versions name the same state.
+ *
+ * @param a The first version.
+ * @param b The second version.
+ * @return Whether they are equal.
+ */
+bool mad_state_version_equal(mad_state_version a, mad_state_version b);
+
+/**
+ * Whether a version is the all-zero one that means no state.
+ *
+ * @param version The version to check.
+ * @return Whether it names no state.
+ */
+bool mad_state_version_is_none(mad_state_version version);
+
+/**
+ * Whether one version is newer than another: a higher generation, or the
+ * same one with a higher change number.
+ *
+ * @param a The first version.
+ * @param b The second version.
+ * @return Whether a is newer than b.
+ */
+bool mad_state_version_newer(mad_state_version a, mad_state_version b);
 
 /**
  * A card's identity registers. All 0 until the card has been identified.
@@ -264,6 +316,20 @@ typedef struct mad_bridge_message {
 } mad_bridge_message;
 
 /**
+ * Everything in a COORDINATOR message.
+ */
+typedef struct mad_coordinator_message {
+    /** Who sent it. */
+    mad_sender sender;
+
+    /** The newest state it holds. */
+    mad_state_version held;
+
+    /** How many bridges follow it, including itself. */
+    uint16_t followers;
+} mad_coordinator_message;
+
+/**
  * Splits an Ethernet frame into its header and payload.
  *
  * @param bytes The frame, without its checksum.
@@ -287,7 +353,7 @@ bool mad_read_control_header(const uint8_t *payload, size_t size,
                              mad_control_header *header);
 
 /**
- * Reads the start of a BRIDGE message, whatever its version.
+ * Reads the start of a BRIDGE or COORDINATOR message, whatever its version.
  *
  * @param body What follows the control header.
  * @param size How many bytes it has.
@@ -317,6 +383,40 @@ bool mad_read_bridge_message(const uint8_t *body, size_t size,
  */
 size_t mad_write_bridge_frame(const mad_bridge_message *message,
                               uint8_t *bytes);
+
+/**
+ * Reads a whole COORDINATOR message of this library's own version.
+ *
+ * @param body What follows the control header.
+ * @param size The LENGTH from the control header.
+ * @param message Where to put the result.
+ * @return Whether size is right for a COORDINATOR message.
+ */
+bool mad_read_coordinator_message(const uint8_t *body, size_t size,
+                                  mad_coordinator_message *message);
+
+/**
+ * Writes a whole Ethernet frame that sends a COORDINATOR message to every
+ * bridge.
+ *
+ * @param message What to send. The sender's ID is also the source address.
+ * @param bytes Where to write it. Needs MAD_CONTROL_FRAME_MAX bytes.
+ * @return How many bytes were written.
+ */
+size_t mad_write_coordinator_frame(const mad_coordinator_message *message,
+                                   uint8_t *bytes);
+
+/**
+ * Writes a whole Ethernet frame that asks a bridge for its shared state.
+ *
+ * @param from The bridge that asks.
+ * @param to The bridge to ask.
+ * @param request_id Identifies the reply.
+ * @param bytes Where to write it. Needs MAD_CONTROL_FRAME_MAX bytes.
+ * @return How many bytes were written.
+ */
+size_t mad_write_get_state_frame(mad_bridge_id from, mad_bridge_id to,
+                                 uint16_t request_id, uint8_t *bytes);
 
 #ifdef __cplusplus
 }

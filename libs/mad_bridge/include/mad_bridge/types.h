@@ -83,6 +83,27 @@ bool mad_instant_reached(mad_instant due, mad_instant now);
  */
 mad_instant mad_instant_earlier(mad_instant a, mad_instant b);
 
+/**
+ * A moment in PTP time, which all synchronised bridges share. It can jump
+ * when a bridge starts following a different clock master.
+ */
+typedef struct mad_shared_time {
+    /** Nanoseconds of PTP time. */
+    uint64_t ns;
+} mad_shared_time;
+
+/**
+ * The number that stands for a card, whichever bridge it is on. 0 means no
+ * card.
+ */
+typedef struct mad_handle {
+    /** The number, as registers and messages hold it. */
+    uint16_t value;
+} mad_handle;
+
+/** The handle that stands for the Host, so no card can have it. */
+#define MAD_HOST_HANDLE 0x0008
+
 #ifdef __cplusplus
 }
 #endif

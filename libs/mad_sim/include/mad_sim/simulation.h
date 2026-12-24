@@ -18,25 +18,95 @@
 namespace mad::sim {
 
 /**
- * One switch and the bridges cabled to it. It runs on one thread, and
- * everything that happens follows from the seed, so any run can be
- * repeated exactly.
+ * A cable between two switches, which starts unplugged.
+ */
+class Trunk {
+  public:
+    /**
+     * Adds a port to each switch.
+     *
+     * @param a One switch. Must outlive the cable.
+     * @param b The other switch. Must outlive the cable.
+     */
+    Trunk(Switch &a, Switch &b);
+
+    /** The switches refer to the cable, so it cannot be copied or moved. */
+    Trunk(const Trunk &) = delete;
+
+    /**
+     * The switches refer to the cable, so it cannot be copied or moved.
+     *
+     * @return Nothing.
+     */
+    Trunk &operator=(const Trunk &) = delete;
+
+    /** Joins the two switches. */
+    void plug_in();
+
+    /** Separates them again. */
+    void unplug();
+
+  private:
+    /** One switch. */
+    Switch &a_;
+
+    /** The other switch. */
+    Switch &b_;
+
+    /** The port on the first switch. */
+    PortId a_port_;
+
+    /** The port on the other switch. */
+    PortId b_port_;
+};
+
+/**
+ * One or more switches and the bridges cabled to them. It runs on one
+ * thread, and everything that happens follows from the seed, so any run can
+ * be repeated exactly.
  */
 class Simulation {
   public:
     /**
      * @param seed Decides everything that is left to chance.
-     * @param config How the switch behaves.
+     * @param config How the first switch behaves.
      */
     explicit Simulation(std::uint64_t seed, SwitchConfig config = {});
 
     /**
-     * Adds a running bridge, with its cable unplugged and no card.
+     * Adds a running bridge next to the first switch, with its cable
+     * unplugged and no card.
      *
      * @param config What the bridge is.
      * @return The bridge, which lasts as long as the simulation.
      */
     Node &add_bridge(const NodeConfig &config);
+
+    /**
+     * Adds a bridge next to another switch.
+     *
+     * @param config What the bridge is.
+     * @param network The switch.
+     * @return The bridge, which lasts as long as the simulation.
+     */
+    Node &add_bridge(const NodeConfig &config, Switch &network);
+
+    /**
+     * Adds a switch, which is not connected to any other.
+     *
+     * @param config How it behaves.
+     * @return The switch, which lasts as long as the simulation.
+     */
+    Switch &add_switch(SwitchConfig config = {});
+
+    /**
+     * Lays a cable from the first switch to another one, without plugging
+     * it in.
+     *
+     * @param other The other switch.
+     * @return The cable, which lasts as long as the simulation.
+     */
+    Trunk &add_trunk(Switch &other);
 
     /**
      * Lets time pass.
@@ -55,10 +125,10 @@ class Simulation {
     /**
      * What has happened to the frames so far.
      *
-     * @return The switch's counters.
+     * @return The first switch's counters.
      */
     [[nodiscard]] const SwitchCounters &counters() const {
-        return switch_.counters();
+        return switches_.front()->counters();
     }
 
   private:
@@ -68,8 +138,11 @@ class Simulation {
     /** The source of chance. */
     Random random_;
 
-    /** The switch. */
-    Switch switch_;
+    /** The switches, in the order they were added. */
+    std::vector<std::unique_ptr<Switch>> switches_;
+
+    /** The cables between switches. */
+    std::vector<std::unique_ptr<Trunk>> trunks_;
 
     /** The bridges, in the order they were added. */
     std::vector<std::unique_ptr<Node>> nodes_;

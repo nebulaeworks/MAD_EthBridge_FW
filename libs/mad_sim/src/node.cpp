@@ -13,7 +13,7 @@ namespace {
 constexpr Duration i2c_byte_time = std::chrono::nanoseconds(22'500);
 
 /** Bridge clocks start at a random time below this. */
-constexpr Duration largest_clock_offset = std::chrono::hours(1);
+constexpr Duration largest_local_offset = std::chrono::hours(1);
 
 } // namespace
 
@@ -22,37 +22,86 @@ constexpr Duration largest_clock_offset = std::chrono::hours(1);
  */
 Node::Node(Scheduler &scheduler, Random &random, Switch &network,
            const NodeConfig &config)
-    : scheduler_(scheduler), network_(network),
-      port_(network.add_port(
-          [this](const Frame &frame) {
-              mad_bridge_receive(&bridge_, local_now(), frame.data(),
-                                 frame.size());
-              run();
-          },
-          config.link)),
-      clock_offset_(static_cast<std::uint64_t>(
-          random.below(largest_clock_offset).count())) {
-    const mad_bridge_config bridge_config{
-        .id = config.id, .seed = random.next(), .abilities = config.abilities};
-    mad_bridge_start(&bridge_, &bridge_config);
+    : scheduler_(scheduler), random_(random), network_(network),
+      config_(config), port_(network.add_port(
+                           [this](const Frame &frame) {
+                               clock_.receive(frame);
+                               mad_bridge_receive(&bridge_, local_now(),
+                                                  frame.data(), frame.size());
+                               run();
+                           },
+                           config.link)),
+      clock_(
+          scheduler, random, config.id,
+          {.send =
+               [this](Frame frame) { network_.send(port_, std::move(frame)); },
+           .set_time =
+               [this](mad_shared_time shared) {
+                   mad_bridge_set_clock(&bridge_, local_now(), shared, true);
+                   run();
+               },
+           .may_be_master =
+               [this] {
+                   return mad_clock_may_be_master(&bridge_.clock, local_now());
+               }}) {
+    start();
 }
 
 /**
  *
  */
 void Node::plug_in() {
-    network_.set_plugged_in(port_, true);
-    mad_bridge_set_link(&bridge_, local_now(), true);
-    run();
+    plugged_in_ = true;
+    if (powered_) {
+        set_link(true);
+    }
 }
 
 /**
  *
  */
 void Node::unplug() {
+    plugged_in_ = false;
+    if (powered_) {
+        set_link(false);
+    }
+}
+
+/**
+ *
+ */
+void Node::power_off() {
+    if (!powered_) {
+        return;
+    }
+    powered_ = false;
+    ++power_cuts_;
+    wake_at_.reset();
+    clock_.stop();
     network_.set_plugged_in(port_, false);
-    mad_bridge_set_link(&bridge_, local_now(), false);
+    if (card_) {
+        card_->set_power(false);
+        card_->set_reset(true);
+    }
+}
+
+/**
+ *
+ */
+void Node::power_on(Duration link_time) {
+    if (powered_) {
+        return;
+    }
+    start();
+    if (card_) {
+        mad_bridge_set_card_present(&bridge_, local_now(), true);
+    }
     run();
+    later(link_time, [this] {
+        if (plugged_in_) {
+            set_link(true);
+        }
+    });
 }
 
 /**
@@ -61,8 +110,10 @@ void Node::unplug() {
 void Node::insert_card(const CardConfig &config) {
     remove_card();
     card_ = std::make_unique<Card>(scheduler_, config);
-    mad_bridge_set_card_present(&bridge_, local_now(), true);
-    run();
+    if (powered_) {
+        mad_bridge_set_card_present(&bridge_, local_now(), true);
+        run();
+    }
 }
 
 /**
@@ -70,8 +121,10 @@ void Node::insert_card(const CardConfig &config) {
  */
 void Node::remove_card() {
     card_.reset();
-    mad_bridge_set_card_present(&bridge_, local_now(), false);
-    run();
+    if (powered_) {
+        mad_bridge_set_card_present(&bridge_, local_now(), false);
+        run();
+    }
 }
 
 /**
@@ -97,7 +150,32 @@ const mad_bridge_message *Node::heard_from(const Node &other) const {
  */
 mad_instant Node::local_now() const {
     const auto elapsed = scheduler_.now().time_since_epoch().count();
-    return {clock_offset_ + static_cast<std::uint64_t>(elapsed)};
+    return {local_offset_ + static_cast<std::uint64_t>(elapsed)};
+}
+
+/**
+ *
+ */
+void Node::start() {
+    powered_ = true;
+    local_offset_ =
+        static_cast<std::uint64_t>(random_.below(largest_local_offset).count());
+    const mad_bridge_config bridge_config{.id = config_.id,
+                                          .seed = random_.next(),
+                                          .abilities = config_.abilities};
+    mad_bridge_start(&bridge_, local_now(), &bridge_config);
+    // Until it hears of another, a bridge's shared time is its own.
+    clock_.start({local_now().ns});
+    run();
+}
+
+/**
+ *
+ */
+void Node::set_link(bool up) {
+    network_.set_plugged_in(port_, up);
+    mad_bridge_set_link(&bridge_, local_now(), up);
+    run();
 }
 
 /**
@@ -116,12 +194,12 @@ void Node::run() {
         return;
     }
     const Time wake{Duration(static_cast<Duration::rep>(
-        std::max(next.ns, local_now().ns) - clock_offset_))};
+        std::max(next.ns, local_now().ns) - local_offset_))};
     if (wake_at_ && *wake_at_ <= wake) {
         return;
     }
     wake_at_ = wake;
-    scheduler_.at(wake, [this, wake] {
+    later(wake - scheduler_.now(), [this, wake] {
         if (wake_at_ == wake) {
             wake_at_.reset();
         }
@@ -170,7 +248,7 @@ void Node::read_card(std::uint8_t address, std::size_t count) {
         values = card_->read(address, count);
     }
     const auto bytes = static_cast<Duration::rep>(values ? 3 + 2 * count : 1);
-    scheduler_.after(bytes * i2c_byte_time, [this, values = std::move(values)] {
+    later(bytes * i2c_byte_time, [this, values = std::move(values)] {
         mad_bridge_card_done(&bridge_, local_now(), values.has_value(),
                              values ? values->data() : nullptr);
         run();
@@ -183,10 +261,22 @@ void Node::read_card(std::uint8_t address, std::size_t count) {
  */
 void Node::write_card(std::uint8_t address, std::uint16_t value) {
     const bool answered = card_ && card_->write(address, std::array{value});
-    scheduler_.after((answered ? 4 : 1) * i2c_byte_time, [this, answered] {
+    later((answered ? 4 : 1) * i2c_byte_time, [this, answered] {
         mad_bridge_card_done(&bridge_, local_now(), answered, nullptr);
         run();
     });
+}
+
+/**
+ *
+ */
+void Node::later(Duration delay, Scheduler::Event event) {
+    scheduler_.after(
+        delay, [this, power_cuts = power_cuts_, event = std::move(event)] {
+            if (power_cuts == power_cuts_) {
+                event();
+            }
+        });
 }
 
 } // namespace mad::sim

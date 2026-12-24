@@ -82,6 +82,13 @@ void Switch::send(PortId port, Frame frame) {
 /**
  *
  */
+void Switch::arrive(PortId port, const Frame &frame) {
+    forward(std::to_underlying(port), frame);
+}
+
+/**
+ *
+ */
 bool Switch::lost_by_chance(const Port &port) {
     return port.link.lost_per_million != 0 &&
            random_.below(std::uint64_t{1'000'000}) < port.link.lost_per_million;

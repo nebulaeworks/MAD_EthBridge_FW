@@ -13,6 +13,7 @@
 #include "mad_bridge/bridge.h"
 
 #include "mad_sim/card.h"
+#include "mad_sim/ptp.h"
 #include "mad_sim/random.h"
 #include "mad_sim/scheduler.h"
 #include "mad_sim/switch.h"
@@ -77,6 +78,17 @@ class Node {
     /** Pulls out the network cable. */
     void unplug();
 
+    /** Cuts the power to the bridge, and so to its card. */
+    void power_off();
+
+    /**
+     * Gives the bridge its power back. It remembers nothing.
+     *
+     * @param link_time How long its network link takes to come up, if the
+     * cable is plugged in.
+     */
+    void power_on(Duration link_time = {});
+
     /**
      * Plugs in a card, in place of any other.
      *
@@ -93,6 +105,22 @@ class Node {
      * @return The bridge.
      */
     [[nodiscard]] const mad_bridge &bridge() const { return bridge_; }
+
+    /**
+     * The bridge's clock.
+     *
+     * @return The clock.
+     */
+    [[nodiscard]] const PtpClock &clock() const { return clock_; }
+
+    /**
+     * The shared state that is in effect on this bridge.
+     *
+     * @return The state. Its version is all zeros if there is none.
+     */
+    [[nodiscard]] const mad_state &state() const {
+        return bridge_.store.current;
+    }
 
     /**
      * The card.
@@ -127,6 +155,16 @@ class Node {
      */
     [[nodiscard]] mad_instant local_now() const;
 
+    /** Starts the bridge logic and its clock from nothing. */
+    void start();
+
+    /**
+     * Brings the network link up or down.
+     *
+     * @param up Whether it is to be up.
+     */
+    void set_link(bool up);
+
     /** Carries out everything the bridge asks for, and wakes it again when
      * it next needs it. */
     void run();
@@ -155,17 +193,45 @@ class Node {
      */
     void write_card(std::uint8_t address, std::uint16_t value);
 
+    /**
+     * Schedules something, unless the bridge loses its power first.
+     *
+     * @param delay How long to wait.
+     * @param event What to run.
+     */
+    void later(Duration delay, Scheduler::Event event);
+
     /** The simulated time. */
     Scheduler &scheduler_;
+
+    /** The source of chance. */
+    Random &random_;
 
     /** The switch it is cabled to. */
     Switch &network_;
 
+    /** What the bridge is. */
+    NodeConfig config_;
+
     /** Its port on the switch. */
     PortId port_;
 
-    /** What the bridge's own clock reads when the simulation starts. */
-    std::uint64_t clock_offset_;
+    /** The bridge's clock. */
+    PtpClock clock_;
+
+    /** Whether the network cable is plugged in. */
+    bool plugged_in_{};
+
+    /** Whether the bridge has power. */
+    bool powered_{};
+
+    /** Rises each time the bridge loses its power, so that events from
+     * before then can be recognised. */
+    std::uint64_t power_cuts_{};
+
+    /** What the bridge's own clock read when the simulation started, if it
+     * had been running then. */
+    std::uint64_t local_offset_{};
 
     /** The bridge logic. */
     mad_bridge bridge_{};

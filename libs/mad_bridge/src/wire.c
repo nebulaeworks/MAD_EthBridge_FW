@@ -3,15 +3,10 @@
 #include <string.h>
 
 #include "bytes.h"
-
-/** The address every bridge listens to for control messages. */
-static const mad_bridge_id CONTROL_TO_ALL = {
-    {0x03, 0x4D, 0x41, 0x44, 0x00, 0x00}};
+#include "frame.h"
 
 /** Where each field of a BRIDGE message starts. */
 enum bridge_offset {
-    /** Sender. */
-    AT_SENDER = 0,
     /** Coordinator it follows. */
     AT_FOLLOWS = 8,
     /** Flags that only this version defines. */
@@ -28,6 +23,14 @@ enum bridge_offset {
     AT_RESTARTS = 60,
     /** Card settings. */
     AT_SETTINGS = 64
+};
+
+/** Where each field of a COORDINATOR message starts. */
+enum coordinator_offset {
+    /** State version it holds. */
+    AT_COORDINATOR_HELD = 8,
+    /** How many bridges follow it. */
+    AT_FOLLOWERS = 24
 };
 
 /** Bits of the FLAGS field. */
@@ -48,87 +51,18 @@ enum bridge_flag {
     BRIDGE_SETTINGS_LOST = 1 << 1
 };
 
-/** Bits of the FEATURES field. */
-enum feature_flag {
-    /** Cards can be hot-plugged. */
-    FEATURE_HOT_PLUG = 1 << 0,
-    /** V_AUX is supplied. */
-    FEATURE_AUX_POWER = 1 << 1
-};
-
 /**
- * Writes a bridge ID.
+ * Writes who a message is from, which takes MAD_SENDER_SIZE bytes.
  *
  * @param at Where to write it.
- * @param id The ID.
+ * @param sender The sender.
  */
-static void put_id(uint8_t *at, mad_bridge_id id) {
-    memcpy(at, id.bytes, MAD_BRIDGE_ID_SIZE);
-}
-
-/**
- * Reads a bridge ID.
- *
- * @param at Where to read it.
- * @return The ID.
- */
-static mad_bridge_id get_id(const uint8_t *at) {
-    mad_bridge_id id;
-    memcpy(id.bytes, at, MAD_BRIDGE_ID_SIZE);
-    return id;
-}
-
-/**
- * Writes the declared values: the card's identity, then the bridge's
- * abilities.
- *
- * @param at Where to write them.
- * @param card The card's identity.
- * @param abilities The bridge's abilities.
- */
-static void put_declared(uint8_t *at, const mad_card_identity *card,
-                         const mad_bridge_abilities *abilities) {
-    mad_put_u16(at, card->id);
-    mad_put_u16(at + 2, card->contract);
-    mad_put_u16(at + 4, card->caps);
-    mad_put_u16(at + 6, card->rates);
-    mad_put_u16(at + 8, card->input_count);
-    mad_put_u16(at + 10, abilities->rates);
-    at[12] = abilities->inputs;
-    at[13] = abilities->safe_size;
-    at[14] = abilities->min_size;
-    at[15] = abilities->receive_frames;
-    mad_put_u16(at + 16, abilities->send_time_us);
-    mad_put_u16(at + 18, abilities->receive_time_us);
-    mad_put_u16(at + 20, abilities->max_delay_us);
-    at[22] = (uint8_t)((abilities->hot_plug ? FEATURE_HOT_PLUG : 0) |
-                       (abilities->aux_power ? FEATURE_AUX_POWER : 0));
-}
-
-/**
- * Reads what put_declared() writes.
- *
- * @param at Where to read it.
- * @param card Where to put the card's identity.
- * @param abilities Where to put the bridge's abilities.
- */
-static void get_declared(const uint8_t *at, mad_card_identity *card,
-                         mad_bridge_abilities *abilities) {
-    card->id = mad_get_u16(at);
-    card->contract = mad_get_u16(at + 2);
-    card->caps = mad_get_u16(at + 4);
-    card->rates = mad_get_u16(at + 6);
-    card->input_count = mad_get_u16(at + 8);
-    abilities->rates = mad_get_u16(at + 10);
-    abilities->inputs = at[12];
-    abilities->safe_size = at[13];
-    abilities->min_size = at[14];
-    abilities->receive_frames = at[15];
-    abilities->send_time_us = mad_get_u16(at + 16);
-    abilities->receive_time_us = mad_get_u16(at + 18);
-    abilities->max_delay_us = mad_get_u16(at + 20);
-    abilities->hot_plug = (at[22] & FEATURE_HOT_PLUG) != 0;
-    abilities->aux_power = (at[22] & FEATURE_AUX_POWER) != 0;
+static void put_sender(uint8_t *at, const mad_sender *sender) {
+    mad_put_id(at, sender->id);
+    at[6] = (uint8_t)((sender->has_card ? SENDER_HAS_CARD : 0) |
+                      (sender->startup_complete ? SENDER_STARTUP_COMPLETE : 0) |
+                      (sender->state_is_new ? SENDER_STATE_IS_NEW : 0));
+    at[7] = 0;
 }
 
 /**
@@ -170,13 +104,36 @@ static void get_settings(const uint8_t *at, mad_card_settings *settings) {
 /**
  *
  */
+bool mad_state_version_equal(mad_state_version a, mad_state_version b) {
+    return a.generation == b.generation && a.change == b.change &&
+           mad_bridge_id_compare(a.coordinator, b.coordinator) == 0;
+}
+
+/**
+ *
+ */
+bool mad_state_version_is_none(mad_state_version version) {
+    return version.generation == 0;
+}
+
+/**
+ *
+ */
+bool mad_state_version_newer(mad_state_version a, mad_state_version b) {
+    return a.generation != b.generation ? a.generation > b.generation
+                                        : a.change > b.change;
+}
+
+/**
+ *
+ */
 bool mad_read_ethernet(const uint8_t *bytes, size_t size,
                        mad_ethernet_frame *frame) {
     if (size < MAD_ETHERNET_HEADER_SIZE) {
         return false;
     }
-    frame->destination = get_id(bytes);
-    frame->source = get_id(bytes + 6);
+    frame->destination = mad_get_id(bytes);
+    frame->source = mad_get_id(bytes + 6);
     frame->ethertype = mad_get_u16(bytes + 12);
     frame->payload = bytes + MAD_ETHERNET_HEADER_SIZE;
     frame->payload_size = size - MAD_ETHERNET_HEADER_SIZE;
@@ -207,7 +164,7 @@ bool mad_read_sender(const uint8_t *body, size_t size, mad_sender *sender) {
     if (size < MAD_SENDER_SIZE) {
         return false;
     }
-    sender->id = get_id(body);
+    sender->id = mad_get_id(body);
     sender->has_card = (body[6] & SENDER_HAS_CARD) != 0;
     sender->startup_complete = (body[6] & SENDER_STARTUP_COMPLETE) != 0;
     sender->state_is_new = (body[6] & SENDER_STATE_IS_NEW) != 0;
@@ -220,17 +177,15 @@ bool mad_read_sender(const uint8_t *body, size_t size, mad_sender *sender) {
 bool mad_read_bridge_message(const uint8_t *body, size_t size,
                              mad_bridge_message *message) {
     if (size != MAD_BRIDGE_MESSAGE_SIZE ||
-        !mad_read_sender(body + AT_SENDER, size, &message->sender)) {
+        !mad_read_sender(body, size, &message->sender)) {
         return false;
     }
-    message->follows = get_id(body + AT_FOLLOWS);
+    message->follows = mad_get_id(body + AT_FOLLOWS);
     message->synchronised = (body[AT_BRIDGE_FLAGS] & BRIDGE_SYNCHRONISED) != 0;
     message->settings_lost =
         (body[AT_BRIDGE_FLAGS] & BRIDGE_SETTINGS_LOST) != 0;
-    message->held.generation = mad_get_u32(body + AT_HELD);
-    message->held.change = mad_get_u32(body + AT_HELD + 4);
-    message->held.coordinator = get_id(body + AT_HELD + 8);
-    get_declared(body + AT_DECLARED, &message->card, &message->abilities);
+    message->held = mad_get_version(body + AT_HELD);
+    mad_get_declared(body + AT_DECLARED, &message->card, &message->abilities);
     message->status = mad_get_u16(body + AT_STATUS);
     message->faults = mad_get_u16(body + AT_FAULTS);
     message->restarts = mad_get_u16(body + AT_RESTARTS);
@@ -244,35 +199,70 @@ bool mad_read_bridge_message(const uint8_t *body, size_t size,
 size_t mad_write_bridge_frame(const mad_bridge_message *message,
                               uint8_t *bytes) {
     memset(bytes, 0, MAD_BRIDGE_FRAME_SIZE);
+    const mad_frame_header header = {.to = MAD_CONTROL_TO_ALL,
+                                     .from = message->sender.id,
+                                     .type = MAD_FRAME_REQUEST,
+                                     .message = MAD_MESSAGE_BRIDGE,
+                                     .length = MAD_BRIDGE_MESSAGE_SIZE};
+    uint8_t *body = mad_put_frame_header(bytes, &header);
 
-    put_id(bytes, CONTROL_TO_ALL);
-    put_id(bytes + 6, message->sender.id);
-    mad_put_u16(bytes + 12, MAD_ETHERTYPE);
-
-    uint8_t *header = bytes + MAD_ETHERNET_HEADER_SIZE;
-    header[0] = MAD_PROTOCOL_VERSION;
-    header[1] = MAD_FRAME_REQUEST;
-    header[2] = MAD_MESSAGE_BRIDGE;
-    mad_put_u16(header + 6, MAD_BRIDGE_MESSAGE_SIZE);
-
-    uint8_t *body = header + MAD_CONTROL_HEADER_SIZE;
-    const mad_sender *sender = &message->sender;
-    put_id(body + AT_SENDER, sender->id);
-    body[AT_SENDER + 6] =
-        (uint8_t)((sender->has_card ? SENDER_HAS_CARD : 0) |
-                  (sender->startup_complete ? SENDER_STARTUP_COMPLETE : 0) |
-                  (sender->state_is_new ? SENDER_STATE_IS_NEW : 0));
-    put_id(body + AT_FOLLOWS, message->follows);
+    put_sender(body, &message->sender);
+    mad_put_id(body + AT_FOLLOWS, message->follows);
     body[AT_BRIDGE_FLAGS] =
         (uint8_t)((message->synchronised ? BRIDGE_SYNCHRONISED : 0) |
                   (message->settings_lost ? BRIDGE_SETTINGS_LOST : 0));
-    mad_put_u32(body + AT_HELD, message->held.generation);
-    mad_put_u32(body + AT_HELD + 4, message->held.change);
-    put_id(body + AT_HELD + 8, message->held.coordinator);
-    put_declared(body + AT_DECLARED, &message->card, &message->abilities);
+    mad_put_version(body + AT_HELD, &message->held);
+    mad_put_declared(body + AT_DECLARED, &message->card, &message->abilities);
     mad_put_u16(body + AT_STATUS, message->status);
     mad_put_u16(body + AT_FAULTS, message->faults);
     mad_put_u16(body + AT_RESTARTS, message->restarts);
     put_settings(body + AT_SETTINGS, &message->settings);
     return MAD_BRIDGE_FRAME_SIZE;
+}
+
+/**
+ *
+ */
+bool mad_read_coordinator_message(const uint8_t *body, size_t size,
+                                  mad_coordinator_message *message) {
+    if (size != MAD_COORDINATOR_MESSAGE_SIZE ||
+        !mad_read_sender(body, size, &message->sender)) {
+        return false;
+    }
+    message->held = mad_get_version(body + AT_COORDINATOR_HELD);
+    message->followers = mad_get_u16(body + AT_FOLLOWERS);
+    return true;
+}
+
+/**
+ *
+ */
+size_t mad_write_coordinator_frame(const mad_coordinator_message *message,
+                                   uint8_t *bytes) {
+    const mad_frame_header header = {.to = MAD_CONTROL_TO_ALL,
+                                     .from = message->sender.id,
+                                     .type = MAD_FRAME_REQUEST,
+                                     .message = MAD_MESSAGE_COORDINATOR,
+                                     .length = MAD_COORDINATOR_MESSAGE_SIZE};
+    uint8_t *body = mad_put_frame_header(bytes, &header);
+    memset(body, 0, MAD_COORDINATOR_MESSAGE_SIZE);
+    put_sender(body, &message->sender);
+    mad_put_version(body + AT_COORDINATOR_HELD, &message->held);
+    mad_put_u16(body + AT_FOLLOWERS, message->followers);
+    return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE +
+           MAD_COORDINATOR_MESSAGE_SIZE;
+}
+
+/**
+ *
+ */
+size_t mad_write_get_state_frame(mad_bridge_id from, mad_bridge_id to,
+                                 uint16_t request_id, uint8_t *bytes) {
+    const mad_frame_header header = {.to = to,
+                                     .from = from,
+                                     .type = MAD_FRAME_REQUEST,
+                                     .message = MAD_MESSAGE_GET_STATE,
+                                     .request_id = request_id};
+    mad_put_frame_header(bytes, &header);
+    return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE;
 }

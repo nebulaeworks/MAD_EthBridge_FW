@@ -1,7 +1,7 @@
 /**
  * @file
  * Runs two simulated bridges with a card each, and prints what each one
- * hears of the other.
+ * hears of the other, and which of them is the coordinator.
  */
 
 #include <charconv>
@@ -33,6 +33,19 @@ void print_view(std::string_view name, const mad::sim::Node &listener,
         "  {}: other bridge {}, card ID {:#06x}, {}", name,
         listener.hears(other) ? "present" : "missing", message->card.id,
         (message->status & MAD_STATUS_READY) != 0 ? "READY" : "not READY");
+
+    const mad_bridge &bridge = listener.bridge();
+    const mad_state &state = listener.state();
+    std::println(
+        "            {}, state {}.{} with {} cards, startup {}{}",
+        mad_bridge_is_coordinator(&bridge) ? "coordinator"
+        : mad_bridge_id_is_none(bridge.coordination.follows)
+            ? "no coordinator"
+            : "follows the other bridge",
+        state.version.generation, state.version.change, state.card_count,
+        (state.host_status & MAD_HOST_STARTUP_COMPLETE) != 0 ? "complete"
+                                                             : "not complete",
+        bridge.coordination.cut_off ? ", cut off" : "");
 }
 
 } // namespace
@@ -80,13 +93,13 @@ int main(int argc, char **argv) {
     second.plug_in();
     simulation.run_for(100ms);
     report("cables just plugged in");
-    simulation.run_for(1900ms);
-    report("cards started");
+    simulation.run_for(4900ms);
+    report("started up");
     second.unplug();
     simulation.run_for(4s);
     report("bridge 2 unplugged for 4 s");
     second.plug_in();
-    simulation.run_for(100ms);
+    simulation.run_for(1s);
     report("bridge 2 plugged back in");
     return 0;
 }

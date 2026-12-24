@@ -1,0 +1,730 @@
+/**
+ * @file
+ * @test
+ * Several bridges choosing a coordinator and keeping one shared state. The
+ * key tests that are mentioned are those in section 11 of the transport
+ * specification.
+ */
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "mad_sim/mad_sim.h"
+
+using namespace std::chrono_literals;
+
+namespace mad::sim::test::integration {
+
+/**
+ * @defgroup mad_sim_test_integration_coordinator Coordinator
+ * @ingroup mad_sim_test_integration
+ * @{
+ */
+
+namespace {
+
+/** The first card's ID. The others follow it. */
+constexpr std::uint16_t first_card = 0x0101;
+
+/**
+ * Some bridges on one switch, each with a card, their cables unplugged.
+ */
+struct System {
+    /** The simulated system. */
+    Simulation simulation;
+
+    /** The switch. */
+    Switch &network;
+
+    /** The bridges, in order of bridge ID. */
+    std::vector<Node *> nodes;
+
+    /**
+     * Adds the bridges and their cards.
+     *
+     * @param seed Decides everything that is left to chance.
+     * @param count How many bridges.
+     * @param link How their cables behave.
+     */
+    System(std::uint64_t seed, std::uint16_t count, LinkConfig link = {})
+        : simulation(seed), network(simulation.add_switch()) {
+        for (std::uint16_t i = 0; i < count; ++i) {
+            add(static_cast<std::uint16_t>(10 * (i + 1)), network, link);
+        }
+    }
+
+    /**
+     * Adds one bridge with a card.
+     *
+     * @param number Its number, which decides its bridge ID.
+     * @param where The switch it is cabled to.
+     * @param link How its cable behaves.
+     * @return The bridge.
+     */
+    Node &add(std::uint16_t number, Switch &where, LinkConfig link = {}) {
+        Node &node = simulation.add_bridge(
+            {.id = numbered_bridge_id(number), .link = link}, where);
+        node.insert_card(
+            {.id = static_cast<std::uint16_t>(first_card + nodes.size())});
+        nodes.push_back(&node);
+        return node;
+    }
+
+    /** Plugs in every cable. */
+    void plug_in() {
+        for (Node *node : nodes) {
+            node->plug_in();
+        }
+    }
+
+    /** Pulls out every cable. */
+    void unplug() {
+        for (Node *node : nodes) {
+            node->unplug();
+        }
+    }
+
+    /**
+     * Lets time pass until something is so.
+     *
+     * @param condition What to wait for.
+     * @param limit The longest to wait.
+     * @return How long it took, or a time beyond the limit if it never
+     * happened.
+     */
+    Duration wait_until(const std::function<bool()> &condition,
+                        Duration limit) {
+        constexpr Duration step = 1ms;
+        Duration waited{};
+        while (!condition() && waited <= limit) {
+            simulation.run_for(step);
+            waited += step;
+        }
+        return waited;
+    }
+
+    /**
+     * Lets time pass until some bridges have started up together as one
+     * system.
+     *
+     * @param group The bridges.
+     * @param limit The longest to wait.
+     * @return Whether they have.
+     */
+    bool starts_up(std::span<Node *const> group, Duration limit = 10s) {
+        return wait_until(
+                   [&] {
+                       return is_one_system(group) &&
+                              (group.front()->state().host_status &
+                               MAD_HOST_STARTUP_COMPLETE) != 0;
+                   },
+                   limit) <= limit;
+    }
+
+    /**
+     * Lets time pass until some bridges have been one system for a second,
+     * without a change.
+     *
+     * @param group The bridges.
+     * @param limit The longest to wait.
+     * @return Whether they have.
+     */
+    bool settles(std::span<Node *const> group, Duration limit = 10s) {
+        const Time end = simulation.now() + limit;
+        while (simulation.now() < end) {
+            if (!is_one_system(group)) {
+                simulation.run_for(10ms);
+                continue;
+            }
+            const mad_state_version before = group.front()->state().version;
+            simulation.run_for(1s);
+            if (is_one_system(group) &&
+                mad_state_version_equal(before,
+                                        group.front()->state().version)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+/**
+ * A coordinator that follows a script instead of running the library. It
+ * hands out a state with routes, which nothing else can make yet, and
+ * leaves the real bridges to carry it on.
+ */
+class ScriptedCoordinator {
+  public:
+    /**
+     * Makes a state that lists the bridges' cards, with a route from the
+     * first card to each of the others.
+     *
+     * @param system The system to hand it to.
+     */
+    explicit ScriptedCoordinator(System &system)
+        : system_(system),
+          port_(system.network.add_port([](const Frame & /*frame*/) {})) {
+        state_.version = {1, 1, id_};
+        state_.rate = 480;
+        state_.host_status = MAD_HOST_STARTUP_COMPLETE;
+        state_.on = true;
+        for (std::size_t i = 0; i < system.nodes.size(); ++i) {
+            const mad_bridge &bridge = system.nodes[i]->bridge();
+            mad_state_card &card = state_.cards[state_.card_count++];
+            card.bridge = bridge.config.id;
+            card.handle.value = handle(i);
+            card.card = bridge.card.identity;
+            card.abilities = bridge.config.abilities;
+            card.present = true;
+            card.ready = true;
+            if (i > 0) {
+                state_.routes[state_.route_count++] = {.dest = {handle(i)},
+                                                       .input = 1,
+                                                       .align_group = 0,
+                                                       .source = {handle(0)},
+                                                       .delay_request_us = 0,
+                                                       .delay = 24,
+                                                       .refused = false};
+            }
+        }
+    }
+
+    /**
+     * The handle it gives to a card. They are nothing like the ones that
+     * the library would pick, so it shows if they are lost.
+     *
+     * @param index Which bridge the card is on.
+     * @return The handle.
+     */
+    static std::uint16_t handle(std::size_t index) {
+        return static_cast<std::uint16_t>(0x4000 - index);
+    }
+
+    /** Coordinates the bridges for 3 s, then disappears. */
+    void run() {
+        system_.network.set_plugged_in(port_, true);
+        for (int i = 0; i < 12; ++i) {
+            mad_coordinator_message announcement{};
+            announcement.sender = {id_, false, true, false};
+            announcement.held = state_.version;
+            announcement.followers = 100;
+            Frame frame(MAD_CONTROL_FRAME_MAX);
+            frame.resize(
+                mad_write_coordinator_frame(&announcement, frame.data()));
+            system_.network.send(port_, frame);
+
+            const mad_state_envelope envelope{id_, {}, 0};
+            for (std::uint8_t part = 0; part < mad_state_part_count(&state_);
+                 ++part) {
+                frame.resize(MAD_CONTROL_FRAME_MAX);
+                frame.resize(mad_write_state_frame(&state_, part, &envelope,
+                                                   frame.data()));
+                system_.network.send(port_, frame);
+            }
+            system_.simulation.run_for(250ms);
+        }
+        system_.network.set_plugged_in(port_, false);
+    }
+
+    /**
+     * Whether a bridge still has every handle and route.
+     *
+     * @param node The bridge.
+     * @return Whether it does.
+     */
+    [[nodiscard]] bool survives_in(const Node &node) const {
+        const mad_state &state = node.state();
+        if (state.route_count != state_.route_count) {
+            return false;
+        }
+        for (std::size_t i = 0; i < state.route_count; ++i) {
+            if (state.routes[i].dest.value != state_.routes[i].dest.value ||
+                state.routes[i].source.value != state_.routes[i].source.value ||
+                state.routes[i].delay != state_.routes[i].delay) {
+                return false;
+            }
+        }
+        return std::ranges::all_of(system_.nodes, [&](const Node *other) {
+            const mad_bridge_id id = other->bridge().config.id;
+            const mad_state_card *now = mad_state_find_card(&state, id);
+            const mad_state_card *then = mad_state_find_card(&state_, id);
+            return now != nullptr && now->handle.value == then->handle.value;
+        });
+    }
+
+  private:
+    /** The system it coordinates. */
+    System &system_;
+
+    /** Its port on the switch. */
+    PortId port_;
+
+    /** Its bridge ID, which is higher than any other. */
+    mad_bridge_id id_{numbered_bridge_id(0xFFFF)};
+
+    /** The state it hands out. */
+    mad_state state_{};
+};
+
+/**
+ * What a bridge's state says about a card.
+ *
+ * @param node The bridge that is asked.
+ * @param about The bridge that the card is on.
+ * @return The card's entry, or nullptr if there is none.
+ */
+const mad_state_card *listed(const Node &node, const Node &about) {
+    return mad_state_find_card(&node.state(), about.bridge().config.id);
+}
+
+/**
+ * Whether a bridge reports that it is cut off.
+ *
+ * @param node The bridge.
+ * @return Whether it does.
+ */
+bool is_cut_off(const Node &node) {
+    return (mad_bridge_host_status(&node.bridge()) & MAD_HOST_CUT_OFF) != 0;
+}
+
+} // namespace
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Four bridges with a card each}
+ * @WHEN{They start at the same time}
+ * @THEN{The one with the lowest bridge ID coordinates them, every card is
+ * listed in order, and startup completes}
+ * @END_SCENARIO
+ */
+TEST_CASE("Bridges start up as one system") {
+    GIVEN("four bridges with a card each") {
+        System system(1, 4);
+
+        WHEN("they start at the same time") {
+            system.plug_in();
+            system.simulation.run_for(1900ms);
+            REQUIRE(agreed_coordinator(system.nodes) == nullptr);
+            REQUIRE(system.starts_up(system.nodes));
+
+            THEN("the lowest bridge ID coordinates and every card is listed") {
+                REQUIRE(agreed_coordinator(system.nodes) == system.nodes[0]);
+                const mad_state &state = system.nodes[3]->state();
+                REQUIRE_FALSE(state.is_new);
+                REQUIRE(state.on);
+                REQUIRE(state.rate == 480);
+                REQUIRE(state.card_count == 4);
+                for (std::uint16_t i = 0; i < 4; ++i) {
+                    CAPTURE(i);
+                    REQUIRE(state.cards[i].card.id == first_card + i);
+                    REQUIRE(state.cards[i].present);
+                    REQUIRE(state.cards[i].ready);
+                    REQUIRE(state.cards[i].handle.value != 0);
+                }
+                REQUIRE(system.settles(system.nodes));
+            }
+        }
+
+        WHEN("one is switched on much later") {
+            Node &late = *system.nodes[0];
+            late.power_off();
+            system.plug_in();
+            const std::span others = std::span(system.nodes).subspan(1);
+            REQUIRE(system.starts_up(others));
+            const Node *coordinator = agreed_coordinator(others);
+            const auto generation = coordinator->state().version.generation;
+            late.power_on(100ms);
+
+            THEN("it joins without replacing the coordinator (key test 9)") {
+                REQUIRE(system.settles(system.nodes));
+                REQUIRE(agreed_coordinator(system.nodes) == coordinator);
+                REQUIRE(coordinator->state().version.generation == generation);
+                REQUIRE(listed(*coordinator, late)->ready);
+            }
+        }
+    }
+
+    GIVEN("a bridge that is alone") {
+        System system(2, 1);
+        system.plug_in();
+
+        WHEN("a long time passes") {
+            system.simulation.run_for(60s);
+
+            THEN("it coordinates itself but startup never completes") {
+                const Node &alone = *system.nodes[0];
+                REQUIRE(mad_bridge_is_coordinator(&alone.bridge()));
+                REQUIRE(alone.state().is_new);
+                REQUIRE(alone.state().card_count == 1);
+                REQUIRE(mad_bridge_host_status(&alone.bridge()) == 0);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A running system with routes, with many different seeds}
+ * @WHEN{The coordinator is unplugged for a minute}
+ * @THEN{Another takes over within 1.5 s, and everything is as before once
+ * it returns}
+ * @END_SCENARIO
+ */
+TEST_CASE("Another bridge takes over from a lost coordinator") {
+    GIVEN("a running system with routes, with many different seeds") {
+        Duration slowest{};
+        for (std::uint64_t seed = 0; seed < 10; ++seed) {
+            CAPTURE(seed);
+            System system(seed, 4);
+            system.simulation.run_for(1s);
+            ScriptedCoordinator script(system);
+            system.plug_in();
+            script.run();
+            REQUIRE(system.settles(system.nodes));
+            REQUIRE(script.survives_in(*system.nodes[3]));
+            Node *lost = agreed_coordinator(system.nodes);
+            REQUIRE(lost == system.nodes[0]);
+
+            lost->unplug();
+            const std::span others = std::span(system.nodes).subspan(1);
+            const Duration taken = system.wait_until(
+                [&] {
+                    const Node *next = agreed_coordinator(others);
+                    return next != nullptr &&
+                           next->state().version.coordinator.bytes[5] == 20;
+                },
+                5s);
+            slowest = std::max(slowest, taken);
+            REQUIRE(agreed_coordinator(others) == system.nodes[1]);
+            system.simulation.run_for(4s);
+            REQUIRE(is_one_system(others));
+            REQUIRE_FALSE(listed(*system.nodes[3], *lost)->present);
+            REQUIRE(script.survives_in(*system.nodes[3]));
+
+            system.simulation.run_for(56s);
+            lost->plug_in();
+            REQUIRE(system.settles(system.nodes));
+            REQUIRE(agreed_coordinator(system.nodes) == system.nodes[1]);
+            REQUIRE(listed(*system.nodes[3], *lost)->ready);
+            REQUIRE(script.survives_in(*lost));
+        }
+
+        WHEN("the coordinator has been unplugged for each") {
+            THEN("another took over within 1.5 s (key tests 8 and 12)") {
+                REQUIRE(slowest <= 1500ms);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A running system with routes}
+ * @WHEN{Bridges are lost in ways that leave some of them alone}
+ * @THEN{None takes over while it is alone, and no route is lost}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge that is cut off keeps its state and waits") {
+    GIVEN("a system of two bridges with a route") {
+        System system(3, 2);
+        system.simulation.run_for(1s);
+        ScriptedCoordinator script(system);
+        system.plug_in();
+        script.run();
+        REQUIRE(system.settles(system.nodes));
+        Node &first = *system.nodes[0];
+        Node &second = *system.nodes[1];
+        REQUIRE(agreed_coordinator(system.nodes) == &first);
+
+        WHEN("the coordinator restarts and its link takes 10 s to come up") {
+            first.power_off();
+            system.simulation.run_for(100ms);
+            first.power_on(10s);
+            system.simulation.run_for(9s);
+
+            THEN("the other waits, and no route is lost (key test 15)") {
+                REQUIRE(is_cut_off(second));
+                REQUIRE_FALSE(mad_bridge_is_coordinator(&second.bridge()));
+                REQUIRE(script.survives_in(second));
+                REQUIRE(mad_bridge_is_coordinator(&first.bridge()));
+                REQUIRE(first.state().is_new);
+
+                REQUIRE(system.settles(system.nodes));
+                REQUIRE_FALSE(is_cut_off(second));
+                REQUIRE(script.survives_in(first));
+                REQUIRE(script.survives_in(second));
+                REQUIRE_FALSE(first.state().is_new);
+            }
+        }
+
+        WHEN("the coordinator restarts quickly") {
+            first.power_off();
+            first.power_on();
+
+            THEN("no route is lost") {
+                REQUIRE(system.settles(system.nodes));
+                REQUIRE(script.survives_in(first));
+            }
+        }
+
+        WHEN("the other bridge restarts") {
+            second.power_off();
+            second.power_on(1s);
+
+            THEN("it gets the routes back from the coordinator") {
+                REQUIRE(system.settles(system.nodes));
+                REQUIRE(agreed_coordinator(system.nodes) == &first);
+                REQUIRE(script.survives_in(second));
+            }
+        }
+    }
+
+    GIVEN("a system of four bridges with routes") {
+        System system(4, 4);
+        system.simulation.run_for(1s);
+        ScriptedCoordinator script(system);
+        system.plug_in();
+        script.run();
+        REQUIRE(system.settles(system.nodes));
+
+        WHEN("the switch restarts") {
+            system.unplug();
+            system.simulation.run_for(20s);
+            const auto cut_off =
+                std::ranges::count_if(system.nodes, [](const Node *node) {
+                    return is_cut_off(*node);
+                });
+            system.plug_in();
+
+            THEN("all routes come back by themselves (key test 13)") {
+                REQUIRE(cut_off == 3);
+                REQUIRE(system.settles(system.nodes));
+                REQUIRE(script.survives_in(*system.nodes[3]));
+                REQUIRE(
+                    std::ranges::none_of(system.nodes, [](const Node *node) {
+                        return is_cut_off(*node);
+                    }));
+            }
+        }
+
+        WHEN("the coordinator is lost while the switch restarts") {
+            system.unplug();
+            system.nodes[0]->power_off();
+            system.simulation.run_for(20s);
+            const std::span others = std::span(system.nodes).subspan(1);
+            int most = 0;
+            for (Node *node : others) {
+                node->plug_in();
+            }
+            for (int i = 0; i < 5000; ++i) {
+                system.simulation.run_for(1ms);
+                most = std::max(most, static_cast<int>(std::ranges::count_if(
+                                          others, [](const Node *node) {
+                                              return mad_bridge_is_coordinator(
+                                                  &node->bridge());
+                                          })));
+            }
+
+            THEN("exactly one of the others takes over") {
+                REQUIRE(most == 1);
+                REQUIRE(system.settles(others));
+                REQUIRE(script.survives_in(*system.nodes[3]));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Two running systems of different sizes on separate switches}
+ * @WHEN{A cable joins the switches}
+ * @THEN{One coordinator and one clock remain, and the larger system keeps
+ * its routes}
+ * @END_SCENARIO
+ */
+TEST_CASE("Two systems that meet become one") {
+    GIVEN("two running systems of different sizes") {
+        for (std::uint64_t seed = 0; seed < 5; ++seed) {
+            CAPTURE(seed);
+            System system(seed, 3);
+            Switch &small = system.simulation.add_switch();
+            Switch &large = system.network;
+            system.simulation.run_for(1s);
+            ScriptedCoordinator script(system);
+            const std::vector<Node *> large_nodes = system.nodes;
+            // The smaller system has the lowest bridge IDs, so that it is
+            // the size that decides.
+            system.add(1, small);
+            system.add(2, small);
+            const std::span small_nodes = std::span(system.nodes).subspan(3);
+            Trunk to_large(system.simulation.add_switch(), large);
+            Trunk between(small, large);
+            system.plug_in();
+            script.run();
+            REQUIRE(system.settles(large_nodes));
+            REQUIRE(system.settles(small_nodes));
+            Node *coordinator = agreed_coordinator(large_nodes);
+            REQUIRE(small_nodes[0]->clock().now().ns !=
+                    coordinator->clock().now().ns);
+
+            between.plug_in();
+            REQUIRE(system.settles(system.nodes, 15s));
+            REQUIRE(agreed_coordinator(system.nodes) == coordinator);
+            const mad_state &state = small_nodes[0]->state();
+            REQUIRE(state.card_count == 5);
+            REQUIRE(state.route_count == 2);
+            REQUIRE(state.routes[0].source.value ==
+                    ScriptedCoordinator::handle(0));
+
+            between.unplug();
+            REQUIRE(system.settles(large_nodes, 15s));
+            REQUIRE(system.settles(small_nodes, 15s));
+            between.plug_in();
+            REQUIRE(system.settles(system.nodes, 15s));
+            REQUIRE(agreed_coordinator(system.nodes) == coordinator);
+        }
+
+        WHEN("a cable has joined the switches") {
+            THEN("each pair became one system (key test 10)") {
+                SUCCEED("checked for every seed above");
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A running system with routes}
+ * @WHEN{A card is removed, returns, or is swapped for another}
+ * @THEN{Its handle stays, and its routes go only if it is a different card}
+ * @END_SCENARIO
+ */
+TEST_CASE("The card list follows the cards") {
+    GIVEN("a running system with routes") {
+        System system(5, 3);
+        system.simulation.run_for(1s);
+        ScriptedCoordinator script(system);
+        system.plug_in();
+        script.run();
+        REQUIRE(system.settles(system.nodes));
+        Node &changed = *system.nodes[1];
+        const Node &observer = *system.nodes[2];
+
+        WHEN("a card is removed and plugged in again") {
+            changed.remove_card();
+            system.simulation.run_for(1s);
+            const mad_state_card gone = *listed(observer, changed);
+            changed.insert_card({.id = first_card + 1});
+            system.simulation.run_for(2s);
+
+            THEN("it was absent, and has its handle and routes back") {
+                REQUIRE_FALSE(gone.present);
+                REQUIRE(gone.handle.value == ScriptedCoordinator::handle(1));
+                REQUIRE(listed(observer, changed)->ready);
+                REQUIRE(script.survives_in(observer));
+            }
+        }
+
+        WHEN("another card takes its place") {
+            changed.insert_card({.id = 0x0999});
+            system.simulation.run_for(2s);
+
+            THEN("it has the same handle, and only its routes are gone") {
+                const mad_state_card *card = listed(observer, changed);
+                REQUIRE(card->card.id == 0x0999);
+                REQUIRE(card->handle.value == ScriptedCoordinator::handle(1));
+                REQUIRE(observer.state().route_count == 1);
+                REQUIRE(observer.state().routes[0].dest.value ==
+                        ScriptedCoordinator::handle(2));
+            }
+        }
+
+        WHEN("a card stops answering") {
+            changed.card()->hang();
+            system.simulation.run_for(3s);
+
+            THEN("its fault is listed, and it is still present") {
+                const mad_state_card *card = listed(observer, changed);
+                REQUIRE(card->present);
+                REQUIRE_FALSE(card->ready);
+                REQUIRE(card->faults == 1 << MAD_FAULT_NO_ANSWER);
+                REQUIRE(card->card.id == first_card + 1);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Systems on bad cables, with many different seeds}
+ * @WHEN{Bridges are unplugged, and in half of the systems restarted, at
+ * random for a minute}
+ * @THEN{They become one system again, with every route if none restarted}
+ * @END_SCENARIO
+ *
+ * @internal
+ * Restarts can lose the routes for good, if every bridge that still has
+ * them restarts before it can pass them on.
+ */
+TEST_CASE("A system recovers from whatever happens to it") {
+    GIVEN("systems on bad cables, with many different seeds") {
+        for (std::uint64_t seed = 0; seed < 20; ++seed) {
+            CAPTURE(seed);
+            System system(seed, 5, {.lost_per_million = 10'000});
+            system.simulation.run_for(1s);
+            ScriptedCoordinator script(system);
+            system.plug_in();
+            script.run();
+            REQUIRE(system.settles(system.nodes, 20s));
+            REQUIRE(script.survives_in(*system.nodes[0]));
+
+            const bool restarts = seed % 2 != 0;
+            Random random(seed);
+            for (int i = 0; i < 60; ++i) {
+                Node &node = *system.nodes[random.below(
+                    std::uint64_t{system.nodes.size()})];
+                switch (random.below(std::uint64_t{4})) {
+                case 0:
+                    node.unplug();
+                    break;
+                case 1:
+                    if (restarts) {
+                        node.power_off();
+                        node.power_on(random.below(Duration(3s)));
+                    } else {
+                        node.unplug();
+                    }
+                    break;
+                default:
+                    node.plug_in();
+                    break;
+                }
+                system.simulation.run_for(random.below(Duration(2s)));
+            }
+            system.plug_in();
+
+            REQUIRE(system.settles(system.nodes, 30s));
+            REQUIRE((restarts || script.survives_in(*system.nodes[0])));
+            REQUIRE(std::ranges::all_of(system.nodes, [&](const Node *node) {
+                return node->state().card_count == 5;
+            }));
+        }
+
+        WHEN("each has been through a minute of trouble") {
+            THEN("each is one system again") {
+                SUCCEED("checked for every seed above");
+            }
+        }
+    }
+}
+
+/** @} */
+
+} // namespace mad::sim::test::integration

@@ -106,6 +106,15 @@ class Switch {
     void send(PortId port, Frame frame);
 
     /**
+     * Takes a frame that has already crossed the cable on a port. This is
+     * how one switch hands a frame to another.
+     *
+     * @param port The port.
+     * @param frame The frame.
+     */
+    void arrive(PortId port, const Frame &frame);
+
+    /**
      * What has happened to the frames so far.
      *
      * @return The counters.

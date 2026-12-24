@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "internal.h"
 #include "mad_bridge/registers.h"
 #include "time_units.h"
 
@@ -11,29 +12,9 @@
 /** Messages caused by the same event are spread over this long. */
 #define EVENT_SPREAD (10 * MAD_MS)
 
-/** A bridge not heard for this long is treated as removed. */
-#define PEER_TIMEOUT (3 * MAD_SECOND)
-
-/**
- * Builds this bridge's BRIDGE message.
- *
- * @param bridge The bridge.
- * @return The message, as things stand.
- */
-static mad_bridge_message describe(const mad_bridge *bridge) {
-    mad_bridge_message message = {0};
-    message.sender.id = bridge->config.id;
-    message.sender.has_card = bridge->card.phase != MAD_CARD_ABSENT;
-    // Nothing has given the settings back yet, so a card's settings are
-    // always lost. They must not be reported as reset values instead.
-    message.settings_lost = message.sender.has_card;
-    message.card = bridge->card.identity;
-    message.abilities = bridge->config.abilities;
-    message.status = bridge->card.status;
-    message.faults = bridge->card.faults;
-    message.restarts = bridge->card.restarts;
-    return message;
-}
+/** A change that applies further ahead than this was timed by a clock that
+ * does not agree with this one. */
+#define APPLY_AHEAD_MAX (1 * MAD_SECOND)
 
 /**
  * Writes a BRIDGE frame without the parts whose changes wait for the next
@@ -53,18 +34,6 @@ static void write_urgent_parts(mad_bridge_message message, uint8_t *bytes) {
 }
 
 /**
- * Picks a random time for a message that an event has caused.
- *
- * @param bridge The bridge.
- * @param now When the event happened.
- * @return When to send the message.
- */
-static mad_instant soon(mad_bridge *bridge, mad_instant now) {
-    return mad_instant_after(now,
-                             mad_random_below(&bridge->random, EVENT_SPREAD));
-}
-
-/**
  * Schedules a BRIDGE message if anything urgent in it has changed since
  * the last one.
  *
@@ -76,32 +45,22 @@ static void announce_changes(mad_bridge *bridge, mad_instant now) {
         return;
     }
     uint8_t current[MAD_BRIDGE_FRAME_SIZE];
-    write_urgent_parts(describe(bridge), current);
+    write_urgent_parts(mad_bridge_describe(bridge), current);
     if (memcmp(current, bridge->announced, sizeof current) != 0) {
-        bridge->change_due = soon(bridge, now);
+        bridge->change_due = mad_bridge_soon(bridge, now);
     }
 }
 
 /**
- * Finds a peer, or makes room for a new one.
+ * Remembers the highest generation number that has been heard.
  *
  * @param bridge The bridge.
- * @param id The peer's bridge ID.
- * @return The peer, or NULL if there is no room.
+ * @param version A version that has been heard.
  */
-static mad_peer *find_or_add_peer(mad_bridge *bridge, mad_bridge_id id) {
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        if (mad_bridge_id_compare(bridge->peers[i].id, id) == 0) {
-            return &bridge->peers[i];
-        }
+static void note_generation(mad_bridge *bridge, mad_state_version version) {
+    if (version.generation > bridge->coordination.highest_generation) {
+        bridge->coordination.highest_generation = version.generation;
     }
-    if (bridge->peer_count == MAD_PEERS_MAX) {
-        return NULL;
-    }
-    mad_peer *peer = &bridge->peers[bridge->peer_count++];
-    memset(peer, 0, sizeof *peer);
-    peer->id = id;
-    return peer;
 }
 
 /**
@@ -118,31 +77,123 @@ static void take_bridge_message(mad_bridge *bridge, mad_instant now,
                                 const mad_control_header *header,
                                 const uint8_t *body) {
     mad_bridge_message message = {0};
+    const bool own_version = header->version == MAD_PROTOCOL_VERSION;
     const bool readable =
-        header->version == MAD_PROTOCOL_VERSION
-            ? mad_read_bridge_message(body, header->length, &message)
-            : mad_read_sender(body, header->length, &message.sender);
-    if (!readable || mad_bridge_id_compare(message.sender.id, source) != 0) {
+        own_version ? mad_read_bridge_message(body, header->length, &message)
+                    : mad_read_sender(body, header->length, &message.sender);
+    if (!readable || !mad_same_bridge(message.sender.id, source)) {
         return;
     }
-    mad_peer *peer = find_or_add_peer(bridge, source);
-    if (peer != NULL) {
-        peer->present = true;
-        peer->last_heard = now;
-        peer->version = header->version;
-        peer->message = message;
+    mad_peer *peer = mad_peers_find_or_add(bridge, source);
+    if (peer == NULL) {
+        return;
     }
+    peer->version = header->version;
+    peer->described = own_version;
+    peer->message = message;
+    note_generation(bridge, message.held);
+    mad_peers_hear(bridge, now, peer);
+}
+
+/**
+ * Takes a COORDINATOR message.
+ *
+ * @internal
+ * It is newer than the sender's last BRIDGE message, so what the two have
+ * in common is updated there as well.
+ *
+ * @param bridge The bridge that heard it.
+ * @param now The current time.
+ * @param source The Ethernet address it came from.
+ * @param header Its control header.
+ * @param body What follows the header.
+ */
+static void take_coordinator_message(mad_bridge *bridge, mad_instant now,
+                                     mad_bridge_id source,
+                                     const mad_control_header *header,
+                                     const uint8_t *body) {
+    mad_coordinator_message message = {0};
+    if (header->version != MAD_PROTOCOL_VERSION ||
+        !mad_read_coordinator_message(body, header->length, &message) ||
+        !mad_same_bridge(message.sender.id, source)) {
+        return;
+    }
+    mad_peer *peer = mad_peers_find_or_add(bridge, source);
+    if (peer == NULL) {
+        return;
+    }
+    peer->version = header->version;
+    peer->announced_at = now;
+    peer->announcement = message;
+    peer->message.sender = message.sender;
+    peer->message.held = message.held;
+    peer->message.follows = source;
+    note_generation(bridge, message.held);
+    mad_peers_hear(bridge, now, peer);
+    mad_follower_take_announcement(bridge, peer);
+}
+
+/**
+ * How long until the waiting state applies.
+ *
+ * @param bridge The bridge, which must have one waiting.
+ * @param now The current time.
+ * @return The time left in nanoseconds, or 0 if it applies now.
+ */
+static uint64_t time_to_apply(const mad_bridge *bridge, mad_instant now) {
+    const uint64_t left = bridge->store.next.apply_at.ns -
+                          mad_clock_shared(&bridge->clock, now).ns;
+    // A time that has passed wraps round, and is far ahead as well.
+    return left > APPLY_AHEAD_MAX ? 0 : left;
 }
 
 /**
  *
  */
-void mad_bridge_start(mad_bridge *bridge, const mad_bridge_config *config) {
+mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
+    const mad_state *held = mad_store_held(&bridge->store);
+    mad_bridge_message message = {0};
+    message.sender.id = bridge->config.id;
+    message.sender.has_card = bridge->card.phase != MAD_CARD_ABSENT;
+    message.sender.startup_complete =
+        (held->host_status & MAD_HOST_STARTUP_COMPLETE) != 0;
+    message.sender.state_is_new = held->is_new;
+    message.follows = bridge->coordination.follows;
+    message.synchronised = bridge->clock.synchronised;
+    // Nothing has given the settings back yet, so a card's settings are
+    // always lost. They must not be reported as reset values instead.
+    message.settings_lost = message.sender.has_card;
+    message.held = held->version;
+    message.card = bridge->card.identity;
+    message.abilities = bridge->config.abilities;
+    message.status = bridge->card.status;
+    message.faults = bridge->card.faults;
+    message.restarts = bridge->card.restarts;
+    return message;
+}
+
+/**
+ *
+ */
+mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
+    return mad_instant_after(now,
+                             mad_random_below(&bridge->random, EVENT_SPREAD));
+}
+
+/**
+ *
+ */
+void mad_bridge_start(mad_bridge *bridge, mad_instant now,
+                      const mad_bridge_config *config) {
     memset(bridge, 0, sizeof *bridge);
     bridge->config = *config;
     bridge->random.state = config->seed;
     bridge->regular_due.ns = MAD_NEVER;
     bridge->change_due.ns = MAD_NEVER;
+    bridge->coordination.fetch_due.ns = MAD_NEVER;
+    bridge->coordination.next_request_id =
+        (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX);
+    mad_follower_start(bridge, now);
     mad_card_start(&bridge->card,
                    (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
 }
@@ -156,13 +207,24 @@ void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up) {
     }
     bridge->link_up = up;
     if (up) {
-        bridge->change_due = soon(bridge, now);
+        bridge->change_due = mad_bridge_soon(bridge, now);
         bridge->regular_due = mad_instant_after(
             now, mad_random_below(&bridge->random, REGULAR_INTERVAL));
     } else {
         bridge->change_due.ns = MAD_NEVER;
         bridge->regular_due.ns = MAD_NEVER;
+        mad_clock_lose_link(&bridge->clock);
+        mad_exchange_lose_link(bridge);
     }
+    mad_coordinator_change_link(bridge, now);
+}
+
+/**
+ *
+ */
+void mad_bridge_set_clock(mad_bridge *bridge, mad_instant now,
+                          mad_shared_time shared, bool locked) {
+    mad_clock_set(&bridge->clock, now, shared, locked);
 }
 
 /**
@@ -171,7 +233,6 @@ void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up) {
 void mad_bridge_set_card_present(mad_bridge *bridge, mad_instant now,
                                  bool present) {
     mad_card_set_present(&bridge->card, now, present);
-    announce_changes(bridge, now);
 }
 
 /**
@@ -180,7 +241,6 @@ void mad_bridge_set_card_present(mad_bridge *bridge, mad_instant now,
 void mad_bridge_card_done(mad_bridge *bridge, mad_instant now, bool answered,
                           const uint16_t *values) {
     mad_card_done(&bridge->card, now, answered, values);
-    announce_changes(bridge, now);
 }
 
 /**
@@ -190,17 +250,14 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
                         const uint8_t *bytes, size_t size) {
     mad_ethernet_frame frame;
     if (!mad_read_ethernet(bytes, size, &frame) ||
-        mad_bridge_id_compare(frame.source, bridge->config.id) == 0) {
+        mad_same_bridge(frame.source, bridge->config.id)) {
         return;
     }
 
     // Any frame shows that a known bridge is there, whatever it holds.
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
-        if (mad_bridge_id_compare(peer->id, frame.source) == 0) {
-            peer->present = true;
-            peer->last_heard = now;
-        }
+    mad_peer *peer = mad_peers_find(bridge, frame.source);
+    if (peer != NULL) {
+        mad_peers_hear(bridge, now, peer);
     }
 
     mad_control_header header;
@@ -208,10 +265,30 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
         !mad_read_control_header(frame.payload, frame.payload_size, &header)) {
         return;
     }
-    if (header.type == MAD_FRAME_REQUEST &&
-        header.message == MAD_MESSAGE_BRIDGE) {
-        take_bridge_message(bridge, now, frame.source, &header,
-                            frame.payload + MAD_CONTROL_HEADER_SIZE);
+    const uint8_t *body = frame.payload + MAD_CONTROL_HEADER_SIZE;
+    const bool request = header.type == MAD_FRAME_REQUEST;
+    if (request && header.message == MAD_MESSAGE_BRIDGE) {
+        take_bridge_message(bridge, now, frame.source, &header, body);
+        return;
+    }
+    if (request && header.message == MAD_MESSAGE_COORDINATOR) {
+        take_coordinator_message(bridge, now, frame.source, &header, body);
+        return;
+    }
+
+    // The rest differs between versions.
+    if (header.version != MAD_PROTOCOL_VERSION) {
+        return;
+    }
+    if (request && header.message == MAD_MESSAGE_STATE) {
+        mad_exchange_take_state(bridge, frame.source, &header, body);
+    } else if (header.message == MAD_MESSAGE_GET_STATE) {
+        if (header.type == MAD_FRAME_REPLY) {
+            mad_exchange_take_reply(bridge, now, frame.source, &header, body);
+        } else if (request && header.length == 0) {
+            mad_exchange_take_request(bridge, now, frame.source,
+                                      header.request_id);
+        }
     }
 }
 
@@ -219,15 +296,24 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
  *
  */
 bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
-        if (mad_instant_reached(
-                mad_instant_after(peer->last_heard, PEER_TIMEOUT), now)) {
-            peer->present = false;
-        }
+    mad_peers_poll(bridge, now);
+    mad_clock_poll(&bridge->clock, now);
+    mad_follower_poll(bridge, now);
+    mad_exchange_poll(bridge, now);
+    mad_coordinator_poll(bridge, now);
+    if (bridge->store.next_waiting && time_to_apply(bridge, now) == 0) {
+        mad_store_apply(&bridge->store);
     }
+    announce_changes(bridge, now);
 
     if (mad_card_poll(&bridge->card, now, action)) {
+        return true;
+    }
+    if (!bridge->link_up) {
+        return false;
+    }
+    if (mad_coordinator_send(bridge, now, action) ||
+        mad_exchange_send(bridge, now, action)) {
         return true;
     }
 
@@ -242,7 +328,7 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
     }
     bridge->change_due.ns = MAD_NEVER;
 
-    const mad_bridge_message message = describe(bridge);
+    const mad_bridge_message message = mad_bridge_describe(bridge);
     write_urgent_parts(message, bridge->announced);
     action->kind = MAD_ACTION_SEND_FRAME;
     action->frame_size = mad_write_bridge_frame(&message, action->frame);
@@ -256,12 +342,16 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge) {
     mad_instant next = mad_card_next_poll(&bridge->card);
     next = mad_instant_earlier(next, bridge->regular_due);
     next = mad_instant_earlier(next, bridge->change_due);
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
-        if (peer->present) {
-            next = mad_instant_earlier(
-                next, mad_instant_after(peer->last_heard, PEER_TIMEOUT));
-        }
+    next = mad_instant_earlier(next, mad_peers_next_poll(bridge));
+    next = mad_instant_earlier(next, mad_clock_next_poll(&bridge->clock));
+    next = mad_instant_earlier(next, mad_follower_next_poll(bridge));
+    next = mad_instant_earlier(next, mad_exchange_next_poll(bridge));
+    next = mad_instant_earlier(next, mad_coordinator_next_poll(bridge));
+    if (bridge->store.next_waiting) {
+        // mad_bridge_poll() has already applied any whose time has passed.
+        const mad_instant due = {bridge->store.next.apply_at.ns -
+                                 bridge->clock.offset};
+        next = mad_instant_earlier(next, due);
     }
     return next;
 }
@@ -269,12 +359,14 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge) {
 /**
  *
  */
-const mad_peer *mad_bridge_find_peer(const mad_bridge *bridge,
-                                     mad_bridge_id id) {
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        if (mad_bridge_id_compare(bridge->peers[i].id, id) == 0) {
-            return &bridge->peers[i];
-        }
-    }
-    return NULL;
+bool mad_bridge_is_coordinator(const mad_bridge *bridge) {
+    return mad_same_bridge(bridge->coordination.follows, bridge->config.id);
+}
+
+/**
+ *
+ */
+uint16_t mad_bridge_host_status(const mad_bridge *bridge) {
+    return (uint16_t)(bridge->store.current.host_status |
+                      (bridge->coordination.cut_off ? MAD_HOST_CUT_OFF : 0));
 }
