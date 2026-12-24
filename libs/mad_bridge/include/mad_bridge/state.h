@@ -56,6 +56,12 @@ constexpr size_t MAD_STATE_PARTS_MAX =
  * Bits of HOST_STATUS that the shared state uses so far.
  */
 typedef enum mad_host_status_bit : uint16_t {
+    /** The sample rate is changing, and every card is muted. */
+    MAD_HOST_RATE_CHANGING = 1 << 0,
+
+    /** The sample rate that was requested is not in use. */
+    MAD_HOST_RATE_NOT_USED = 1 << 3,
+
     /** Startup is complete. */
     MAD_HOST_STARTUP_COMPLETE = 1 << 5,
 
@@ -214,23 +220,36 @@ typedef struct mad_state_envelope {
 } mad_state_envelope;
 
 /**
+ * The card settings that are sent along with a state.
+ */
+typedef struct mad_settings_list {
+    /** The settings of each card, in the same order as the state's cards, or
+     * nullptr for those that are not known. */
+    const mad_card_settings *of_card[MAD_CARDS_MAX];
+} mad_settings_list;
+
+/**
  * How many parts a state is sent in.
  *
  * @param state The state.
+ * @param settings The settings to send with it, or nullptr for none.
  * @return The number of parts, at least 1.
  */
-[[nodiscard]] uint8_t mad_state_part_count(const mad_state *state);
+[[nodiscard]] uint8_t mad_state_part_count(const mad_state *state,
+                                           const mad_settings_list *settings);
 
 /**
  * Writes a whole Ethernet frame that holds one part of a state.
  *
  * @param state The state.
+ * @param settings The settings to send with it, or nullptr for none.
  * @param part The number of the part, from 0.
  * @param envelope Where it is sent.
  * @param bytes Where to write it. Needs MAD_CONTROL_FRAME_MAX bytes.
  * @return How many bytes were written.
  */
-size_t mad_write_state_frame(const mad_state *state, uint8_t part,
+size_t mad_write_state_frame(const mad_state *state,
+                             const mad_settings_list *settings, uint8_t part,
                              const mad_state_envelope *envelope,
                              uint8_t *bytes);
 
@@ -334,6 +353,20 @@ size_t mad_write_no_state_frame(const mad_state_envelope *envelope,
  */
 [[nodiscard]] bool mad_read_state_card(const uint8_t *data, size_t size,
                                        size_t index, mad_state_card *card);
+
+/**
+ * Reads one settings entry from the data of a state.
+ *
+ * @param data The data of all its parts, joined in order.
+ * @param size How many bytes it has.
+ * @param index Which entry, from 0.
+ * @param handle Where to put the handle of the card that they belong to.
+ * @param settings Where to put the settings.
+ * @return Whether there is such an entry.
+ */
+[[nodiscard]] bool mad_read_state_settings(const uint8_t *data, size_t size,
+                                           size_t index, mad_handle *handle,
+                                           mad_card_settings *settings);
 
 /**
  * Looks up the card on a bridge.

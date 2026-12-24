@@ -49,6 +49,9 @@ constexpr size_t MAD_CONTROL_FRAME_MAX = 508;
 /** Mixer inputs that have a gain and a pan. */
 constexpr size_t MAD_MIXER_INPUTS = 15;
 
+/** Registers that can be written in one transfer. */
+constexpr size_t MAD_VALUES_MAX = 16;
+
 /**
  * The TYPE field of a frame.
  */
@@ -78,7 +81,10 @@ typedef enum mad_message : uint8_t {
     MAD_MESSAGE_STATE = 3,
 
     /** A request for the shared state, and its reply. */
-    MAD_MESSAGE_GET_STATE = 4
+    MAD_MESSAGE_GET_STATE = 4,
+
+    /** A request to write or read registers, and its reply. */
+    MAD_MESSAGE_COMMAND = 5
 } mad_message;
 
 /**
@@ -87,6 +93,9 @@ typedef enum mad_message : uint8_t {
 typedef enum mad_result : uint8_t {
     /** The request was carried out. */
     MAD_RESULT_SUCCESS = 0,
+
+    /** The card that it is for is not there. */
+    MAD_RESULT_UNKNOWN_TARGET = 3,
 
     /** The request was wrong, or was refused. */
     MAD_RESULT_REFUSED = 4
@@ -168,6 +177,11 @@ typedef struct mad_state_version {
 
     /** The coordinator that made it. */
     mad_bridge_id coordinator;
+
+    /** A number that the coordinator chose when it started. Without it, a
+     * coordinator that restarts could use the same version again for a
+     * different state. */
+    uint16_t session;
 } mad_state_version;
 
 /**
@@ -320,6 +334,10 @@ typedef struct mad_bridge_message {
     /** Whether it has lost its card's settings. */
     bool settings_lost;
 
+    /** Whether nobody has changed the card's volume, mute or mixer settings.
+     * Never set if they are lost. */
+    bool settings_untouched;
+
     /** The newest state it holds. */
     mad_state_version held;
 
@@ -446,6 +464,89 @@ size_t mad_write_coordinator_frame(const mad_coordinator_message *message,
  */
 size_t mad_write_get_state_frame(mad_bridge_id from, mad_bridge_id to,
                                  uint16_t request_id, uint8_t *bytes);
+
+/**
+ * What a COMMAND message does.
+ */
+typedef enum mad_opcode : uint8_t {
+    /** Writes registers. */
+    MAD_OPCODE_WRITE = 0,
+
+    /** Reads registers. */
+    MAD_OPCODE_READ = 1
+} mad_opcode;
+
+/**
+ * A COMMAND message: a request to write or read registers.
+ */
+typedef struct mad_command {
+    /** The controller that it comes from, or 0 if a bridge made it itself. */
+    mad_handle controller;
+
+    /** The card whose registers they are, or MAD_HOST_HANDLE. */
+    mad_handle target;
+
+    /** The first register. */
+    uint8_t address;
+
+    /** Whether to write or to read. */
+    mad_opcode opcode;
+
+    /** How many registers, up to MAD_VALUES_MAX. */
+    uint8_t count;
+
+    /** The controller's selected destination. */
+    uint16_t route_dest;
+
+    /** The controller's selected input. */
+    uint16_t route_input;
+
+    /** The controller's selected source. */
+    uint16_t route_source;
+
+    /** What to write. */
+    uint16_t values[MAD_VALUES_MAX];
+} mad_command;
+
+/**
+ * Reads a whole COMMAND request.
+ *
+ * @param body What follows the control header.
+ * @param size The LENGTH from the control header.
+ * @param command Where to put the result.
+ * @return Whether it is a command, and size is right for it.
+ */
+[[nodiscard]] bool mad_read_command(const uint8_t *body, size_t size,
+                                    mad_command *command);
+
+/**
+ * Writes a whole Ethernet frame that sends a COMMAND to a bridge.
+ *
+ * @param command The command.
+ * @param from The bridge that sends it.
+ * @param to The bridge that is to carry it out.
+ * @param request_id Identifies the reply.
+ * @param bytes Where to write it. Needs MAD_CONTROL_FRAME_MAX bytes.
+ * @return How many bytes were written.
+ */
+size_t mad_write_command_frame(const mad_command *command, mad_bridge_id from,
+                               mad_bridge_id to, uint16_t request_id,
+                               uint8_t *bytes);
+
+/**
+ * Writes a whole Ethernet frame that replies to a COMMAND that wrote
+ * registers, or that was not carried out.
+ *
+ * @param result How it went.
+ * @param from The bridge that replies.
+ * @param to The bridge that sent the command.
+ * @param request_id Which request it replies to.
+ * @param bytes Where to write it. Needs MAD_CONTROL_FRAME_MAX bytes.
+ * @return How many bytes were written.
+ */
+size_t mad_write_command_reply_frame(mad_result result, mad_bridge_id from,
+                                     mad_bridge_id to, uint16_t request_id,
+                                     uint8_t *bytes);
 
 #ifdef __cplusplus
 }

@@ -18,13 +18,17 @@ mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
     message.sender.state_is_chosen = held->is_chosen;
     message.follows = bridge->coordination.follows;
     message.synchronised = bridge->clock.synchronised;
-    // Nothing has given the settings back yet, so a card's settings are
-    // always lost. They must not be reported as reset values instead.
-    message.settings_lost = message.sender.has_card;
+    if (mad_card_knows_settings(&bridge->card)) {
+        message.settings = bridge->card.own.values;
+        message.settings_untouched = bridge->card.own.untouched;
+    } else {
+        // Reset values must not be reported in their place.
+        message.settings_lost = message.sender.has_card;
+    }
     message.held = held->version;
     message.card = bridge->card.identity;
     message.abilities = bridge->config.abilities;
-    message.status = bridge->card.status;
+    message.status = mad_card_status(&bridge->card);
     message.faults = bridge->card.faults;
     message.restarts = bridge->card.restarts;
     return message;
@@ -36,6 +40,17 @@ mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
 mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
     return mad_instant_after(now,
                              mad_random_below(&bridge->random, EVENT_SPREAD));
+}
+
+/**
+ *
+ */
+uint16_t mad_bridge_next_request_id(mad_bridge *bridge) {
+    uint16_t *next = &bridge->coordination.next_request_id;
+    if (++*next == 0) {
+        ++*next;
+    }
+    return *next;
 }
 
 /**

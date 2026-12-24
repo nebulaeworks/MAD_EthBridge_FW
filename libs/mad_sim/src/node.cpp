@@ -1,7 +1,6 @@
 #include "mad_sim/node.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <utility>
 
@@ -130,6 +129,14 @@ void Node::remove_card() {
 /**
  *
  */
+void Node::change_setting(std::uint8_t address, std::uint16_t value) {
+    mad_card_write(&bridge_.card, address, &value, 1);
+    run();
+}
+
+/**
+ *
+ */
 bool Node::hears(const Node &other) const {
     const mad_peer *peer =
         mad_bridge_find_peer(&bridge_, other.bridge_.config.id);
@@ -219,6 +226,7 @@ void Node::carry_out(const mad_action &action) {
     case MAD_ACTION_CARD_POWER:
         if (card_) {
             card_->set_reset(true);
+            card_->set_clocks(false);
             card_->set_power(action.on);
         }
         break;
@@ -227,11 +235,16 @@ void Node::carry_out(const mad_action &action) {
             card_->set_reset(action.on);
         }
         break;
+    case MAD_ACTION_CARD_CLOCKS:
+        if (card_) {
+            card_->set_clocks(action.on);
+        }
+        break;
     case MAD_ACTION_CARD_READ:
         read_card(action.address, action.count);
         break;
     case MAD_ACTION_CARD_WRITE:
-        write_card(action.address, action.value);
+        write_card(action.address, std::span(action.values, action.count));
         break;
     }
 }
@@ -257,11 +270,15 @@ void Node::read_card(std::uint8_t address, std::size_t count) {
 
 /**
  * @internal
- * A write sends the card's address, the register address and two bytes.
+ * A write sends the card's address and the register address, then two bytes
+ * for each register.
  */
-void Node::write_card(std::uint8_t address, std::uint16_t value) {
-    const bool answered = card_ && card_->write(address, std::array{value});
-    later((answered ? 4 : 1) * i2c_byte_time, [this, answered] {
+void Node::write_card(std::uint8_t address,
+                      std::span<const std::uint16_t> values) {
+    const bool answered = card_ && card_->write(address, values);
+    const auto bytes =
+        static_cast<Duration::rep>(answered ? 2 + 2 * values.size() : 1);
+    later(bytes * i2c_byte_time, [this, answered] {
         mad_bridge_card_done(&bridge_, local_now(), answered, nullptr);
         run();
     });

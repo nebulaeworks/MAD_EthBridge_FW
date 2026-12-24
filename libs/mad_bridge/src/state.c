@@ -14,8 +14,8 @@ static constexpr size_t CARD_SIZE = 40;
 /** Bytes in a route entry. */
 static constexpr size_t ROUTE_SIZE = 12;
 
-/** Bytes in a settings entry. */
-static constexpr size_t SETTINGS_SIZE = 72;
+/** Bytes in a settings entry: a handle and the settings. */
+static constexpr size_t SETTINGS_SIZE = 2 + MAD_SETTINGS_SIZE;
 
 /** Bytes before the data in a STATE message. */
 static constexpr size_t PART_HEADER_SIZE = 28;
@@ -95,8 +95,10 @@ static bool overlaps(const mad_window *window, size_t at, size_t size) {
  *
  * @param at Where to write them.
  * @param state The state.
+ * @param settings_count How many settings entries are sent with it.
  */
-static void put_system(uint8_t *at, const mad_state *state) {
+static void put_system(uint8_t *at, const mad_state *state,
+                       size_t settings_count) {
     memset(at, 0, SYSTEM_SIZE);
     mad_put_u16(at, state->rate);
     mad_put_u16(at + 2, state->rate_request);
@@ -108,6 +110,7 @@ static void put_system(uint8_t *at, const mad_state *state) {
                       (state->is_chosen ? SYSTEM_STATE_IS_CHOSEN : 0));
     mad_put_u16(at + 10, state->card_count);
     mad_put_u16(at + 12, state->route_count);
+    mad_put_u16(at + 14, (uint16_t)settings_count);
 }
 
 /**
@@ -181,25 +184,77 @@ static void get_route(const uint8_t *at, mad_state_route *route) {
 }
 
 /**
+ * How many settings entries are sent with a state.
+ *
+ * @param state The state.
+ * @param settings The settings, or nullptr for none.
+ * @return The number of entries.
+ */
+static size_t count_settings(const mad_state *state,
+                             const mad_settings_list *settings) {
+    size_t count = 0;
+    for (size_t i = 0; settings != nullptr && i < state->card_count; ++i) {
+        count += settings->of_card[i] != nullptr ? 1 : 0;
+    }
+    return count;
+}
+
+/**
  * Bytes in a state once it is written.
  *
  * @param state The state.
+ * @param settings The settings to send with it, or nullptr for none.
  * @return The size.
  */
-static size_t written_size(const mad_state *state) {
+static size_t written_size(const mad_state *state,
+                           const mad_settings_list *settings) {
     return SYSTEM_SIZE + (size_t)state->card_count * CARD_SIZE +
-           (size_t)state->route_count * ROUTE_SIZE;
+           (size_t)state->route_count * ROUTE_SIZE +
+           count_settings(state, settings) * SETTINGS_SIZE;
+}
+
+/**
+ * Writes those settings entries that fall inside a window.
+ *
+ * @internal
+ * An entry can be split between two parts, and change before the second one is
+ * sent. Every field starts at an even offset and every full part has an even
+ * size, so each register is still either the old one or the new one.
+ *
+ * @param state The state that they are sent with.
+ * @param settings The settings.
+ * @param at Where they start, counted from the start of the state.
+ * @param window Which part, and where to write it.
+ */
+static void put_settings_entries(const mad_state *state,
+                                 const mad_settings_list *settings, size_t at,
+                                 const mad_window *window) {
+    uint8_t piece[SETTINGS_SIZE];
+    for (size_t i = 0; i < state->card_count; ++i) {
+        if (settings->of_card[i] == nullptr) {
+            continue;
+        }
+        if (overlaps(window, at, SETTINGS_SIZE)) {
+            mad_put_u16(piece, state->cards[i].handle.value);
+            mad_put_settings(piece + 2, settings->of_card[i]);
+            put_piece(window, at, piece, SETTINGS_SIZE);
+        }
+        at += SETTINGS_SIZE;
+    }
 }
 
 /**
  * Writes part of a state.
  *
  * @param state The state.
+ * @param settings The settings to send with it, or nullptr for none.
  * @param window Which part, and where to write it.
  */
-static void put_window(const mad_state *state, const mad_window *window) {
+static void put_window(const mad_state *state,
+                       const mad_settings_list *settings,
+                       const mad_window *window) {
     uint8_t piece[CARD_SIZE];
-    put_system(piece, state);
+    put_system(piece, state, count_settings(state, settings));
     put_piece(window, 0, piece, SYSTEM_SIZE);
 
     size_t at = SYSTEM_SIZE;
@@ -215,24 +270,29 @@ static void put_window(const mad_state *state, const mad_window *window) {
             put_piece(window, at, piece, ROUTE_SIZE);
         }
     }
+    if (settings != nullptr) {
+        put_settings_entries(state, settings, at, window);
+    }
 }
 
 /**
  *
  */
-uint8_t mad_state_part_count(const mad_state *state) {
-    return (uint8_t)((written_size(state) + MAD_STATE_PART_SIZE - 1) /
+uint8_t mad_state_part_count(const mad_state *state,
+                             const mad_settings_list *settings) {
+    return (uint8_t)((written_size(state, settings) + MAD_STATE_PART_SIZE - 1) /
                      MAD_STATE_PART_SIZE);
 }
 
 /**
  *
  */
-size_t mad_write_state_frame(const mad_state *state, uint8_t part,
+size_t mad_write_state_frame(const mad_state *state,
+                             const mad_settings_list *settings, uint8_t part,
                              const mad_state_envelope *envelope,
                              uint8_t *bytes) {
     const size_t from = (size_t)part * MAD_STATE_PART_SIZE;
-    const size_t left = written_size(state) - from;
+    const size_t left = written_size(state, settings) - from;
     const size_t size = left < MAD_STATE_PART_SIZE ? left : MAD_STATE_PART_SIZE;
 
     const bool to_all = mad_bridge_id_is_none(envelope->to);
@@ -249,11 +309,11 @@ size_t mad_write_state_frame(const mad_state *state, uint8_t part,
     mad_put_version(body, &state->version);
     mad_put_u64(body + 16, state->apply_at.ns);
     body[24] = part;
-    body[25] = mad_state_part_count(state);
+    body[25] = mad_state_part_count(state, settings);
     mad_put_u16(body + 26, 0);
 
     const mad_window window = {from, size, body + PART_HEADER_SIZE};
-    put_window(state, &window);
+    put_window(state, settings, &window);
     return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE +
            PART_HEADER_SIZE + size;
 }
@@ -387,6 +447,25 @@ bool mad_read_state_card(const uint8_t *data, size_t size, size_t index,
         return false;
     }
     get_card(data + at, card);
+    return true;
+}
+
+/**
+ *
+ */
+bool mad_read_state_settings(const uint8_t *data, size_t size, size_t index,
+                             mad_handle *handle, mad_card_settings *settings) {
+    if (size < SYSTEM_SIZE || index >= mad_get_u16(data + 14)) {
+        return false;
+    }
+    const size_t at = SYSTEM_SIZE + (size_t)mad_get_u16(data + 10) * CARD_SIZE +
+                      (size_t)mad_get_u16(data + 12) * ROUTE_SIZE +
+                      index * SETTINGS_SIZE;
+    if (size < at + SETTINGS_SIZE) {
+        return false;
+    }
+    handle->value = mad_get_u16(data + at);
+    mad_get_settings(data + at + 2, settings);
     return true;
 }
 

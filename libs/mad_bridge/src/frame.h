@@ -106,3 +106,22 @@ void mad_put_declared(uint8_t *at, const mad_card_identity *card,
  */
 void mad_get_declared(const uint8_t *at, mad_card_identity *card,
                       mad_bridge_abilities *abilities);
+
+/** Bytes in the card settings. */
+constexpr size_t MAD_SETTINGS_SIZE = 70;
+
+/**
+ * Writes the card settings, which take MAD_SETTINGS_SIZE bytes.
+ *
+ * @param at Where to write them.
+ * @param settings The settings.
+ */
+void mad_put_settings(uint8_t *at, const mad_card_settings *settings);
+
+/**
+ * Reads what mad_put_settings() writes.
+ *
+ * @param at Where to read it.
+ * @param settings Where to put the settings.
+ */
+void mad_get_settings(const uint8_t *at, mad_card_settings *settings);

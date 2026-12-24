@@ -67,23 +67,58 @@ static bool is_worth_asking_for(const mad_bridge *bridge,
 }
 
 /**
- * Whether a bridge knows of a state that it should have, and does not.
+ * Whether a bridge refuses its coordinator's state, because that is new and
+ * its own is established.
+ *
+ * @param bridge The bridge.
+ * @param coordinator The coordinator that it follows.
+ * @return Whether it does.
+ */
+static bool refuses_state(const mad_bridge *bridge,
+                          const mad_peer *coordinator) {
+    return coordinator->announcement.sender.state_is_new &&
+           mad_store_is_established(&bridge->store);
+}
+
+/**
+ * Whether a bridge has to ask for card settings: once after it has started,
+ * and again if they turn out to be lost for its own card, once that is listed.
  *
  * @param bridge The bridge.
  * @return Whether it does.
  */
-static bool misses_state(const mad_bridge *bridge) {
+static bool misses_settings(const mad_bridge *bridge) {
+    const mad_state_card *entry =
+        mad_state_find_card(mad_store_held(&bridge->store), bridge->config.id);
+    return !bridge->coordination.has_asked ||
+           (mad_card_needs_settings(&bridge->card) && entry != nullptr &&
+            entry->card.id == bridge->card.identity.id);
+}
+
+/**
+ * Whether a bridge should ask its coordinator for the state, because it knows
+ * of one that it does not have, or for the settings that come with it.
+ *
+ * @param bridge The bridge.
+ * @return Whether it should.
+ */
+static bool has_to_ask(const mad_bridge *bridge) {
     const mad_peer *coordinator =
         mad_bridge_find_peer(bridge, bridge->coordination.follows);
-    if (coordinator == nullptr) {
+    if (coordinator == nullptr || mad_choice_introduces_itself(bridge)) {
         return false;
     }
-    const mad_coordinator_message *announced = &coordinator->announcement;
-    const bool refused = announced->sender.state_is_new &&
-                         mad_store_is_established(&bridge->store);
     const mad_assembly *assembly = &bridge->store.assembly;
-    return (is_worth_asking_for(bridge, announced->held) && !refused) ||
-           (assembly->active && is_worth_asking_for(bridge, assembly->version));
+    if (assembly->active && is_worth_asking_for(bridge, assembly->version)) {
+        return true;
+    }
+    const mad_state_version announced = coordinator->announcement.held;
+    if (mad_state_version_is_none(announced) ||
+        refuses_state(bridge, coordinator) ||
+        mad_state_version_equal(announced, bridge->coordination.unfit)) {
+        return false;
+    }
+    return is_wanted(bridge, announced) || misses_settings(bridge);
 }
 
 /**
@@ -156,6 +191,114 @@ static bool hold(mad_bridge *bridge, mad_instant now) {
         return false;
     }
     bridge->coordination.unfit = none;
+    return true;
+}
+
+/**
+ * Whether a version is the one that a bridge already holds.
+ *
+ * @param bridge The bridge.
+ * @param version The version.
+ * @return Whether it is.
+ */
+static bool is_held(const mad_bridge *bridge, mad_state_version version) {
+    return mad_state_version_equal(version,
+                                   mad_store_held(&bridge->store)->version);
+}
+
+/**
+ * Takes a reply whose parts have all arrived: the state, unless the bridge
+ * already holds it, and the settings that came with it.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @return Whether the state is now held.
+ */
+static bool take_whole_reply(mad_bridge *bridge, mad_instant now) {
+    const bool follows = !mad_bridge_is_coordinator(bridge);
+    const mad_state_version none = {};
+    const bool had_state = !is_held(bridge, none);
+    const mad_state_kind before = mad_choice_own_kind(bridge);
+    if (!(follows && is_held(bridge, bridge->store.assembly.version)) &&
+        !hold(bridge, now)) {
+        return false;
+    }
+    mad_memory_take_reply(bridge, !follows && had_state &&
+                                      mad_choice_own_kind(bridge) > before);
+    if (follows) {
+        mad_coordination *coordination = &bridge->coordination;
+        const mad_state_card *entry = mad_state_find_card(
+            mad_store_held(&bridge->store), bridge->config.id);
+        coordination->has_asked = true;
+        coordination->looked_up = entry != nullptr;
+        coordination->looked_up_card = entry != nullptr ? entry->card.id : 0;
+    }
+    return true;
+}
+
+/**
+ * Prepares the card settings that go with one part of a reply. Which cards they
+ * are for is decided before the first part.
+ *
+ * @param bridge The bridge.
+ * @param reply The reply.
+ * @param list Where to put the settings.
+ * @return Whether they are all still known. If not, the reply can't go on.
+ */
+static bool list_settings(const mad_bridge *bridge, mad_state_reply *reply,
+                          mad_settings_list *list) {
+    mad_memory_list(bridge, list);
+    if (reply->part == 0) {
+        memset(reply->with_settings, 0, sizeof reply->with_settings);
+    }
+    const size_t count = mad_store_held(&bridge->store)->card_count;
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t *bits = &reply->with_settings[i / 8];
+        const uint8_t bit = (uint8_t)(1U << (i % 8));
+        if (reply->part == 0 && list->of_card[i] != nullptr) {
+            *bits |= bit;
+        }
+        if ((*bits & bit) == 0) {
+            list->of_card[i] = nullptr;
+        } else if (list->of_card[i] == nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Writes the next part of a reply.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param reply The reply, which has parts left to send.
+ * @param action Where to put it.
+ * @return Whether there was anything to send.
+ */
+static bool send_reply(const mad_bridge *bridge, mad_instant now,
+                       mad_state_reply *reply, mad_action *action) {
+    const mad_state *held = mad_store_held(&bridge->store);
+    action->kind = MAD_ACTION_SEND_FRAME;
+    if (mad_state_version_is_none(held->version)) {
+        action->frame_size =
+            mad_write_no_state_frame(&reply->envelope, action->frame);
+        reply->active = false;
+        return true;
+    }
+    if (!mad_state_version_equal(reply->version, held->version)) {
+        reply->version = held->version;
+        reply->part = 0;
+    }
+    mad_settings_list settings;
+    if (!list_settings(bridge, reply, &settings)) {
+        reply->active = false;
+        return false;
+    }
+    action->frame_size = mad_write_state_frame(held, &settings, reply->part,
+                                               &reply->envelope, action->frame);
+    reply->due = mad_instant_after(now, PART_INTERVAL);
+    reply->active = ++reply->part < mad_state_part_count(held, &settings);
     return true;
 }
 
@@ -254,7 +397,7 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
         return MAD_EXCHANGE_NOT_ENDED;
     }
     if (!mad_bridge_is_coordinator(bridge) &&
-        !is_wanted(bridge, part.version)) {
+        !is_wanted(bridge, part.version) && !is_held(bridge, part.version)) {
         return finish(bridge, false);
     }
     if (!has_room(bridge, &part)) {
@@ -271,7 +414,17 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
     if (!mad_store_take_part(&bridge->store, &part, header->request_id)) {
         return MAD_EXCHANGE_NOT_ENDED;
     }
-    return finish(bridge, hold(bridge, now));
+    return finish(bridge, take_whole_reply(bridge, now));
+}
+
+/**
+ *
+ */
+bool mad_exchange_keeps_state(const mad_bridge *bridge, mad_instant now) {
+    const mad_peer *coordinator =
+        mad_bridge_find_peer(bridge, bridge->coordination.follows);
+    return keeps_until(bridge, now).ns != now.ns ||
+           (coordinator != nullptr && refuses_state(bridge, coordinator));
 }
 
 /**
@@ -287,6 +440,7 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_instant now,
     if (mad_bridge_is_coordinator(bridge) ||
         bridge->coordination.request.active ||
         !mad_same_bridge(source, bridge->coordination.follows) ||
+        mad_choice_introduces_itself(bridge) ||
         !mad_read_state_part(body, header->length, &part) ||
         !is_wanted(bridge, part.version)) {
         return;
@@ -312,7 +466,7 @@ mad_exchange_outcome mad_exchange_poll(mad_bridge *bridge, mad_instant now) {
         return given_up ? finish(bridge, false) : MAD_EXCHANGE_NOT_ENDED;
     }
     if (mad_bridge_is_coordinator(bridge) || !bridge->link_up ||
-        !misses_state(bridge)) {
+        !has_to_ask(bridge)) {
         coordination->fetch_due.ns = MAD_NEVER;
     } else if (coordination->fetch_due.ns == MAD_NEVER) {
         const mad_instant from = keeps_until(bridge, now);
@@ -332,11 +486,7 @@ bool mad_exchange_send(mad_bridge *bridge, mad_instant now,
     mad_coordination *coordination = &bridge->coordination;
     mad_state_request *request = &coordination->request;
     if (request->active && mad_instant_reached(request->due, now)) {
-        // 0 stands for a state that was not asked for.
-        if (++coordination->next_request_id == 0) {
-            ++coordination->next_request_id;
-        }
-        request->id = coordination->next_request_id;
+        request->id = mad_bridge_next_request_id(bridge);
         request->due = mad_instant_after(now, REPLY_TIMEOUT);
         ++request->sent;
         action->kind = MAD_ACTION_SEND_FRAME;
@@ -345,28 +495,12 @@ bool mad_exchange_send(mad_bridge *bridge, mad_instant now,
         return true;
     }
 
-    const mad_state *held = mad_store_held(&bridge->store);
     for (size_t i = 0; i < MAD_REPLIES_MAX; ++i) {
         mad_state_reply *reply = &coordination->replies[i];
-        if (!reply->active || !mad_instant_reached(reply->due, now)) {
-            continue;
-        }
-        action->kind = MAD_ACTION_SEND_FRAME;
-        if (mad_state_version_is_none(held->version)) {
-            action->frame_size =
-                mad_write_no_state_frame(&reply->envelope, action->frame);
-            reply->active = false;
+        if (reply->active && mad_instant_reached(reply->due, now) &&
+            send_reply(bridge, now, reply, action)) {
             return true;
         }
-        if (!mad_state_version_equal(reply->version, held->version)) {
-            reply->version = held->version;
-            reply->part = 0;
-        }
-        action->frame_size = mad_write_state_frame(
-            held, reply->part, &reply->envelope, action->frame);
-        reply->due = mad_instant_after(now, PART_INTERVAL);
-        reply->active = ++reply->part < mad_state_part_count(held);
-        return true;
     }
     return false;
 }

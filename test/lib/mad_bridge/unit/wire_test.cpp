@@ -48,6 +48,7 @@ mad_bridge_message distinct_message() {
     message.held.generation = 0x01020304;
     message.held.change = 0x05060708;
     message.held.coordinator = {{0x02, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}};
+    message.held.session = 0x090A;
     message.card = {0x1001, 0x1002, 0x1003, 0x1004, 0x1005};
     message.abilities = {.rates = 0x2001,
                          .inputs = 0x21,
@@ -146,6 +147,23 @@ TEST_CASE("BRIDGE frames follow the specified layout") {
                 REQUIRE(bytes[body_at + 55] == 0x25);
             }
 
+            THEN("untouched settings have a bit, unless they are lost") {
+                mad_bridge_message untouched = message;
+                untouched.settings_untouched = true;
+                untouched.settings_lost = false;
+                mad_write_bridge_frame(&untouched, bytes.data());
+                REQUIRE(bytes[body_at + 14] == 0b100);
+                mad_bridge_message read{};
+                REQUIRE(mad_read_bridge_message(bytes.data() + body_at, 134,
+                                                &read));
+                REQUIRE(read.settings_untouched);
+                bytes[body_at + 14] = 0b110;
+                REQUIRE(mad_read_bridge_message(bytes.data() + body_at, 134,
+                                                &read));
+                REQUIRE(read.settings_lost);
+                REQUIRE_FALSE(read.settings_untouched);
+            }
+
             THEN("the card's state and settings are in place") {
                 REQUIRE(at(bytes, 56) == 0x3001);
                 REQUIRE(at(bytes, 58) == 0x3002);
@@ -159,6 +177,93 @@ TEST_CASE("BRIDGE frames follow the specified layout") {
                     REQUIRE(at(bytes, 74 + 2 * i) == 0x5001 + i);
                     REQUIRE(at(bytes, 104 + 2 * i) == 0x6001 + i);
                 }
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A COMMAND message in which every field is different}
+ * @WHEN{It is written as a frame and read again}
+ * @THEN{Every field is where the specification puts it, and comes back}
+ * @END_SCENARIO
+ */
+TEST_CASE("COMMAND frames follow the specified layout") {
+    GIVEN("a COMMAND message in which every field is different") {
+        constexpr mad_bridge_id from{{0x02, 0x11, 0x22, 0x33, 0x44, 0x55}};
+        constexpr mad_bridge_id to{{0x02, 0x66, 0x77, 0x88, 0x99, 0xAA}};
+        mad_command command{};
+        command.controller.value = 0x0101;
+        command.target.value = 0x0202;
+        command.address = 0x08;
+        command.opcode = MAD_OPCODE_WRITE;
+        command.count = 2;
+        command.route_dest = 0x0303;
+        command.route_input = 0x0404;
+        command.route_source = 0x0505;
+        command.values[0] = 0x0606;
+        command.values[1] = 0x0707;
+        Bytes bytes{};
+
+        WHEN("it is written as a frame") {
+            const std::size_t size = mad_write_command_frame(
+                &command, from, to, 0x1234, bytes.data());
+
+            THEN("every field is in place") {
+                REQUIRE(size == 14 + 8 + 16 + 4);
+                REQUIRE(bytes[1] == 0x66);
+                REQUIRE(bytes[7] == 0x11);
+                REQUIRE(bytes[header_at + 1] == 2);
+                REQUIRE(bytes[header_at + 2] == 5);
+                REQUIRE(bytes[header_at + 4] == 0x12);
+                REQUIRE(bytes[header_at + 7] == 20);
+                REQUIRE(at(bytes, 0) == 0x0101);
+                REQUIRE(at(bytes, 2) == 0x0202);
+                REQUIRE(at(bytes, 4) == 0x0800);
+                REQUIRE(at(bytes, 6) == 0x0200);
+                REQUIRE(at(bytes, 8) == 0x0303);
+                REQUIRE(at(bytes, 10) == 0x0404);
+                REQUIRE(at(bytes, 12) == 0x0505);
+                REQUIRE(at(bytes, 14) == 0);
+                REQUIRE(at(bytes, 16) == 0x0606);
+                REQUIRE(at(bytes, 18) == 0x0707);
+            }
+
+            THEN("it can be read again") {
+                mad_command read{};
+                REQUIRE(mad_read_command(bytes.data() + body_at, 20, &read));
+                Bytes again{};
+                mad_write_command_frame(&read, from, to, 0x1234, again.data());
+                REQUIRE(again == bytes);
+            }
+
+            THEN("one that does not add up is refused") {
+                mad_command read{};
+                std::uint8_t *body = bytes.data() + body_at;
+                REQUIRE_FALSE(mad_read_command(body, 15, &read));
+                REQUIRE_FALSE(mad_read_command(body, 18, &read));
+                body[6] = 0;
+                REQUIRE_FALSE(mad_read_command(body, 16, &read));
+                body[6] = 17;
+                REQUIRE_FALSE(mad_read_command(body, 50, &read));
+                body[5] = 2;
+                body[6] = 2;
+                REQUIRE_FALSE(mad_read_command(body, 16, &read));
+            }
+        }
+
+        WHEN("it reads registers instead") {
+            command.opcode = MAD_OPCODE_READ;
+            const std::size_t size = mad_write_command_frame(
+                &command, from, to, 0x1234, bytes.data());
+
+            THEN("it holds no values") {
+                REQUIRE(size == 14 + 8 + 16);
+                mad_command read{};
+                REQUIRE(mad_read_command(bytes.data() + body_at, 16, &read));
+                REQUIRE(read.count == 2);
+                REQUIRE(read.values[0] == 0);
             }
         }
     }
@@ -194,6 +299,7 @@ TEST_CASE("COORDINATOR frames follow the specified layout") {
                 REQUIRE(at(bytes, 8) == 0x0102);
                 REQUIRE(at(bytes, 14) == 0x0708);
                 REQUIRE(at(bytes, 16) == 0x02A1);
+                REQUIRE(at(bytes, 22) == 0x090A);
                 REQUIRE(at(bytes, 24) == 0x0708);
                 REQUIRE(bytes[header_at + 1] == 2);
                 REQUIRE(bytes[header_at + 2] == 2);

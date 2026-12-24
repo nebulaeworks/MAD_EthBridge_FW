@@ -1,8 +1,8 @@
 /**
  * @file
- * A bridge's own card: powering it, identifying it, watching its STATUS and
- * resetting it if it stops answering. This covers steps 1 to 5 of the card
- * lifecycle in section 8 of the card contract.
+ * A bridge's own card: powering it, identifying it, giving it its settings and
+ * its clocks, watching its STATUS and resetting it if it stops answering. This
+ * is the card lifecycle in section 8 of the card contract.
  */
 
 #pragma once
@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "mad_bridge/action.h"
+#include "mad_bridge/settings.h"
 #include "mad_bridge/types.h"
 #include "mad_bridge/wire.h"
 
@@ -38,6 +39,78 @@ typedef enum mad_card_phase {
 } mad_card_phase;
 
 /**
+ * The things a bridge does with a card that answers.
+ */
+typedef enum mad_card_work : uint8_t {
+    /** Nothing. */
+    MAD_WORK_NONE,
+
+    /** Read the common registers. */
+    MAD_WORK_READ,
+
+    /** Clear INT_FLAGS. */
+    MAD_WORK_CLEAR_FLAGS,
+
+    /** Read the mixer registers. */
+    MAD_WORK_READ_MIXER,
+
+    /** Stop the clocks. */
+    MAD_WORK_STOP_CLOCKS,
+
+    /** Start the clocks. */
+    MAD_WORK_START_CLOCKS,
+
+    /** Write RATE. */
+    MAD_WORK_WRITE_RATE,
+
+    /** Write the gain of every mixer input. */
+    MAD_WORK_WRITE_INPUT_GAINS,
+
+    /** Write the pan of every mixer input. */
+    MAD_WORK_WRITE_INPUT_PANS,
+
+    /** Write INPUT_ENABLE. */
+    MAD_WORK_WRITE_INPUT_ENABLE,
+
+    /** Write CONTROL, both gains and MUTE, which are next to each other. */
+    MAD_WORK_WRITE_LEVELS
+} mad_card_work;
+
+/**
+ * What the rest of the system asks of a card, whatever its settings.
+ */
+typedef struct mad_card_orders {
+    /** The sample rate, in units of 100 Hz, or 0 if there is none yet. */
+    uint16_t rate;
+
+    /** The rates that the bridge supports, in the format of RATES. */
+    uint16_t bridge_rates;
+
+    /** Whether the clocks may be started. They keep running if this ends. */
+    bool may_start_clocks;
+
+    /** Whether the card may be heard, once it is ready for that. */
+    bool audible;
+} mad_card_orders;
+
+/**
+ * What a card's registers hold, as far as the bridge knows.
+ */
+typedef struct mad_card_registers {
+    /** Whether all of them have been read since the card last restarted. */
+    bool complete;
+
+    /** CONTROL. */
+    uint16_t control;
+
+    /** RATE. */
+    uint16_t rate;
+
+    /** The settings, apart from ENABLE. */
+    mad_card_settings settings;
+} mad_card_registers;
+
+/**
  * What a bridge knows about its card.
  */
 typedef struct mad_card {
@@ -57,11 +130,18 @@ typedef struct mad_card {
      * did. */
     uint8_t missed;
 
-    /** Whether a read or write has been asked for and has not finished. */
-    bool busy;
+    /** The read or write that has been asked for and has not finished. */
+    mad_card_work doing;
 
-    /** Whether the unfinished one was meant for a card that has gone. */
+    /** Whether that was meant for a card that has gone, or has been reset. */
     bool stale;
+
+    /** One bit for each kind of write that has failed, so that the card may
+     * not hold what it was sent. */
+    uint16_t unsure;
+
+    /** When to use the bus again after the card has not answered. */
+    mad_instant retry_at;
 
     /** Bits of INT_FLAGS that have been seen and are still to be
      * cleared. */
@@ -84,6 +164,31 @@ typedef struct mad_card {
 
     /** Changes whenever the card or the bridge restarts. */
     uint16_t restarts;
+
+    /** What the rest of the system asks of it. */
+    mad_card_orders orders;
+
+    /** Its settings. */
+    mad_own_settings own;
+
+    /** Whether it is a new card, whose settings are the values that it came
+     * with. They count as its settings once they have been read. */
+    bool is_new;
+
+    /** What its registers hold. */
+    mad_card_registers registers;
+
+    /** Whether its clocks are running. */
+    bool clocks_on;
+
+    /** Whether it has been told to mute, and has not confirmed that. */
+    bool muting;
+
+    /** When it began to mute. */
+    mad_instant muted_at;
+
+    /** When the time limit for locking to the clocks began. */
+    mad_instant lock_from;
 } mad_card;
 
 /**
@@ -125,6 +230,60 @@ void mad_card_set_present(mad_card *card, mad_instant now, bool present);
  */
 void mad_card_done(mad_card *card, mad_instant now, bool answered,
                    const uint16_t *values);
+
+/**
+ * Says what the rest of the system asks of the card.
+ *
+ * @param card The card.
+ * @param orders What it asks.
+ */
+void mad_card_set_orders(mad_card *card, const mad_card_orders *orders);
+
+/**
+ * What the rest of the system should know about the card's STATUS.
+ *
+ * @param card The card.
+ * @return STATUS, but without CLOCK_LOCK while the clocks still run at a rate
+ * that they are about to leave.
+ */
+[[nodiscard]] uint16_t mad_card_status(const mad_card *card);
+
+/**
+ * Whether the bridge knows the settings of the card that is there.
+ *
+ * @param card The card.
+ * @return Whether it does. If not, they are lost, or there is no card.
+ */
+[[nodiscard]] bool mad_card_knows_settings(const mad_card *card);
+
+/**
+ * Whether the card is waiting for mad_card_restore(). It stays disabled until
+ * then.
+ *
+ * @param card The card.
+ * @return Whether it is.
+ */
+[[nodiscard]] bool mad_card_needs_settings(const mad_card *card);
+
+/**
+ * Gives the card back the settings that it had, or says that it is a new
+ * card.
+ *
+ * @param card The card, which needs them.
+ * @param settings The settings, or nullptr for a new card.
+ */
+void mad_card_restore(mad_card *card, const mad_card_settings *settings);
+
+/**
+ * Changes the card's settings, as a write to its registers does.
+ *
+ * @param card The card.
+ * @param address The first register.
+ * @param values What to write.
+ * @param count How many registers.
+ */
+void mad_card_write(mad_card *card, uint8_t address, const uint16_t *values,
+                    uint8_t count);
 
 /**
  * When mad_card_poll() next has something to do.

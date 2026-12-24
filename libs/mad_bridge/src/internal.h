@@ -4,17 +4,24 @@
  * only calls those further down this list:
  *
  * - bridge.c takes what happens and hands it to the others.
+ * - own_card.c fits the bridge's own card into the system.
  * - follower.c decides which coordinator to follow, and when to take over.
  * - coordinator.c does the coordinator's work: the shared state and its
  *   announcements.
+ * - setup.c applies the default setup: routes, and what is written to cards.
+ * - rate.c picks the sample rate, and sees a change of rate through.
  * - exchange.c moves the shared state between bridges.
+ * - commands.c sends commands to other bridges, and carries out theirs.
+ * - memory.c remembers the settings of every card.
  * - choice.c decides which state a coordinator takes over from another bridge.
  * - capacity.c decides whether bridges are large enough for the system.
+ * - versions.c decides which version runs the system.
  * - peers.c knows which other bridges are there.
  * - self.c says what the bridge itself is and does.
  *
  * What a part further up has to know is returned to bridge.c, which passes
- * it on.
+ * it on. defaults.c and routes.c work on a state alone, so any part can use
+ * them.
  */
 
 #pragma once
@@ -30,6 +37,19 @@
  */
 static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
     return mad_bridge_id_compare(a, b) == 0;
+}
+
+/**
+ * Whether two states were made by the same coordinator, without a restart in
+ * between.
+ *
+ * @param a The version of the first state.
+ * @param b The version of the second state.
+ * @return Whether they were.
+ */
+static inline bool mad_same_origin(mad_state_version a, mad_state_version b) {
+    return mad_same_bridge(a.coordinator, b.coordinator) &&
+           a.session == b.session;
 }
 
 /** @name self.c
@@ -51,6 +71,15 @@ static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
  * @return When to send the message.
  */
 [[nodiscard]] mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Picks a REQUEST_ID that has not been used lately.
+ *
+ * @param bridge The bridge.
+ * @return The number, which is never 0. That stands for a message that nobody
+ * has asked for.
+ */
+[[nodiscard]] uint16_t mad_bridge_next_request_id(mad_bridge *bridge);
 
 /** @}
  * @name peers.c
@@ -121,6 +150,38 @@ void mad_peers_poll(mad_bridge *bridge, mad_instant now);
  */
 [[nodiscard]] bool mad_peer_counts(const mad_peer *peer);
 
+/**
+ * Whether a peer is there, but speaks another version.
+ *
+ * @param peer The peer.
+ * @return Whether that is so.
+ */
+[[nodiscard]] bool mad_peer_is_foreign(const mad_peer *peer);
+
+/**
+ * Whether a peer follows a different coordinator, so that its card is part of
+ * another system.
+ *
+ * @param bridge The coordinator.
+ * @param peer The peer.
+ * @return Whether it does.
+ */
+[[nodiscard]] bool mad_peer_is_elsewhere(const mad_bridge *bridge,
+                                         const mad_peer *peer);
+
+/** @}
+ * @name versions.c
+ * @{ */
+
+/**
+ * Whether bridges of another version run the system, so that those of this one
+ * have to stay out of it.
+ *
+ * @param bridge The bridge.
+ * @return Whether they do.
+ */
+[[nodiscard]] bool mad_versions_has_to_yield(const mad_bridge *bridge);
+
 /** @}
  * @name capacity.c
  * @{ */
@@ -159,6 +220,49 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
  * @{ */
 
 /**
+ * How much a state is worth keeping, the least first.
+ */
+typedef enum mad_state_kind : uint8_t {
+    /** It is new, or there is none. */
+    MAD_KIND_NEW,
+
+    /** It is established, but nobody has decided on it. */
+    MAD_KIND_UNTOUCHED,
+
+    /** It is chosen. */
+    MAD_KIND_CHOSEN
+} mad_state_kind;
+
+/**
+ * What kind of state a bridge holds itself.
+ *
+ * @param bridge The bridge.
+ * @return The kind.
+ */
+[[nodiscard]] mad_state_kind mad_choice_own_kind(const mad_bridge *bridge);
+
+/**
+ * Whether a bridge first has to tell its new coordinator what it holds, before
+ * it takes that one's state, because that is of a better kind. The coordinator
+ * may have to give back settings to its card.
+ *
+ * @param bridge The bridge.
+ * @return Whether it does.
+ */
+[[nodiscard]] bool mad_choice_introduces_itself(const mad_bridge *bridge);
+
+/**
+ * Whether a peer that follows this coordinator still holds a state of a lesser
+ * kind, from before it did.
+ *
+ * @param bridge The coordinator.
+ * @param peer The peer.
+ * @return Whether it does.
+ */
+[[nodiscard]] bool mad_choice_is_behind(const mad_bridge *bridge,
+                                        const mad_peer *peer);
+
+/**
  * Finds a peer whose state the coordinator has to fetch, because it may have
  * to replace its own.
  *
@@ -176,6 +280,180 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
  * @return Whether it is.
  */
 [[nodiscard]] bool mad_choice_takes_over(const mad_bridge *bridge);
+
+/** @}
+ * @name commands.c
+ * @{ */
+
+/**
+ * How a command went that this bridge has sent.
+ */
+typedef enum mad_command_outcome {
+    /** It has not ended just now, or there was none. */
+    MAD_COMMAND_NOT_ENDED,
+
+    /** It has been carried out. */
+    MAD_COMMAND_DONE,
+
+    /** It has been refused, or there was no answer. */
+    MAD_COMMAND_FAILED
+} mad_command_outcome;
+
+/**
+ * Sends a command to another bridge, in place of any that has not ended.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param target The other bridge.
+ * @param command The command.
+ */
+void mad_commands_ask(mad_bridge *bridge, mad_instant now, mad_bridge_id target,
+                      const mad_command *command);
+
+/**
+ * Forgets the command that this bridge has sent.
+ *
+ * @param bridge The bridge.
+ */
+void mad_commands_cancel(mad_bridge *bridge);
+
+/**
+ * Forgets that command, and any replies still to be sent, because the link is
+ * down.
+ *
+ * @param bridge The bridge.
+ */
+void mad_commands_lose_link(mad_bridge *bridge);
+
+/**
+ * Takes a COMMAND request, and carries it out if it is a new one.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param source Who sent it.
+ * @param header Its control header.
+ * @param body What follows the header.
+ */
+void mad_commands_take_request(mad_bridge *bridge, mad_instant now,
+                               mad_bridge_id source,
+                               const mad_control_header *header,
+                               const uint8_t *body);
+
+/**
+ * Takes a reply to a COMMAND request.
+ *
+ * @param bridge The bridge.
+ * @param source Who replies.
+ * @param header Its control header.
+ * @return Whether that ended this bridge's own command, and how.
+ */
+[[nodiscard]] mad_command_outcome
+mad_commands_take_reply(mad_bridge *bridge, mad_bridge_id source,
+                        const mad_control_header *header);
+
+/**
+ * Notices a command that has had no reply.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @return Whether that ended it, and how.
+ */
+[[nodiscard]] mad_command_outcome mad_commands_poll(mad_bridge *bridge,
+                                                    mad_instant now);
+
+/**
+ * Finds the next command or reply to send.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param action Where to put it.
+ * @return Whether there was one.
+ */
+[[nodiscard]] bool mad_commands_send(mad_bridge *bridge, mad_instant now,
+                                     mad_action *action);
+
+/**
+ * When the two functions above next have something to do.
+ *
+ * @param bridge The bridge.
+ * @return That time, which may be in the past, or MAD_NEVER.
+ */
+[[nodiscard]] mad_instant mad_commands_next_poll(const mad_bridge *bridge);
+
+/** @}
+ * @name memory.c
+ * @{ */
+
+/**
+ * Looks up a card's settings: those in use if it is the bridge's own card, or
+ * else the last ones that are remembered.
+ *
+ * @param bridge The bridge.
+ * @param id The card's bridge.
+ * @param card_id Its card ID. Settings of a different card do not count.
+ * @return The settings, or nullptr if they are not known.
+ */
+[[nodiscard]] const mad_card_settings *
+mad_memory_find(const mad_bridge *bridge, mad_bridge_id id, uint16_t card_id);
+
+/**
+ * Looks up settings that the coordinator still has to give back to a card.
+ *
+ * @param bridge The coordinator.
+ * @param id The card's bridge, which may be the coordinator itself.
+ * @param card_id Its card ID.
+ * @return What is remembered about the card, or nullptr if there is nothing to
+ * give back.
+ */
+[[nodiscard]] const mad_remembered *
+mad_memory_find_gift(const mad_bridge *bridge, mad_bridge_id id,
+                     uint16_t card_id);
+
+/**
+ * Notes that a card has all the settings that it was to be given back.
+ *
+ * @param bridge The coordinator.
+ * @param id The card's bridge, which may be the coordinator itself.
+ */
+void mad_memory_given(mad_bridge *bridge, mad_bridge_id id);
+
+/**
+ * Notes that the bridge has begun to follow a coordinator, so that what
+ * GET_STATE replies say counts until each card's own bridge is heard.
+ *
+ * @param bridge The bridge.
+ */
+void mad_memory_begin_to_follow(mad_bridge *bridge);
+
+/**
+ * Remembers the settings in a peer's last BRIDGE message, if it follows the
+ * same coordinator. If that is this bridge, and the peer has come from a state
+ * of a lesser kind, it is to be given back the settings that are remembered
+ * instead.
+ *
+ * @param bridge The bridge.
+ * @param peer The peer.
+ */
+void mad_memory_hear(mad_bridge *bridge, mad_peer *peer);
+
+/**
+ * Remembers the settings in the GET_STATE reply that has just arrived, except
+ * for cards whose own bridges have been heard. If a coordinator has taken over
+ * a state of a better kind, those cards are to be given back their settings.
+ *
+ * @param bridge The bridge, which has every part of the reply, and holds its
+ * state.
+ * @param is_better Whether that is of a better kind than the one it replaced.
+ */
+void mad_memory_take_reply(mad_bridge *bridge, bool is_better);
+
+/**
+ * Lists the settings of every card in the state that the bridge holds.
+ *
+ * @param bridge The bridge.
+ * @param list Where to put them.
+ */
+void mad_memory_list(const mad_bridge *bridge, mad_settings_list *list);
 
 /** @}
  * @name follower.c
@@ -388,6 +666,18 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_instant now,
                              const uint8_t *body);
 
 /**
+ * Whether a bridge keeps its own state for now, rather than its coordinator's.
+ * It then keeps the settings that it remembers as well, whatever other bridges
+ * report.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @return Whether it does.
+ */
+[[nodiscard]] bool mad_exchange_keeps_state(const mad_bridge *bridge,
+                                            mad_instant now);
+
+/**
  * Notices missed states and requests that have had no reply.
  *
  * @param bridge The bridge.
@@ -415,5 +705,80 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_instant now,
  * @return That time, which may be in the past, or MAD_NEVER.
  */
 [[nodiscard]] mad_instant mad_exchange_next_poll(const mad_bridge *bridge);
+
+/** @}
+ * @name setup.c
+ * @{ */
+
+/**
+ * Adds the routes that the default setup is missing, if it is in charge.
+ *
+ * @param bridge The coordinator.
+ * @param state The state to change, whose card list is up to date.
+ */
+void mad_setup_add_routes(mad_bridge *bridge, mad_state *state);
+
+/**
+ * Writes ENABLE and INPUT_ENABLE to the next card that differs from what the
+ * setup wants, once the state in effect is up to date.
+ *
+ * @param bridge The coordinator.
+ * @param now The current time.
+ */
+void mad_setup_write_cards(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Takes the outcome of a command from mad_setup_write_cards().
+ *
+ * @param bridge The coordinator.
+ * @param now The current time.
+ * @param outcome How it went, if it has ended.
+ */
+void mad_setup_written(mad_bridge *bridge, mad_instant now,
+                       mad_command_outcome outcome);
+
+/**
+ * Gives every remembered card the ENABLE and INPUT_ENABLE that the default
+ * setup calls for, if it is in charge. They may have changed while the card was
+ * away.
+ *
+ * @param bridge The bridge.
+ */
+void mad_setup_match_memory(mad_bridge *bridge);
+
+/** @}
+ * @name rate.c
+ * @{ */
+
+/**
+ * Picks a new sample rate if there is a reason to, and ends a rate change once
+ * the cards are ready for that.
+ *
+ * @param bridge The coordinator.
+ * @param now The current time.
+ * @param state The state to change, whose cards and routes are up to date.
+ * @param is_startup Whether startup has just been completed.
+ * @return Whether anything changed.
+ */
+[[nodiscard]] bool mad_rate_review(mad_bridge *bridge, mad_instant now,
+                                   mad_state *state, bool is_startup);
+
+/** @}
+ * @name own_card.c
+ * @{ */
+
+/**
+ * Gives the bridge's own card its settings back once they have been looked up.
+ *
+ * @param bridge The bridge.
+ */
+void mad_own_card_poll(mad_bridge *bridge);
+
+/**
+ * Tells the bridge's own card what the state in effect asks of it.
+ *
+ * @param bridge The bridge.
+ */
+void mad_own_card_give_orders(mad_bridge *bridge);
 
 /** @} */

@@ -131,8 +131,15 @@ typedef enum mad_cap_bit : uint16_t {
     MAD_CAP_MIXER = 1 << 2,
 
     /** Has a mailbox. */
-    MAD_CAP_HID = 1 << 10
+    MAD_CAP_HID = 1 << 10,
+
+    /** Makes its output from its inputs, such as an effects card. */
+    MAD_CAP_PROCESSOR = 1 << 14
 } mad_cap_bit;
+
+/** Any of these makes a card an audio card, which needs clocks. */
+constexpr uint16_t MAD_CAPS_AUDIO =
+    MAD_CAP_AUDIO_SOURCE | MAD_CAP_AUDIO_SINK | MAD_CAP_MIXER;
 
 /**
  * Bits of INT_FLAGS and INT_ENABLE.

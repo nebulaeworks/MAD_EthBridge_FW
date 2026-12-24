@@ -164,6 +164,7 @@ void mad_peers_poll(mad_bridge *bridge, mad_instant now) {
         if (mad_instant_reached(
                 mad_instant_after(peer->last_heard, PEER_TIMEOUT), now)) {
             peer->present = false;
+            peer->is_compared = false;
             peer->message.follows = none;
         }
     }
@@ -189,6 +190,25 @@ mad_instant mad_peers_next_poll(const mad_bridge *bridge) {
  */
 bool mad_peer_counts(const mad_peer *peer) {
     return peer->present && peer->version == MAD_PROTOCOL_VERSION;
+}
+
+/**
+ *
+ */
+bool mad_peer_is_foreign(const mad_peer *peer) {
+    return peer->present && peer->version != MAD_PROTOCOL_VERSION;
+}
+
+/**
+ * @internal
+ * When two systems meet, the coordinator that is about to stop must not add
+ * the other one's cards to its state. If that is chosen, it would then seem
+ * to suit the other system.
+ */
+bool mad_peer_is_elsewhere(const mad_bridge *bridge, const mad_peer *peer) {
+    const mad_bridge_id follows = peer->message.follows;
+    return !mad_bridge_id_is_none(follows) &&
+           !mad_same_bridge(follows, bridge->config.id);
 }
 
 /**

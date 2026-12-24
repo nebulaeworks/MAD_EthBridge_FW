@@ -1,8 +1,10 @@
 /**
  * @file
  * @test
- * The value types and the random source.
+ * The value types, sample rates and the random source.
  */
+
+#include <cstdint>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -35,6 +37,50 @@ TEST_CASE("Bridge IDs are ordered from their first byte") {
                 REQUIRE(mad_bridge_id_compare(low, low) == 0);
                 REQUIRE(mad_bridge_id_is_none({}));
                 REQUIRE_FALSE(mad_bridge_id_is_none(low));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Sets of sample rates from both families}
+ * @WHEN{They are asked for a rate, or for the highest one}
+ * @THEN{The order of the bits does not matter, and unknown rates are in none
+ * of them}
+ * @END_SCENARIO
+ */
+TEST_CASE("Sets of sample rates know what is in them") {
+    GIVEN("sets of sample rates from both families") {
+        constexpr std::uint16_t low = MAD_RATE_44100 | MAD_RATE_48000;
+        constexpr std::uint16_t high = MAD_RATE_352800 | MAD_RATE_96000;
+
+        WHEN("they are asked for a rate") {
+            THEN("only those in the set are found") {
+                REQUIRE(mad_rates_include(low, 441));
+                REQUIRE(mad_rates_include(low, 480));
+                REQUIRE_FALSE(mad_rates_include(low, 960));
+                REQUIRE_FALSE(mad_rates_include(0xFFFF, 0));
+                REQUIRE_FALSE(mad_rates_include(0xFFFF, 500));
+            }
+        }
+
+        WHEN("they are asked for the highest one") {
+            THEN("it is the highest in Hz, not the highest bit") {
+                REQUIRE(mad_rates_highest(low) == 480);
+                REQUIRE(mad_rates_highest(high) == 3528);
+                REQUIRE(mad_rates_highest(0) == 0);
+                REQUIRE(mad_rates_highest(0xFF00) == 0);
+            }
+        }
+
+        WHEN("a rate is compared with the base rate of its family") {
+            THEN("it is 1, 2, 4 or 8 times as high") {
+                REQUIRE(mad_rate_multiple(441) == 1);
+                REQUIRE(mad_rate_multiple(882) == 2);
+                REQUIRE(mad_rate_multiple(1920) == 4);
+                REQUIRE(mad_rate_multiple(3840) == 8);
+                REQUIRE(mad_rate_multiple(500) == 0);
             }
         }
     }

@@ -58,7 +58,7 @@ void mad_put_version(uint8_t *at, const mad_state_version *version) {
     mad_put_u32(at, version->generation);
     mad_put_u32(at + 4, version->change);
     mad_put_id(at + 8, version->coordinator);
-    mad_put_u16(at + 14, 0);
+    mad_put_u16(at + 14, version->session);
 }
 
 /**
@@ -69,6 +69,7 @@ mad_state_version mad_get_version(const uint8_t *at) {
     version.generation = mad_get_u32(at);
     version.change = mad_get_u32(at + 4);
     version.coordinator = mad_get_id(at + 8);
+    version.session = mad_get_u16(at + 14);
     return version;
 }
 
@@ -116,4 +117,34 @@ void mad_get_declared(const uint8_t *at, mad_card_identity *card,
     abilities->hot_plug = (at[22] & FEATURE_HOT_PLUG) != 0;
     abilities->aux_power = (at[22] & FEATURE_AUX_POWER) != 0;
     abilities->capacity = at[23];
+}
+
+/**
+ *
+ */
+void mad_put_settings(uint8_t *at, const mad_card_settings *settings) {
+    mad_put_u16(at, settings->enable);
+    mad_put_u16(at + 2, settings->mute);
+    mad_put_u16(at + 4, settings->input_enable);
+    mad_put_u16(at + 6, settings->gain_left);
+    mad_put_u16(at + 8, settings->gain_right);
+    for (size_t i = 0; i < MAD_MIXER_INPUTS; ++i) {
+        mad_put_u16(at + 10 + 2 * i, settings->input_gain[i]);
+        mad_put_u16(at + 40 + 2 * i, settings->input_pan[i]);
+    }
+}
+
+/**
+ *
+ */
+void mad_get_settings(const uint8_t *at, mad_card_settings *settings) {
+    settings->enable = mad_get_u16(at);
+    settings->mute = mad_get_u16(at + 2);
+    settings->input_enable = mad_get_u16(at + 4);
+    settings->gain_left = mad_get_u16(at + 6);
+    settings->gain_right = mad_get_u16(at + 8);
+    for (size_t i = 0; i < MAD_MIXER_INPUTS; ++i) {
+        settings->input_gain[i] = mad_get_u16(at + 10 + 2 * i);
+        settings->input_pan[i] = mad_get_u16(at + 40 + 2 * i);
+    }
 }

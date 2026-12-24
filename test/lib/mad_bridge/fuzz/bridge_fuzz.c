@@ -89,6 +89,9 @@ enum event {
     /** Messages arrive from bridges that are heard this once. */
     EVENT_STRANGERS,
 
+    /** A proper command arrives for a bridge's card. */
+    EVENT_COMMAND,
+
     /** The last frame that the other bridge sent arrives, damaged. */
     EVENT_DAMAGED,
 
@@ -220,6 +223,11 @@ static void check_readable(const uint8_t *bytes, size_t size) {
     } else if (header.message == MAD_MESSAGE_COORDINATOR) {
         mad_coordinator_message message;
         require(mad_read_coordinator_message(body, header.length, &message));
+    } else if (header.message == MAD_MESSAGE_COMMAND) {
+        mad_command command;
+        require(header.type == MAD_FRAME_REPLY
+                    ? header.length == 0
+                    : mad_read_command(body, header.length, &command));
     } else if (header.length > 0) {
         mad_state_part part;
         require(mad_read_state_part(body, header.length, &part));
@@ -291,9 +299,10 @@ static void check_state_survives(const mad_bridge *bridge) {
     require(other != nullptr);
     const mad_state_envelope envelope = {.from = bridge->config.id};
     bool complete = false;
-    for (uint8_t i = 0; i < mad_state_part_count(held); ++i) {
+    for (uint8_t i = 0; i < mad_state_part_count(held, nullptr); ++i) {
         uint8_t bytes[MAD_CONTROL_FRAME_MAX];
-        const size_t size = mad_write_state_frame(held, i, &envelope, bytes);
+        const size_t size =
+            mad_write_state_frame(held, nullptr, i, &envelope, bytes);
         const size_t headers =
             MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE;
         mad_state_part part;
@@ -400,6 +409,7 @@ static void run(fuzz_network *network, size_t at) {
             break;
         case MAD_ACTION_CARD_POWER:
         case MAD_ACTION_CARD_RESET:
+        case MAD_ACTION_CARD_CLOCKS:
             break;
         }
     }
@@ -517,20 +527,26 @@ static uint8_t *put_headers(uint8_t *frame, const made_up_header *header) {
 static void deliver_message(fuzz_network *network, size_t to) {
     fuzz_input *input = &network->input;
     const mad_bridge *other = network->bridges[(to + 1) % BRIDGES];
-    const mad_state_request *request =
-        &network->bridges[to]->coordination.request;
+    const mad_coordination *coordination = &network->bridges[to]->coordination;
     const uint8_t from = take(input);
     const uint8_t kind = take(input);
+    const uint8_t message =
+        (uint8_t)(MAD_MESSAGE_BRIDGE + ((kind >> 2U) & 0x07U));
     made_up_header header = {
         // Usually from the other bridge, as the rest is mostly ignored.
         .from = (from & 0x03U) != 0 ? other->config.id.bytes[5]
                                     : (uint8_t)(from >> 2U),
         .version = (kind & 0x80U) != 0 ? take(input) : MAD_PROTOCOL_VERSION,
         .type = (uint8_t)(MAD_FRAME_AUDIO + (kind & 0x03U)),
-        .message = (uint8_t)(MAD_MESSAGE_BRIDGE + ((kind >> 2U) & 0x03U)),
+        .message = message,
         .result = (kind & 0x40U) != 0 ? take(input) : MAD_RESULT_SUCCESS,
         // Replies are only taken if they match what was asked.
-        .request_id = (kind & 0x20U) != 0 ? take_u16(input) : request->id};
+        .request_id = message == MAD_MESSAGE_COMMAND
+                          ? coordination->command.id
+                          : coordination->request.id};
+    if ((kind & 0x20U) != 0) {
+        header.request_id = take_u16(input);
+    }
 
     const size_t headers = MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE;
     header.length = take_u16(input) % (FRAME_MAX - headers + 1);
@@ -667,6 +683,33 @@ static void deliver_strangers(fuzz_network *network, size_t to) {
 }
 
 /**
+ * Delivers a proper command for the bridge's own card, from the other bridge.
+ *
+ * @param network The network.
+ * @param to Which bridge receives it.
+ */
+static void deliver_command(fuzz_network *network, size_t to) {
+    fuzz_input *input = &network->input;
+    const mad_bridge *bridge = network->bridges[to];
+    const mad_bridge *other = network->bridges[(to + 1) % BRIDGES];
+    const mad_state_card *entry =
+        mad_state_find_card(mad_store_held(&bridge->store), bridge->config.id);
+    const uint8_t how = take(input);
+    mad_command command = {
+        .target = {entry != nullptr ? entry->handle.value : take_u16(input)},
+        .address = take(input),
+        .opcode = (how & 0x10U) != 0 ? MAD_OPCODE_READ : MAD_OPCODE_WRITE,
+        .count = (uint8_t)(1 + (how & 0x0FU))};
+    for (size_t i = 0; i < command.count; ++i) {
+        command.values[i] = take_u16(input);
+    }
+    uint8_t frame[MAD_CONTROL_FRAME_MAX];
+    const size_t size = mad_write_command_frame(
+        &command, other->config.id, bridge->config.id, take_u16(input), frame);
+    deliver(network, to, frame, size);
+}
+
+/**
  * Delivers the last frame that the other bridge sent, after damaging it.
  *
  * @param network The network.
@@ -780,6 +823,9 @@ static void happen(fuzz_network *network) {
         break;
     case EVENT_STRANGERS:
         deliver_strangers(network, at);
+        break;
+    case EVENT_COMMAND:
+        deliver_command(network, at);
         break;
     case EVENT_DAMAGED:
         deliver_damaged(network, at);

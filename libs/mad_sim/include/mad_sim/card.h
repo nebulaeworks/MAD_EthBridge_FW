@@ -128,6 +128,24 @@ class Card {
     bool write(std::uint8_t address, std::span<const std::uint16_t> values);
 
     /**
+     * Looks at a register from the outside, whether or not the card answers.
+     *
+     * @param address Its address.
+     * @return Its value.
+     */
+    [[nodiscard]] std::uint16_t look_at(std::uint8_t address) const {
+        return reg(address);
+    }
+
+    /**
+     * Whether the card would be heard if it had audio: it is READY, enabled
+     * and not muted in any way, and is locked to its clocks if it needs them.
+     *
+     * @return Whether it would.
+     */
+    [[nodiscard]] bool is_heard() const;
+
+    /**
      * Whether the card holds INT_N low.
      *
      * @return Whether INT_N is low.

@@ -108,6 +108,17 @@ bool Card::write(std::uint8_t address, std::span<const std::uint16_t> values) {
 /**
  *
  */
+bool Card::is_heard() const {
+    const bool audio = (config_.caps & audio_caps) != 0;
+    const std::uint16_t needed =
+        audio ? MAD_STATUS_READY | MAD_STATUS_CLOCK_LOCK : MAD_STATUS_READY;
+    return (reg(MAD_REG_STATUS) & needed) == needed &&
+           reg(MAD_REG_CONTROL) == MAD_CONTROL_ENABLE && reg(MAD_REG_MUTE) == 0;
+}
+
+/**
+ *
+ */
 bool Card::interrupting() const {
     return answering_ &&
            (reg(MAD_REG_INT_FLAGS) & reg(MAD_REG_INT_ENABLE)) != 0;

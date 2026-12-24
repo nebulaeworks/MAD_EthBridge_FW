@@ -198,6 +198,27 @@ static mad_place place_newcomer(const mad_bridge_message *message,
 }
 
 /**
+ * Finds a place for a bridge that speaks another version. Its card takes up an
+ * entry, so that it can be given a fault, but the bridge does not count.
+ *
+ * @param sender What the bridge says about itself.
+ * @param state The state.
+ * @param size The size of the system.
+ * @return The place.
+ */
+static mad_place place_foreigner(const mad_sender *sender,
+                                 const mad_state *state, system_size *size) {
+    if (sender->has_card && mad_state_find_card(state, sender->id) == nullptr) {
+        if (!mad_capacity_allows(size->capacity, 0, size->cards + 1,
+                                 size->routes)) {
+            return MAD_PLACE_LEFT_OUT;
+        }
+        ++size->cards;
+    }
+    return MAD_PLACE_TOO_SMALL;
+}
+
+/**
  *
  */
 bool mad_card_is_known(const mad_bridge_message *message) {
@@ -232,6 +253,13 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state) {
             peer->place = place_newcomer(&peer->message, state, &size);
         }
     }
+    for (size_t i = 0; i < bridge->peer_count; ++i) {
+        mad_peer *peer = &bridge->peers[i];
+        if (mad_peer_is_foreign(peer)) {
+            peer->place = place_foreigner(&peer->message.sender, state, &size);
+        }
+    }
+    bridge->coordination.coordinator.capacity = size.capacity;
 }
 
 /**

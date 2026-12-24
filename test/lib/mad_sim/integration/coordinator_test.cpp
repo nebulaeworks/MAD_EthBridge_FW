@@ -16,7 +16,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "mad_bridge/routes.h"
 #include "mad_sim/mad_sim.h"
+
+#include "system.h"
 
 using namespace std::chrono_literals;
 
@@ -30,137 +33,9 @@ namespace mad::sim::test::integration {
 
 namespace {
 
-/** The first card's ID. The others follow it. */
-constexpr std::uint16_t first_card = 0x0101;
-
-/**
- * Some bridges on one switch, each with a card, their cables unplugged.
- */
-struct System {
-    /** The simulated system. */
-    Simulation simulation;
-
-    /** The switch. */
-    Switch &network;
-
-    /** The bridges, in order of bridge ID. */
-    std::vector<Node *> nodes;
-
-    /**
-     * Adds the bridges and their cards.
-     *
-     * @param seed Decides everything that is left to chance.
-     * @param count How many bridges.
-     * @param link How their cables behave.
-     */
-    System(std::uint64_t seed, std::uint16_t count, LinkConfig link = {})
-        : simulation(seed), network(simulation.add_switch()) {
-        for (std::uint16_t i = 0; i < count; ++i) {
-            add(static_cast<std::uint16_t>(10 * (i + 1)), network, link);
-        }
-    }
-
-    /**
-     * Adds one bridge with a card.
-     *
-     * @param number Its number, which decides its bridge ID.
-     * @param where The switch it is cabled to.
-     * @param link How its cable behaves.
-     * @param capacity Its CAPACITY.
-     * @return The bridge.
-     */
-    Node &add(std::uint16_t number, Switch &where, LinkConfig link = {},
-              std::uint8_t capacity = 4) {
-        NodeConfig config{.id = numbered_bridge_id(number), .link = link};
-        config.abilities.capacity = capacity;
-        Node &node = simulation.add_bridge(config, where);
-        node.insert_card(
-            {.id = static_cast<std::uint16_t>(first_card + nodes.size())});
-        nodes.push_back(&node);
-        return node;
-    }
-
-    /** Plugs in every cable. */
-    void plug_in() {
-        for (Node *node : nodes) {
-            node->plug_in();
-        }
-    }
-
-    /** Pulls out every cable. */
-    void unplug() {
-        for (Node *node : nodes) {
-            node->unplug();
-        }
-    }
-
-    /**
-     * Lets time pass until something is so.
-     *
-     * @param condition What to wait for.
-     * @param limit The longest to wait.
-     * @return How long it took, or a time beyond the limit if it never
-     * happened.
-     */
-    Duration wait_until(const std::function<bool()> &condition,
-                        Duration limit) {
-        constexpr Duration step = 1ms;
-        Duration waited{};
-        while (!condition() && waited <= limit) {
-            simulation.run_for(step);
-            waited += step;
-        }
-        return waited;
-    }
-
-    /**
-     * Lets time pass until some bridges have started up together as one
-     * system.
-     *
-     * @param group The bridges.
-     * @param limit The longest to wait.
-     * @return Whether they have.
-     */
-    bool starts_up(std::span<Node *const> group, Duration limit = 10s) {
-        return wait_until(
-                   [&] {
-                       return is_one_system(group) &&
-                              (group.front()->state().host_status &
-                               MAD_HOST_STARTUP_COMPLETE) != 0;
-                   },
-                   limit) <= limit;
-    }
-
-    /**
-     * Lets time pass until some bridges have been one system for a second,
-     * without a change.
-     *
-     * @param group The bridges.
-     * @param limit The longest to wait.
-     * @return Whether they have.
-     */
-    bool settles(std::span<Node *const> group, Duration limit = 10s) {
-        const Time end = simulation.now() + limit;
-        while (simulation.now() < end) {
-            if (!is_one_system(group)) {
-                simulation.run_for(10ms);
-                continue;
-            }
-            const mad_state_version before = group.front()->state().version;
-            simulation.run_for(1s);
-            if (is_one_system(group) &&
-                mad_state_version_equal(before,
-                                        group.front()->state().version)) {
-                return true;
-            }
-        }
-        return false;
-    }
-};
-
 /**
  * A coordinator that follows a script instead of running the library. It
- * hands out a state with routes, which nothing else can make yet, and
+ * hands out a state with routes that the default setup would not make, and
  * leaves the real bridges to carry it on.
  */
 class ScriptedCoordinator {
@@ -195,10 +70,11 @@ class ScriptedCoordinator {
                                                        .align_group = 0,
                                                        .source = {handle(0)},
                                                        .delay_request_us = 0,
-                                                       .delay = 24,
-                                                       .refused = false};
+                                                       .delay = 0,
+                                                       .refused = true};
             }
         }
+        mad_routes_plan(&state_);
     }
 
     /**
@@ -226,11 +102,11 @@ class ScriptedCoordinator {
             system_.network.send(port_, frame);
 
             const mad_state_envelope envelope{id_, {}, 0};
-            for (std::uint8_t part = 0; part < mad_state_part_count(&state_);
-                 ++part) {
+            for (std::uint8_t part = 0;
+                 part < mad_state_part_count(&state_, nullptr); ++part) {
                 frame.resize(MAD_CONTROL_FRAME_MAX);
-                frame.resize(mad_write_state_frame(&state_, part, &envelope,
-                                                   frame.data()));
+                frame.resize(mad_write_state_frame(&state_, nullptr, part,
+                                                   &envelope, frame.data()));
                 system_.network.send(port_, frame);
             }
             system_.simulation.run_for(250ms);
@@ -661,6 +537,261 @@ TEST_CASE("A setup that a user chose is brought back") {
 
 /**
  * @START_SCENARIO
+ * @GIVEN{A system of three bridges, with many different seeds}
+ * @WHEN{One is unplugged, the others restart with nothing, and it returns}
+ * @THEN{All hold the same state, even if the old and the new one have the same
+ * numbers}
+ * @END_SCENARIO
+ *
+ * @internal
+ * The coordinator counts from 1 again, so its new state can get the generation
+ * and change number of the one that the unplugged bridge still holds.
+ */
+TEST_CASE("A state from before a restart does not pass for the new one") {
+    GIVEN("systems in which one bridge missed the restart of the others") {
+        int same_numbers = 0;
+        for (std::uint64_t seed = 0; seed < 30; ++seed) {
+            CAPTURE(seed);
+            System system(seed, 3);
+            // Without a card, its return is no reason to change the state.
+            Node *kept = system.nodes[2];
+            kept->remove_card();
+            system.plug_in();
+            REQUIRE(system.settles(system.nodes));
+
+            const std::span others = std::span(system.nodes).first(2);
+            kept->unplug();
+            for (Node *node : others) {
+                node->power_off();
+            }
+            others[1]->insert_card({.id = 0x0999});
+            for (Node *node : others) {
+                node->power_on(100ms);
+            }
+            REQUIRE(system.starts_up(others, 20s));
+            system.simulation.run_for(1s);
+            const mad_state_version before = kept->state().version;
+            const mad_state_version now = others[0]->state().version;
+            same_numbers +=
+                static_cast<int>(before.generation == now.generation &&
+                                 before.change == now.change &&
+                                 mad_bridge_id_compare(before.coordinator,
+                                                       now.coordinator) == 0);
+
+            kept->plug_in();
+            REQUIRE(system.settles(system.nodes));
+            REQUIRE(is_one_system(system.nodes));
+        }
+        CAPTURE(same_numbers);
+        REQUIRE(same_numbers > 0);
+
+        WHEN("that bridge has returned to each") {
+            THEN("all of them hold the same state") {
+                SUCCEED("checked for every seed above");
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Three bridges with a chosen setup, in which the cards have volumes of
+ * their own and one is disabled, with different seeds}
+ * @WHEN{One is unplugged, the others restart with nothing, and it returns}
+ * @THEN{Every card has its settings back, except for a volume that has been
+ * changed since}
+ * @END_SCENARIO
+ */
+TEST_CASE("The settings of a chosen setup are brought back") {
+    GIVEN("systems whose settings only survive in an unplugged bridge") {
+        constexpr std::uint16_t new_gain = 0x0777;
+        const auto gain_of = [](const Node &node) {
+            return node.card()->look_at(MAD_REG_GAIN_L);
+        };
+        const auto control_of = [](const Node &node) {
+            return node.card()->look_at(MAD_REG_CONTROL);
+        };
+        for (std::uint64_t seed = 0; seed < 6; ++seed) {
+            CAPTURE(seed);
+            System system(seed, 3);
+            system.simulation.run_for(1s);
+            ScriptedCoordinator script(system, true);
+            system.plug_in();
+            script.run();
+            REQUIRE(system.settles(system.nodes));
+
+            Node *kept = system.nodes[seed % 3];
+            std::vector<Node *> others = system.nodes;
+            std::erase(others, kept);
+            // The card that stays disabled is one that the default setup
+            // enables.
+            for (std::size_t i = 0; i < 3; ++i) {
+                Node &node = *system.nodes[i];
+                node.change_setting(MAD_REG_GAIN_L,
+                                    static_cast<std::uint16_t>(0x100 + i));
+                node.change_setting(MAD_REG_CONTROL, &node == others[0]
+                                                         ? 0
+                                                         : MAD_CONTROL_ENABLE);
+            }
+            system.simulation.run_for(2s);
+            kept->unplug();
+            system.simulation.run_for(5s);
+            for (Node *node : others) {
+                node->power_off();
+                node->power_on(100ms);
+            }
+            REQUIRE(system.starts_up(others, 20s));
+            system.simulation.run_for(1s);
+            REQUIRE((control_of(*others[0]) & MAD_CONTROL_ENABLE) != 0);
+            REQUIRE(gain_of(*others[0]) == 0x7FFF);
+            const bool is_changed = seed >= 3;
+            if (is_changed) {
+                others[1]->change_setting(MAD_REG_GAIN_L, new_gain);
+                system.simulation.run_for(1100ms);
+            }
+
+            kept->plug_in();
+            REQUIRE(system.settles(system.nodes));
+            system.simulation.run_for(1s);
+            for (std::size_t i = 0; i < 3; ++i) {
+                CAPTURE(i);
+                const Node &node = *system.nodes[i];
+                const bool keeps_new = is_changed && &node == others[1];
+                REQUIRE(gain_of(node) == (keeps_new ? new_gain : 0x100 + i));
+                REQUIRE(((control_of(node) & MAD_CONTROL_ENABLE) != 0) ==
+                        (&node != others[0]));
+            }
+        }
+
+        WHEN("that bridge has returned to each") {
+            THEN("every card has its settings back (key test 18)") {
+                SUCCEED("checked for every seed above");
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A system with a chosen setup, split in two, with many different
+ * seeds}
+ * @WHEN{The smaller half restarts with nothing, and a cable joins them again}
+ * @THEN{Every card of the smaller half has its settings back}
+ * @END_SCENARIO
+ *
+ * @internal
+ * Both halves have a coordinator, and either may hear of the other's state
+ * first. The one that stops must not leave its cards without their settings.
+ */
+TEST_CASE("Settings are brought back when two systems meet") {
+    GIVEN("systems of which the smaller half has restarted") {
+        for (std::uint64_t seed = 0; seed < 30; ++seed) {
+            CAPTURE(seed);
+            System system(seed, 3);
+            Switch &other = system.simulation.add_switch();
+            system.add(5, other);
+            system.add(35, other);
+            Trunk between(system.network, other);
+            between.plug_in();
+            system.simulation.run_for(1s);
+            ScriptedCoordinator script(system, true);
+            system.plug_in();
+            script.run();
+            REQUIRE(system.settles(system.nodes));
+            for (Node *node : system.nodes) {
+                node->change_setting(MAD_REG_GAIN_L, 0x0123);
+            }
+            system.simulation.run_for(2s);
+
+            between.unplug();
+            const std::span restarted = std::span(system.nodes).subspan(3);
+            for (Node *node : restarted) {
+                node->power_off();
+                node->power_on(100ms);
+            }
+            REQUIRE(system.starts_up(restarted, 20s));
+            system.simulation.run_for(1s);
+            for (const Node *node : restarted) {
+                REQUIRE(node->card()->look_at(MAD_REG_GAIN_L) == 0x7FFF);
+                REQUIRE(node->card()->look_at(MAD_REG_CONTROL) != 0);
+            }
+
+            between.plug_in();
+            REQUIRE(system.settles(system.nodes));
+            system.simulation.run_for(1s);
+            REQUIRE(script.survives_in(*restarted.front()));
+            for (const Node *node : system.nodes) {
+                REQUIRE(node->card()->look_at(MAD_REG_GAIN_L) == 0x0123);
+                REQUIRE((node->card()->look_at(MAD_REG_CONTROL) &
+                         MAD_CONTROL_ENABLE) == 0);
+            }
+        }
+
+        WHEN("each has been joined again") {
+            THEN("every card has its settings back") {
+                SUCCEED("checked for every seed above");
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Three bridges that work together}
+ * @WHEN{A bridge that speaks another version joins them}
+ * @THEN{Its card is reported, and nothing else is disturbed}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge of another version is only reported") {
+    GIVEN("a source and two sinks that work together") {
+        System system(1, 3);
+        for (std::size_t i = 0; i < 3; ++i) {
+            system.nodes[i]->insert_card(
+                {.id = static_cast<std::uint16_t>(first_card + i),
+                 .caps = i == 0 ? MAD_CAP_AUDIO_SOURCE : MAD_CAP_AUDIO_SINK});
+        }
+        system.plug_in();
+        REQUIRE(system.starts_up(system.nodes));
+        REQUIRE(system.settles(system.nodes));
+        const mad_state before = system.nodes[0]->state();
+        REQUIRE(before.route_count > 0);
+
+        WHEN("a bridge that speaks a newer version joins them") {
+            const mad_bridge_id id = numbered_bridge_id(5);
+            const PortId port =
+                system.network.add_port([](const Frame & /*frame*/) {});
+            system.network.set_plugged_in(port, true);
+            mad_bridge_message message{};
+            message.sender = {id, true, false, false, false};
+            Frame frame(MAD_BRIDGE_FRAME_SIZE);
+            mad_write_bridge_frame(&message, frame.data());
+            frame[14] = MAD_PROTOCOL_VERSION + 1;
+            bool is_heard = true;
+            for (int i = 0; i < 5; ++i) {
+                system.network.send(port, frame);
+                system.simulation.run_for(1s);
+                is_heard &=
+                    std::ranges::all_of(system.nodes, [](const Node *node) {
+                        return node->card()->is_heard();
+                    });
+            }
+
+            THEN("its card is listed with reason 4 (key test 11)") {
+                REQUIRE(is_one_system(system.nodes));
+                REQUIRE(is_heard);
+                const mad_state &after = system.nodes[0]->state();
+                const mad_state_card *entry = mad_state_find_card(&after, id);
+                REQUIRE(entry != nullptr);
+                REQUIRE(entry->faults == 1U << MAD_FAULT_VERSION);
+                REQUIRE(after.version.generation == before.version.generation);
+                REQUIRE(after.route_count == before.route_count);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
  * @GIVEN{A small system that a user has set up, and a larger one that nobody
  * has touched}
  * @WHEN{A cable joins them}
@@ -698,6 +829,7 @@ TEST_CASE("A setup does not silence another system") {
                 REQUIRE(after.route_count == 0);
                 REQUIRE_FALSE(after.is_chosen);
                 for (const Node *node : large_nodes) {
+                    REQUIRE(node->card()->is_heard());
                     const mad_bridge_id id = node->bridge().config.id;
                     REQUIRE(
                         mad_state_card_equal(mad_state_find_card(&before, id),

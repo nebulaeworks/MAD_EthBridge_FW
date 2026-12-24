@@ -2,6 +2,7 @@
 
 #include "internal.h"
 #include "mad_bridge/registers.h"
+#include "mad_bridge/routes.h"
 #include "time_units.h"
 
 /** How often the coordinator announces itself. */
@@ -42,7 +43,7 @@ static constexpr uint16_t FIRST_RATE = 480;
 
 /**
  * Whether a bridge that this one coordinates holds a state that would pass
- * for a newer one than its own. That happens if this bridge has restarted
+ * for its own, or for a newer one. That happens if this bridge has restarted
  * and lost count.
  *
  * @param bridge The bridge.
@@ -57,8 +58,7 @@ static bool is_outranked(const mad_bridge *bridge, mad_state_version own) {
         if (mad_peer_counts(peer) &&
             mad_same_bridge(peer->message.follows, bridge->config.id) &&
             (mad_state_version_newer(held, own) ||
-             (same_generation &&
-              !mad_same_bridge(held.coordinator, own.coordinator)))) {
+             (same_generation && !mad_same_origin(held, own)))) {
             return true;
         }
     }
@@ -188,10 +188,11 @@ static bool mark_absent(mad_state_card *entry) {
  * @param state The state.
  * @param message What the bridge says.
  * @param place The bridge's place in the system.
+ * @param is_newcomer Set if the card has not been in the system before.
  * @return Whether anything changed.
  */
 static bool update_card(mad_state *state, const mad_bridge_message *message,
-                        mad_place place) {
+                        mad_place place, bool *is_newcomer) {
     mad_state_card *entry = find_entry(state, message->sender.id);
     if (!message->sender.has_card) {
         return entry != nullptr && mark_absent(entry);
@@ -209,11 +210,12 @@ static bool update_card(mad_state *state, const mad_bridge_message *message,
 
     mad_state_card updated = *entry;
     if (identified) {
-        if (entry->card.contract != 0 && entry->card.id != message->card.id) {
-            // A different card has taken this one's place.
+        if (entry->card.contract == 0 || entry->card.id != message->card.id) {
+            // If there was a card before, a different one has taken its place.
             drop_routes(state, entry->handle);
             updated.size_request = 0;
             updated.size_in_use = 0;
+            *is_newcomer = true;
         }
         updated.card = message->card;
     }
@@ -247,25 +249,6 @@ static bool show_full(mad_state *state, bool left_out) {
 }
 
 /**
- * Whether a peer follows a different coordinator, so that its card is part of
- * another system.
- *
- * @internal
- * When two systems meet, the coordinator that is about to stop must not add
- * the other one's cards to its state. If that is chosen, it would then seem
- * to suit the other system.
- *
- * @param bridge The coordinator.
- * @param peer The peer.
- * @return Whether it does.
- */
-static bool is_elsewhere(const mad_bridge *bridge, const mad_peer *peer) {
-    const mad_bridge_id follows = peer->message.follows;
-    return !mad_bridge_id_is_none(follows) &&
-           !mad_same_bridge(follows, bridge->config.id);
-}
-
-/**
  * Brings the whole card list up to date.
  *
  * @param bridge The coordinator.
@@ -276,15 +259,19 @@ static bool is_elsewhere(const mad_bridge *bridge, const mad_peer *peer) {
 static bool update_cards(mad_bridge *bridge, mad_instant now,
                          mad_state *state) {
     mad_capacity_assign_places(bridge, state);
-    const mad_place own_place = bridge->coordination.coordinator.own_place;
+    mad_coordinator *coordinator = &bridge->coordination.coordinator;
+    const mad_place own_place = coordinator->own_place;
     const mad_bridge_message own = mad_bridge_describe(bridge);
-    bool changed = update_card(state, &own, own_place);
+    bool changed =
+        update_card(state, &own, own_place, &coordinator->own_is_newcomer);
     bool left_out = own_place == MAD_PLACE_LEFT_OUT;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
-        if (mad_peer_counts(peer) && peer->described &&
-            !is_elsewhere(bridge, peer)) {
-            changed |= update_card(state, &peer->message, peer->place);
+        mad_peer *peer = &bridge->peers[i];
+        const bool is_ours = mad_peer_counts(peer) && peer->described &&
+                             !mad_peer_is_elsewhere(bridge, peer);
+        if (is_ours || mad_peer_is_foreign(peer)) {
+            changed |= update_card(state, &peer->message, peer->place,
+                                   &peer->is_newcomer);
             left_out |= peer->message.sender.has_card &&
                         peer->place == MAD_PLACE_LEFT_OUT;
         }
@@ -292,9 +279,7 @@ static bool update_cards(mad_bridge *bridge, mad_instant now,
     changed |= show_full(state, left_out);
 
     if (!mad_instant_reached(
-            mad_instant_after(bridge->coordination.coordinator.since,
-                              ABSENCE_LIMIT),
-            now)) {
+            mad_instant_after(coordinator->since, ABSENCE_LIMIT), now)) {
         return changed;
     }
     for (size_t i = 0; i < state->card_count; ++i) {
@@ -381,6 +366,7 @@ static void publish(mad_bridge *bridge, mad_instant now, mad_state *state) {
         state->version.generation = coordination->highest_generation;
         state->version.change = 1;
         state->version.coordinator = bridge->config.id;
+        state->version.session = coordination->session;
         coordinator->new_generation = false;
     } else {
         ++state->version.change;
@@ -402,16 +388,31 @@ static void publish(mad_bridge *bridge, mad_instant now, mad_state *state) {
 }
 
 /**
+ * Forgets which cards are new, because that was about another state.
+ *
+ * @param bridge The coordinator.
+ */
+static void forget_newcomers(mad_bridge *bridge) {
+    bridge->coordination.coordinator.own_is_newcomer = false;
+    for (size_t i = 0; i < bridge->peer_count; ++i) {
+        bridge->peers[i].is_newcomer = false;
+    }
+}
+
+/**
  *
  */
 void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
     const mad_state_version none = {};
     mad_exchange_cancel(bridge);
+    mad_commands_cancel(bridge);
     bridge->coordination.follows = bridge->config.id;
     bridge->coordination.unfit = none;
+    mad_memory_begin_to_follow(bridge);
 
     mad_coordinator *coordinator = &bridge->coordination.coordinator;
     memset(coordinator, 0, sizeof *coordinator);
+    forget_newcomers(bridge);
     coordinator->since = now;
     coordinator->adopting = true;
     coordinator->new_generation = true;
@@ -425,6 +426,7 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
 void mad_coordinator_stop(mad_bridge *bridge) {
     const mad_bridge_id none = {};
     mad_exchange_cancel(bridge);
+    mad_commands_cancel(bridge);
     bridge->coordination.follows = none;
     bridge->coordination.coordinator.rounds = 0;
 }
@@ -475,6 +477,7 @@ void mad_coordinator_adopted(mad_bridge *bridge, mad_instant now,
         // Bridges that only this state lists may not have been heard yet.
         coordinator->since = now;
         coordinator->new_generation = true;
+        forget_newcomers(bridge);
         return;
     }
     mad_peer *peer = mad_peers_find(bridge, target);
@@ -519,16 +522,25 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
         state->defaults_apply = true;
         state->is_new = true;
     }
-    bool changed = update_cards(bridge, now, state);
-    if ((state->host_status & MAD_HOST_STARTUP_COMPLETE) == 0 &&
-        startup_is_over(bridge, now, state)) {
+    bool changed =
+        update_cards(bridge, now, state) || coordinator->new_generation;
+    const bool is_startup =
+        (state->host_status & MAD_HOST_STARTUP_COMPLETE) == 0 &&
+        startup_is_over(bridge, now, state);
+    if (is_startup) {
         state->host_status |= MAD_HOST_STARTUP_COMPLETE;
         state->is_new = false;
         changed = true;
     }
-    if (changed || coordinator->new_generation) {
+    if (changed) {
+        mad_setup_add_routes(bridge, state);
+    }
+    changed |= mad_rate_review(bridge, now, state, is_startup);
+    if (changed) {
+        mad_routes_plan(state);
         publish(bridge, now, state);
     }
+    mad_setup_write_cards(bridge, now);
 }
 
 /**
@@ -561,10 +573,10 @@ bool mad_coordinator_send(mad_bridge *bridge, mad_instant now,
     const mad_state *state = mad_store_held(&bridge->store);
     const mad_state_envelope envelope = {.from = bridge->config.id};
     action->kind = MAD_ACTION_SEND_FRAME;
-    action->frame_size = mad_write_state_frame(state, coordinator->part,
-                                               &envelope, action->frame);
+    action->frame_size = mad_write_state_frame(
+        state, nullptr, coordinator->part, &envelope, action->frame);
     coordinator->part_due = mad_instant_after(now, PART_INTERVAL);
-    if (++coordinator->part == mad_state_part_count(state)) {
+    if (++coordinator->part == mad_state_part_count(state, nullptr)) {
         --coordinator->rounds;
         coordinator->part = 0;
         coordinator->round_began =

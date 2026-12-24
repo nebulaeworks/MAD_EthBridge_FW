@@ -48,6 +48,7 @@ ready_card(std::uint16_t contract = MAD_VERSION_CODE(2, 0, 0)) {
     std::array<std::uint16_t, MAD_COMMON_REGISTERS> registers{};
     registers[MAD_REG_ID / 2] = 0x0042;
     registers[MAD_REG_STATUS / 2] = MAD_STATUS_READY;
+    registers[MAD_REG_CONTROL / 2] = MAD_CONTROL_MUTE;
     registers[MAD_REG_CONTRACT / 2] = contract;
     return registers;
 }
@@ -407,7 +408,8 @@ TEST_CASE("A card is powered and reset and then identified") {
                 REQUIRE(bench.card_actions.size() == 1);
                 REQUIRE(bench.card_actions[0].kind == MAD_ACTION_CARD_WRITE);
                 REQUIRE(bench.card_actions[0].address == MAD_REG_INT_FLAGS);
-                REQUIRE(bench.card_actions[0].value == MAD_INT_READY);
+                REQUIRE(bench.card_actions[0].count == 1);
+                REQUIRE(bench.card_actions[0].values[0] == MAD_INT_READY);
             }
 
             THEN("one read that fails is only tried again") {

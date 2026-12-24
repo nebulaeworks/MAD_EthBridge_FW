@@ -33,6 +33,9 @@ enum coordinator_offset {
     AT_FOLLOWERS = 24
 };
 
+/** Bytes in a COMMAND message, before the values. */
+static constexpr size_t COMMAND_SIZE = 16;
+
 /** Bits of the FLAGS field. */
 enum sender_flag {
     /** The bridge has a card. */
@@ -50,7 +53,9 @@ enum bridge_flag {
     /** The clock is synchronised. */
     BRIDGE_SYNCHRONISED = 1 << 0,
     /** The card's settings are lost. */
-    BRIDGE_SETTINGS_LOST = 1 << 1
+    BRIDGE_SETTINGS_LOST = 1 << 1,
+    /** The card's settings are untouched. */
+    BRIDGE_SETTINGS_UNTOUCHED = 1 << 2
 };
 
 /**
@@ -69,47 +74,12 @@ static void put_sender(uint8_t *at, const mad_sender *sender) {
 }
 
 /**
- * Writes the card settings.
- *
- * @param at Where to write them.
- * @param settings The settings.
- */
-static void put_settings(uint8_t *at, const mad_card_settings *settings) {
-    mad_put_u16(at, settings->enable);
-    mad_put_u16(at + 2, settings->mute);
-    mad_put_u16(at + 4, settings->input_enable);
-    mad_put_u16(at + 6, settings->gain_left);
-    mad_put_u16(at + 8, settings->gain_right);
-    for (size_t i = 0; i < MAD_MIXER_INPUTS; ++i) {
-        mad_put_u16(at + 10 + 2 * i, settings->input_gain[i]);
-        mad_put_u16(at + 40 + 2 * i, settings->input_pan[i]);
-    }
-}
-
-/**
- * Reads what put_settings() writes.
- *
- * @param at Where to read it.
- * @param settings Where to put the settings.
- */
-static void get_settings(const uint8_t *at, mad_card_settings *settings) {
-    settings->enable = mad_get_u16(at);
-    settings->mute = mad_get_u16(at + 2);
-    settings->input_enable = mad_get_u16(at + 4);
-    settings->gain_left = mad_get_u16(at + 6);
-    settings->gain_right = mad_get_u16(at + 8);
-    for (size_t i = 0; i < MAD_MIXER_INPUTS; ++i) {
-        settings->input_gain[i] = mad_get_u16(at + 10 + 2 * i);
-        settings->input_pan[i] = mad_get_u16(at + 40 + 2 * i);
-    }
-}
-
-/**
  *
  */
 bool mad_state_version_equal(mad_state_version a, mad_state_version b) {
     return a.generation == b.generation && a.change == b.change &&
-           mad_bridge_id_compare(a.coordinator, b.coordinator) == 0;
+           mad_bridge_id_compare(a.coordinator, b.coordinator) == 0 &&
+           a.session == b.session;
 }
 
 /**
@@ -209,12 +179,15 @@ bool mad_read_bridge_message(const uint8_t *body, size_t size,
     message->synchronised = (body[AT_BRIDGE_FLAGS] & BRIDGE_SYNCHRONISED) != 0;
     message->settings_lost =
         (body[AT_BRIDGE_FLAGS] & BRIDGE_SETTINGS_LOST) != 0;
+    message->settings_untouched =
+        !message->settings_lost &&
+        (body[AT_BRIDGE_FLAGS] & BRIDGE_SETTINGS_UNTOUCHED) != 0;
     message->held = mad_get_version(body + AT_HELD);
     mad_get_declared(body + AT_DECLARED, &message->card, &message->abilities);
     message->status = mad_get_u16(body + AT_STATUS);
     message->faults = mad_get_u16(body + AT_FAULTS);
     message->restarts = mad_get_u16(body + AT_RESTARTS);
-    get_settings(body + AT_SETTINGS, &message->settings);
+    mad_get_settings(body + AT_SETTINGS, &message->settings);
     return true;
 }
 
@@ -235,13 +208,15 @@ size_t mad_write_bridge_frame(const mad_bridge_message *message,
     mad_put_id(body + AT_FOLLOWS, message->follows);
     body[AT_BRIDGE_FLAGS] =
         (uint8_t)((message->synchronised ? BRIDGE_SYNCHRONISED : 0) |
-                  (message->settings_lost ? BRIDGE_SETTINGS_LOST : 0));
+                  (message->settings_lost ? BRIDGE_SETTINGS_LOST : 0) |
+                  (message->settings_untouched ? BRIDGE_SETTINGS_UNTOUCHED
+                                               : 0));
     mad_put_version(body + AT_HELD, &message->held);
     mad_put_declared(body + AT_DECLARED, &message->card, &message->abilities);
     mad_put_u16(body + AT_STATUS, message->status);
     mad_put_u16(body + AT_FAULTS, message->faults);
     mad_put_u16(body + AT_RESTARTS, message->restarts);
-    put_settings(body + AT_SETTINGS, &message->settings);
+    mad_put_settings(body + AT_SETTINGS, &message->settings);
     return MAD_BRIDGE_FRAME_SIZE;
 }
 
@@ -287,6 +262,82 @@ size_t mad_write_get_state_frame(mad_bridge_id from, mad_bridge_id to,
                                      .from = from,
                                      .type = MAD_FRAME_REQUEST,
                                      .message = MAD_MESSAGE_GET_STATE,
+                                     .request_id = request_id};
+    mad_put_frame_header(bytes, &header);
+    return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE;
+}
+
+/**
+ *
+ */
+bool mad_read_command(const uint8_t *body, size_t size, mad_command *command) {
+    if (size < COMMAND_SIZE) {
+        return false;
+    }
+    const uint8_t opcode = body[5];
+    const uint8_t count = body[6];
+    const size_t values = opcode == MAD_OPCODE_WRITE ? count : 0;
+    if (opcode > MAD_OPCODE_READ || count == 0 || count > MAD_VALUES_MAX ||
+        size != COMMAND_SIZE + 2 * values) {
+        return false;
+    }
+    memset(command, 0, sizeof *command);
+    command->controller.value = mad_get_u16(body);
+    command->target.value = mad_get_u16(body + 2);
+    command->address = body[4];
+    command->opcode = (mad_opcode)opcode;
+    command->count = count;
+    command->route_dest = mad_get_u16(body + 8);
+    command->route_input = mad_get_u16(body + 10);
+    command->route_source = mad_get_u16(body + 12);
+    for (size_t i = 0; i < values; ++i) {
+        command->values[i] = mad_get_u16(body + COMMAND_SIZE + 2 * i);
+    }
+    return true;
+}
+
+/**
+ *
+ */
+size_t mad_write_command_frame(const mad_command *command, mad_bridge_id from,
+                               mad_bridge_id to, uint16_t request_id,
+                               uint8_t *bytes) {
+    const size_t values =
+        command->opcode == MAD_OPCODE_WRITE ? command->count : 0;
+    const size_t size = COMMAND_SIZE + 2 * values;
+    const mad_frame_header header = {.to = to,
+                                     .from = from,
+                                     .type = MAD_FRAME_REQUEST,
+                                     .message = MAD_MESSAGE_COMMAND,
+                                     .request_id = request_id,
+                                     .length = (uint16_t)size};
+    uint8_t *body = mad_put_frame_header(bytes, &header);
+    memset(body, 0, COMMAND_SIZE);
+    mad_put_u16(body, command->controller.value);
+    mad_put_u16(body + 2, command->target.value);
+    body[4] = command->address;
+    body[5] = command->opcode;
+    body[6] = command->count;
+    mad_put_u16(body + 8, command->route_dest);
+    mad_put_u16(body + 10, command->route_input);
+    mad_put_u16(body + 12, command->route_source);
+    for (size_t i = 0; i < values; ++i) {
+        mad_put_u16(body + COMMAND_SIZE + 2 * i, command->values[i]);
+    }
+    return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE + size;
+}
+
+/**
+ *
+ */
+size_t mad_write_command_reply_frame(mad_result result, mad_bridge_id from,
+                                     mad_bridge_id to, uint16_t request_id,
+                                     uint8_t *bytes) {
+    const mad_frame_header header = {.to = to,
+                                     .from = from,
+                                     .type = MAD_FRAME_REPLY,
+                                     .message = MAD_MESSAGE_COMMAND,
+                                     .result = result,
                                      .request_id = request_id};
     mad_put_frame_header(bytes, &header);
     return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE;

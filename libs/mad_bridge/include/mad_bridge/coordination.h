@@ -59,9 +59,64 @@ typedef struct mad_state_reply {
     /** The next part to send. */
     uint8_t part;
 
+    /** One bit for each card in the state, set if the reply holds its
+     * settings. That can't change between the parts. */
+    uint8_t with_settings[(MAD_CARDS_MAX + 7) / 8];
+
     /** When to send it. */
     mad_instant due;
 } mad_state_reply;
+
+/** Commands that a bridge remembers having carried out. While they are all
+ * recent, it takes no more, and the sender tries again. */
+constexpr size_t MAD_COMMANDS_MAX = 16;
+
+/**
+ * A COMMAND request that this bridge has made.
+ */
+typedef struct mad_command_request {
+    /** Whether it is still going on. */
+    bool active;
+
+    /** The bridge that is to carry it out. */
+    mad_bridge_id target;
+
+    /** The command. */
+    mad_command command;
+
+    /** Its REQUEST_ID, which stays the same if it is repeated. */
+    uint16_t id;
+
+    /** How many times it has been sent. */
+    uint8_t sent;
+
+    /** When to send it again, or give up. */
+    mad_instant due;
+} mad_command_request;
+
+/**
+ * A COMMAND request that this bridge has replied to, or is about to. It must
+ * not carry out the same one twice.
+ */
+typedef struct mad_command_record {
+    /** Whether this entry has ever been used. */
+    bool in_use;
+
+    /** Who made it. */
+    mad_bridge_id source;
+
+    /** Its REQUEST_ID. */
+    uint16_t id;
+
+    /** When it was last received. */
+    mad_instant taken_at;
+
+    /** How it went. */
+    mad_result result;
+
+    /** Whether the reply is still to be sent. */
+    bool reply_due;
+} mad_command_record;
 
 /**
  * What the coordinator has decided about a bridge and its card.
@@ -73,7 +128,8 @@ typedef enum mad_place : uint8_t {
     /** It is part of the system. */
     MAD_PLACE_IN,
 
-    /** The system is too large for it. Its card is listed with a fault. */
+    /** The system is too large for it, or it speaks another version. Its card
+     * is listed with a fault. */
     MAD_PLACE_TOO_SMALL,
 
     /** There is no room for it. Its card is not listed. */
@@ -87,6 +143,19 @@ typedef enum mad_place : uint8_t {
 typedef struct mad_coordinator {
     /** Whether there is room for its own card. */
     mad_place own_place;
+
+    /** Whether its own card has been added to the state, and has not been
+     * looked at since. */
+    bool own_is_newcomer;
+
+    /** The smallest CAPACITY in the system. */
+    uint8_t capacity;
+
+    /** Whether a rate change is in progress, and the new rate applies. */
+    bool rate_applies;
+
+    /** Since when it does. */
+    mad_instant rate_since;
 
     /** When it became coordinator, or last took over a state. */
     mad_instant since;
@@ -153,8 +222,15 @@ typedef struct mad_coordination {
     /** Whether it is cut off from the rest of the system. */
     bool cut_off;
 
+    /** Whether bridges of another version run the system. */
+    bool yields;
+
     /** The highest generation number it has heard. */
     uint32_t highest_generation;
+
+    /** The number it chose when it started, for the versions of states that it
+     * makes as coordinator. */
+    uint16_t session;
 
     /** When a bridge last appeared that was not there before. */
     mad_instant last_arrival;
@@ -173,8 +249,29 @@ typedef struct mad_coordination {
      * since held one that is not. */
     mad_state_version unfit;
 
+    /** Whether a coordinator has replied to it since it started. It has to ask
+     * once for the settings of all cards, which STATE messages do not hold. */
+    bool has_asked;
+
+    /** How many BRIDGE messages it has sent since it began to follow its
+     * coordinator. It stops counting at the largest number. */
+    uint8_t introductions;
+
+    /** Whether its coordinator has replied since it listed the bridge's own
+     * card, so that any settings for that are now remembered. */
+    bool looked_up;
+
+    /** The ID of the card that was looked up. */
+    uint16_t looked_up_card;
+
     /** The states it is sending to those who asked. */
     mad_state_reply replies[MAD_REPLIES_MAX];
+
+    /** The command it has sent. */
+    mad_command_request command;
+
+    /** The commands it has carried out. */
+    mad_command_record commands[MAD_COMMANDS_MAX];
 
     /** Its work as coordinator. */
     mad_coordinator coordinator;

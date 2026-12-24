@@ -94,6 +94,9 @@ static void follow(mad_bridge *bridge, mad_instant now, mad_bridge_id id) {
     coordination->follows_since = now;
     coordination->lost = none;
     coordination->cut_off = false;
+    coordination->looked_up = false;
+    coordination->introductions = 0;
+    mad_memory_begin_to_follow(bridge);
 }
 
 /**
@@ -206,11 +209,40 @@ void mad_follower_take_announcement(mad_bridge *bridge, mad_instant now,
 }
 
 /**
+ * Stays out of the system for as long as another version runs it.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @return Whether one does.
+ */
+static bool yield(mad_bridge *bridge, mad_instant now) {
+    const mad_bridge_id none = {};
+    mad_coordination *coordination = &bridge->coordination;
+    const bool did_yield = coordination->yields;
+    coordination->yields = mad_versions_has_to_yield(bridge);
+    if (!coordination->yields) {
+        if (did_yield && mad_instant_reached(coordination->turns_from, now)) {
+            coordination->turns_from = now;
+        }
+        return false;
+    }
+    if (mad_bridge_is_coordinator(bridge)) {
+        mad_coordinator_stop(bridge);
+    } else if (!mad_bridge_id_is_none(coordination->follows)) {
+        mad_exchange_cancel(bridge);
+        coordination->follows = none;
+    }
+    coordination->lost = none;
+    coordination->cut_off = false;
+    return true;
+}
+
+/**
  *
  */
 void mad_follower_poll(mad_bridge *bridge, mad_instant now) {
     mad_coordination *coordination = &bridge->coordination;
-    if (mad_bridge_is_coordinator(bridge)) {
+    if (yield(bridge, now) || mad_bridge_is_coordinator(bridge)) {
         return;
     }
 
@@ -250,7 +282,7 @@ void mad_follower_poll(mad_bridge *bridge, mad_instant now) {
 mad_instant mad_follower_next_poll(const mad_bridge *bridge) {
     const mad_instant never = {MAD_NEVER};
     const mad_coordination *coordination = &bridge->coordination;
-    if (mad_bridge_is_coordinator(bridge)) {
+    if (coordination->yields || mad_bridge_is_coordinator(bridge)) {
         return never;
     }
     if (!mad_bridge_id_is_none(coordination->follows)) {

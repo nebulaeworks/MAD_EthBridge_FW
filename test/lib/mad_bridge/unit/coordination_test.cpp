@@ -17,6 +17,8 @@
 
 #include "mad_bridge/mad_bridge.h"
 
+#include "bench.h"
+
 namespace mad::bridge::test::unit {
 
 /**
@@ -24,275 +26,6 @@ namespace mad::bridge::test::unit {
  * @ingroup mad_bridge_test_unit
  * @{
  */
-
-namespace {
-
-/** A frame, without its checksum. */
-using Frame = std::vector<std::uint8_t>;
-
-/** One millisecond, in nanoseconds. */
-constexpr std::uint64_t ms = 1'000'000;
-
-/** One second, in nanoseconds. */
-constexpr std::uint64_t second = 1000 * ms;
-
-/** The bridge under test. It has the lowest bridge ID. */
-constexpr mad_bridge_id own_id{{0x02, 0, 0, 0, 0, 1}};
-
-/** Another bridge. */
-constexpr mad_bridge_id peer_id{{0x02, 0, 0, 0, 0, 2}};
-
-/** The coordinator, until it is lost. */
-constexpr mad_bridge_id old_id{{0x02, 0, 0, 0, 0, 9}};
-
-/**
- * An established state that can be recognised.
- *
- * @param version Its version.
- * @param mark A value to recognise it by.
- * @return The state.
- */
-std::unique_ptr<mad_state> make_state(mad_state_version version,
-                                      std::uint16_t mark) {
-    auto state = std::make_unique<mad_state>();
-    state->version = version;
-    state->rate = 480;
-    state->on = true;
-    state->host_status = MAD_HOST_STARTUP_COMPLETE;
-    state->network_time_us = mark;
-    return state;
-}
-
-/**
- * An established state that can be recognised, and takes three parts.
- *
- * @param version Its version.
- * @param mark A value to recognise it by.
- * @return The state.
- */
-std::unique_ptr<mad_state> make_long_state(mad_state_version version,
-                                           std::uint16_t mark) {
-    auto state = make_state(version, mark);
-    state->card_count = 24;
-    for (std::uint8_t i = 0; i < 24; ++i) {
-        state->cards[i].bridge = {{0x02, 0, 0, 0, 1, i}};
-        state->cards[i].handle.value = static_cast<std::uint16_t>(1 + i);
-        state->cards[i].abilities.capacity = MAD_CAPACITY;
-    }
-    REQUIRE(mad_state_part_count(state.get()) == 3);
-    return state;
-}
-
-/**
- * Adds a card that is there to a state, after those it lists already.
- *
- * @param state The state.
- * @param bridge The card's bridge.
- * @param card_id Its card ID.
- */
-void add_card(mad_state &state, mad_bridge_id bridge, std::uint16_t card_id) {
-    mad_state_card &card = state.cards[state.card_count++];
-    card.bridge = bridge;
-    card.handle.value = static_cast<std::uint16_t>(0x700 + state.card_count);
-    card.card.id = card_id;
-    card.card.contract = MAD_VERSION_CODE(2, 0, 0);
-    card.abilities.capacity = MAD_CAPACITY;
-    card.present = true;
-}
-
-/**
- * A bridge with its own time, whose link is up.
- */
-struct Bench {
-    /** The bridge under test. */
-    std::unique_ptr<mad_bridge> bridge{std::make_unique<mad_bridge>()};
-
-    /** The time, in nanoseconds. */
-    std::uint64_t now{};
-
-    /** Every frame it has sent. */
-    std::vector<Frame> sent;
-
-    /**
-     * Starts the bridge.
-     *
-     * @param capacity Its CAPACITY.
-     */
-    explicit Bench(std::uint8_t capacity = MAD_CAPACITY) {
-        mad_bridge_config config{own_id, 1, {}};
-        config.abilities.capacity = capacity;
-        mad_bridge_start(bridge.get(), {now}, &config);
-        mad_bridge_set_link(bridge.get(), {now}, true);
-    }
-
-    /**
-     * Lets time pass.
-     *
-     * @param duration How long, in nanoseconds.
-     */
-    void run_for(std::uint64_t duration) {
-        const std::uint64_t end = now + duration;
-        while (true) {
-            mad_action action;
-            while (mad_bridge_poll(bridge.get(), {now}, &action)) {
-                if (action.kind == MAD_ACTION_SEND_FRAME) {
-                    sent.emplace_back(action.frame,
-                                      action.frame + action.frame_size);
-                }
-            }
-            const std::uint64_t next = mad_bridge_next_poll(bridge.get()).ns;
-            if (next > end) {
-                break;
-            }
-            now = next;
-        }
-        now = end;
-    }
-
-    /**
-     * Delivers a frame.
-     *
-     * @param frame The frame.
-     */
-    void deliver(const Frame &frame) {
-        mad_bridge_receive(bridge.get(), {now}, frame.data(), frame.size());
-        run_for(0);
-    }
-
-    /**
-     * Delivers a BRIDGE message.
-     *
-     * @param from Who sends it.
-     * @param follows Which coordinator it follows.
-     * @param held Which state it holds, which is established.
-     * @param is_chosen Whether that state is chosen.
-     */
-    void hear_bridge(mad_bridge_id from, mad_bridge_id follows,
-                     mad_state_version held, bool is_chosen = false) {
-        mad_bridge_message message{};
-        message.sender = {from, false, true, false, is_chosen};
-        message.follows = follows;
-        message.held = held;
-        message.abilities.capacity = MAD_CAPACITY;
-        Frame frame(MAD_BRIDGE_FRAME_SIZE);
-        mad_write_bridge_frame(&message, frame.data());
-        deliver(frame);
-    }
-
-    /**
-     * Delivers a BRIDGE message from a bridge whose card is READY.
-     *
-     * @param from Who sends it.
-     * @param capacity Its CAPACITY.
-     * @param follows Which coordinator it follows.
-     */
-    void hear_card(mad_bridge_id from, std::uint8_t capacity = MAD_CAPACITY,
-                   mad_bridge_id follows = {}) {
-        mad_bridge_message message{};
-        message.follows = follows;
-        message.abilities.capacity = capacity;
-        message.sender = {from, true, false, false, false};
-        message.card.id = 0x0042;
-        message.card.contract = MAD_VERSION_CODE(2, 0, 0);
-        message.status = MAD_STATUS_READY;
-        Frame frame(MAD_BRIDGE_FRAME_SIZE);
-        mad_write_bridge_frame(&message, frame.data());
-        deliver(frame);
-    }
-
-    /**
-     * Delivers an announcement from the coordinator that made a state.
-     *
-     * @param state The state.
-     */
-    void hear_announcement(const mad_state &state) {
-        mad_coordinator_message message{};
-        message.sender = {state.version.coordinator, false, true, false,
-                          state.is_chosen};
-        message.held = state.version;
-        message.followers = 3;
-        Frame frame(MAD_CONTROL_FRAME_MAX);
-        frame.resize(mad_write_coordinator_frame(&message, frame.data()));
-        deliver(frame);
-    }
-
-    /**
-     * Delivers an announcement from the coordinator that made a state, and
-     * then the state.
-     *
-     * @param state The state.
-     */
-    void hear_coordinator(const mad_state &state) {
-        hear_announcement(state);
-        send_state(state, {state.version.coordinator, {}, 0});
-    }
-
-    /**
-     * Delivers one part of a state.
-     *
-     * @param state The state.
-     * @param envelope Who sends it, and to whom.
-     * @param part The number of the part, from 0.
-     */
-    void send_part(const mad_state &state, const mad_state_envelope &envelope,
-                   std::uint8_t part) {
-        Frame frame(MAD_CONTROL_FRAME_MAX);
-        frame.resize(
-            mad_write_state_frame(&state, part, &envelope, frame.data()));
-        deliver(frame);
-    }
-
-    /**
-     * Delivers every part of a state.
-     *
-     * @param state The state.
-     * @param envelope Who sends it, and to whom.
-     */
-    void send_state(const mad_state &state,
-                    const mad_state_envelope &envelope) {
-        for (std::uint8_t part = 0; part < mad_state_part_count(&state);
-             ++part) {
-            send_part(state, envelope, part);
-        }
-    }
-
-    /**
-     * The GET_STATE requests it has sent.
-     *
-     * @return Their frames, in order.
-     */
-    [[nodiscard]] std::vector<Frame> requests() const {
-        std::vector<Frame> found;
-        for (const Frame &frame : sent) {
-            if (frame[15] == MAD_FRAME_REQUEST &&
-                frame[16] == MAD_MESSAGE_GET_STATE) {
-                found.push_back(frame);
-            }
-        }
-        return found;
-    }
-
-    /**
-     * The newest state it holds.
-     *
-     * @return The state.
-     */
-    [[nodiscard]] const mad_state &held() const {
-        return *mad_store_held(&bridge->store);
-    }
-};
-
-/**
- * The REQUEST_ID of a frame.
- *
- * @param frame The frame.
- * @return The number.
- */
-std::uint16_t request_id(const Frame &frame) {
-    return static_cast<std::uint16_t>(frame[18] << 8 | frame[19]);
-}
-
-} // namespace
 
 /**
  * @START_SCENARIO
@@ -308,6 +41,7 @@ TEST_CASE("A new coordinator takes over the newest state") {
         const auto older = make_state({5, 1, old_id}, 111);
         const auto newer = make_state({5, 2, old_id}, 222);
         bench.hear_coordinator(*older);
+        bench.answer_first_request(*older);
         bench.run_for(2 * second);
         bench.hear_coordinator(*older);
         bench.sent.clear();
@@ -432,6 +166,18 @@ TEST_CASE("A coordinator outranks every state its followers hold") {
 
             THEN("it publishes its own as the next generation") {
                 REQUIRE(bench.held().version.generation == 10);
+                REQUIRE(bench.requests().empty());
+            }
+        }
+
+        WHEN("a follower holds one with the same numbers from before that") {
+            mad_state_version before = bench.held().version;
+            ++before.session;
+            bench.hear_bridge(peer_id, own_id, before);
+            bench.run_for(100 * ms);
+
+            THEN("it notices that the two are different") {
+                REQUIRE(bench.held().version.generation == 2);
                 REQUIRE(bench.requests().empty());
             }
         }
@@ -600,7 +346,9 @@ TEST_CASE("A bridge waits 100 ms after each part of a state") {
         Bench bench;
         const mad_state_envelope to_all{old_id, {}, 0};
         const auto next = make_long_state({5, 3, old_id}, 333);
-        bench.hear_coordinator(*make_state({5, 2, old_id}, 222));
+        const auto first = make_state({5, 2, old_id}, 222);
+        bench.hear_coordinator(*first);
+        bench.answer_first_request(*first);
         bench.send_part(*next, to_all, 0);
         bench.run_for(80 * ms);
         bench.send_part(*next, to_all, 1);
@@ -1157,6 +905,12 @@ TEST_CASE("A bridge does not coordinate a system that is too large for it") {
 
         WHEN("it takes over before it has seen the state") {
             REQUIRE(takes_over_within(3 * second));
+            REQUIRE(bench.requests().empty());
+            bench.hear_bridge(peer_id, own_id, version);
+            for (int i = 0; bench.requests().empty(); ++i) {
+                REQUIRE(i < 200);
+                bench.run_for(1 * ms);
+            }
             const auto requests = bench.requests();
             REQUIRE(requests.size() == 1);
             bench.send_state(*state,
@@ -1327,6 +1081,109 @@ TEST_CASE("Startup does not wait for a card that does not fit") {
 
 /**
  * @START_SCENARIO
+ * @GIVEN{A bridge with a state that nobody has chosen}
+ * @WHEN{It begins to follow a coordinator with a chosen one}
+ * @THEN{It says three times what it holds, before it takes that state}
+ * @END_SCENARIO
+ *
+ * @internal
+ * Otherwise the coordinator could not tell that the settings of the bridge's
+ * card have to be given back. Any one of the messages can be lost.
+ */
+TEST_CASE("A bridge says what it holds before it takes a better state") {
+    GIVEN("a bridge with an untouched state") {
+        Bench bench;
+        const mad_state_version version{5, 1, old_id};
+        const auto untouched = make_state(version, 111);
+        bench.run_for(100 * ms);
+        for (int i = 0; i < 2; ++i) {
+            bench.hear_coordinator(*untouched);
+            bench.run_for(250 * ms);
+        }
+        REQUIRE(mad_state_version_equal(bench.held().version, version));
+
+        WHEN("it begins to follow a coordinator with a chosen state") {
+            const auto chosen = make_state({7, 1, peer_id}, 222);
+            chosen->is_chosen = true;
+            bench.run_for(800 * ms);
+            bench.sent.clear();
+            int introductions = 0;
+            for (int i = 0; i < 100 && !bench.held().is_chosen; ++i) {
+                bench.hear_coordinator(*chosen);
+                bench.run_for(1 * ms);
+            }
+            REQUIRE(bench.held().is_chosen);
+            for (const Frame &frame : bench.sent) {
+                mad_bridge_message message{};
+                if (frame[16] == MAD_MESSAGE_BRIDGE &&
+                    mad_read_bridge_message(
+                        &frame[22], MAD_BRIDGE_FRAME_SIZE - 22, &message) &&
+                    mad_bridge_id_compare(message.follows, peer_id) == 0 &&
+                    mad_state_version_equal(message.held, version)) {
+                    ++introductions;
+                }
+            }
+
+            THEN("it has said three times what it held") {
+                REQUIRE(introductions == 3);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator with a state that nobody has chosen}
+ * @WHEN{It hears a bridge with a chosen state}
+ * @THEN{It only fetches that once the bridge follows no other coordinator}
+ * @END_SCENARIO
+ *
+ * @internal
+ * If the bridge follows another one, two systems have met. One coordinator is
+ * about to stop, and it must not take the other one's state before that.
+ */
+TEST_CASE("A coordinator leaves the chosen state of another system alone") {
+    GIVEN("a coordinator with an untouched state") {
+        Bench bench;
+        const mad_state_version version{5, 1, old_id};
+        const auto untouched = make_state(version, 111);
+        bench.run_for(100 * ms);
+        for (int i = 0; i < 2; ++i) {
+            bench.hear_coordinator(*untouched);
+            bench.run_for(250 * ms);
+        }
+        for (int i = 0; i < 50; ++i) {
+            bench.hear_bridge(old_id, {}, version);
+            bench.run_for(100 * ms);
+        }
+        REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+        bench.sent.clear();
+
+        const mad_bridge_id other{{0x02, 0, 0, 0, 0, 7}};
+        const mad_state_version chosen{3, 1, other};
+
+        WHEN("the bridge with a chosen state follows another coordinator") {
+            for (int i = 0; i < 10; ++i) {
+                bench.hear_bridge(peer_id, other, chosen, true);
+                bench.run_for(100 * ms);
+            }
+
+            THEN("it does not fetch that") {
+                REQUIRE(bench.requests().empty());
+            }
+
+            THEN("it does once the bridge follows this one") {
+                bench.hear_bridge(peer_id, own_id, chosen, true);
+                bench.run_for(200 * ms);
+                REQUIRE_FALSE(bench.requests().empty());
+                REQUIRE(bench.requests()[0][5] == peer_id.bytes[5]);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
  * @GIVEN{A bridge that has taken over a state with the highest handle}
  * @WHEN{New cards appear}
  * @THEN{They get handles that are free}
@@ -1340,6 +1197,9 @@ TEST_CASE("Handles do not run out after the highest one") {
         state->cards[0].bridge = old_id;
         state->cards[0].handle.value = UINT16_MAX;
         bench.run_for(2 * second);
+        bench.hear_coordinator(*state);
+        // The bridge first says three times that its own state was new.
+        bench.run_for(30 * ms);
         bench.hear_coordinator(*state);
 
         WHEN("enough new cards appear to pass the Host's handle") {

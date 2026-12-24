@@ -107,6 +107,9 @@ static void take_bridge_message(mad_bridge *bridge, mad_instant now,
     peer->message = message;
     note_generation(bridge, message.held);
     hear(bridge, now, peer);
+    if (!mad_exchange_keeps_state(bridge, now)) {
+        mad_memory_hear(bridge, peer);
+    }
 }
 
 /**
@@ -185,6 +188,27 @@ static void pass_on(mad_bridge *bridge, mad_instant now,
 }
 
 /**
+ * Takes a COMMAND message.
+ *
+ * @param bridge The bridge that heard it.
+ * @param now The current time.
+ * @param source The MAC address it came from.
+ * @param header Its control header.
+ * @param body What follows the header.
+ */
+static void take_command_message(mad_bridge *bridge, mad_instant now,
+                                 mad_bridge_id source,
+                                 const mad_control_header *header,
+                                 const uint8_t *body) {
+    if (header->type == MAD_FRAME_REQUEST) {
+        mad_commands_take_request(bridge, now, source, header, body);
+    } else if (header->type == MAD_FRAME_REPLY) {
+        mad_setup_written(bridge, now,
+                          mad_commands_take_reply(bridge, source, header));
+    }
+}
+
+/**
  * Takes a STATE or GET_STATE message, and ignores any other kind.
  *
  * @param bridge The bridge that heard it.
@@ -205,6 +229,7 @@ static void take_state_message(mad_bridge *bridge, mad_instant now,
             pass_on(bridge, now,
                     mad_exchange_take_reply(bridge, now, source, header, body));
         } else if (request && header->length == 0) {
+            mad_setup_match_memory(bridge);
             mad_exchange_take_request(bridge, now, source, header->request_id);
         }
     }
@@ -230,6 +255,8 @@ void mad_bridge_start(mad_bridge *bridge, mad_instant now,
     mad_follower_start(bridge, now);
     mad_card_start(&bridge->card,
                    (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
+    bridge->coordination.session =
+        (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX);
 }
 
 /**
@@ -249,6 +276,7 @@ void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up) {
         bridge->regular_due.ns = MAD_NEVER;
         mad_clock_lose_link(&bridge->clock);
         mad_exchange_lose_link(bridge);
+        mad_commands_lose_link(bridge);
         mad_peers_lose_link(bridge);
     }
     mad_coordinator_change_link(bridge, now);
@@ -310,9 +338,31 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
         take_bridge_message(bridge, now, frame.source, &header, body);
     } else if (request && header.message == MAD_MESSAGE_COORDINATOR) {
         take_coordinator_message(bridge, now, frame.source, &header, body);
-    } else if (header.version == MAD_PROTOCOL_VERSION) {
+    } else if (header.version != MAD_PROTOCOL_VERSION) {
         // The rest differs between versions.
+        return;
+    } else if (header.message == MAD_MESSAGE_COMMAND) {
+        take_command_message(bridge, now, frame.source, &header, body);
+    } else {
         take_state_message(bridge, now, frame.source, &header, body);
+    }
+}
+
+/**
+ * Notes that a BRIDGE message is being sent, and plans the next one if the
+ * bridge still has to repeat it for a new coordinator.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+static void count_introduction(mad_bridge *bridge, mad_instant now) {
+    uint8_t *introductions = &bridge->coordination.introductions;
+    if (*introductions < UINT8_MAX) {
+        ++*introductions;
+    }
+    bridge->change_due.ns = MAD_NEVER;
+    if (mad_choice_introduces_itself(bridge)) {
+        bridge->change_due = mad_bridge_soon(bridge, now);
     }
 }
 
@@ -324,10 +374,13 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
     mad_clock_poll(&bridge->clock, now);
     mad_follower_poll(bridge, now);
     pass_on(bridge, now, mad_exchange_poll(bridge, now));
+    mad_setup_written(bridge, now, mad_commands_poll(bridge, now));
+    mad_own_card_poll(bridge);
     mad_coordinator_poll(bridge, now);
     if (bridge->store.next_waiting && time_to_apply(bridge, now) == 0) {
         mad_store_apply(&bridge->store);
     }
+    mad_own_card_give_orders(bridge);
     announce_changes(bridge, now);
 
     if (mad_card_poll(&bridge->card, now, action)) {
@@ -337,7 +390,8 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
         return false;
     }
     if (mad_coordinator_send(bridge, now, action) ||
-        mad_exchange_send(bridge, now, action)) {
+        mad_exchange_send(bridge, now, action) ||
+        mad_commands_send(bridge, now, action)) {
         return true;
     }
 
@@ -350,7 +404,7 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
         bridge->regular_due =
             mad_instant_after(bridge->regular_due, REGULAR_INTERVAL);
     }
-    bridge->change_due.ns = MAD_NEVER;
+    count_introduction(bridge, now);
 
     const mad_bridge_message message = mad_bridge_describe(bridge);
     write_urgent_parts(message, bridge->announced);
@@ -370,6 +424,7 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge) {
     next = mad_instant_earlier(next, mad_clock_next_poll(&bridge->clock));
     next = mad_instant_earlier(next, mad_follower_next_poll(bridge));
     next = mad_instant_earlier(next, mad_exchange_next_poll(bridge));
+    next = mad_instant_earlier(next, mad_commands_next_poll(bridge));
     next = mad_instant_earlier(next, mad_coordinator_next_poll(bridge));
     if (bridge->store.next_waiting) {
         // mad_bridge_poll() has already applied any whose time has passed.

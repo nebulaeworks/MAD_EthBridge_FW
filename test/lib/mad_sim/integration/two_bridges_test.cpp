@@ -137,7 +137,8 @@ TEST_CASE("A bridge hears about changes to the other card") {
     GIVEN("two bridges that know each other's cards") {
         Pair pair(3);
         pair.plug_in();
-        pair.simulation.run_for(2s);
+        // The clocks have to synchronise first, or no card can lock to them.
+        pair.simulation.run_for(8s);
         const auto *message = pair.first.heard_from(pair.second);
         const unsigned restarts = message->restarts;
 
@@ -172,7 +173,8 @@ TEST_CASE("A bridge hears about changes to the other card") {
             THEN("fault 1 is reported, and a reset brings the card back") {
                 REQUIRE(reported);
                 REQUIRE(message->faults == 0);
-                REQUIRE(message->status == MAD_STATUS_READY);
+                REQUIRE(message->status ==
+                        (MAD_STATUS_READY | MAD_STATUS_CLOCK_LOCK));
                 REQUIRE(message->restarts != restarts);
             }
         }
@@ -183,7 +185,8 @@ TEST_CASE("A bridge hears about changes to the other card") {
 
             THEN("it is READY again, with a new restart count") {
                 REQUIRE(message->faults == 0);
-                REQUIRE(message->status == MAD_STATUS_READY);
+                REQUIRE(message->status ==
+                        (MAD_STATUS_READY | MAD_STATUS_CLOCK_LOCK));
                 REQUIRE(message->restarts != restarts);
             }
         }
@@ -197,7 +200,8 @@ TEST_CASE("A bridge hears about changes to the other card") {
                 REQUIRE(message->faults == 1 << MAD_FAULT_NOT_READY);
                 pair.simulation.run_for(3s);
                 REQUIRE(message->faults == 0);
-                REQUIRE(message->status == MAD_STATUS_READY);
+                REQUIRE(message->status ==
+                        (MAD_STATUS_READY | MAD_STATUS_CLOCK_LOCK));
             }
         }
     }

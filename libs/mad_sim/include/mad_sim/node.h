@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 
 #include "mad_bridge/bridge.h"
 
@@ -101,6 +102,14 @@ class Node {
     void remove_card();
 
     /**
+     * Changes one of the card's settings, as a controller will be able to.
+     *
+     * @param address The register that holds the setting.
+     * @param value What to write.
+     */
+    void change_setting(std::uint8_t address, std::uint16_t value);
+
+    /**
      * The bridge logic, to look at but not to change.
      *
      * @return The bridge.
@@ -129,6 +138,13 @@ class Node {
      * @return The card, or nullptr if there is none.
      */
     [[nodiscard]] Card *card() { return card_.get(); }
+
+    /**
+     * The card.
+     *
+     * @return The card, or nullptr if there is none.
+     */
+    [[nodiscard]] const Card *card() const { return card_.get(); }
 
     /**
      * Whether this bridge can hear another one at the moment.
@@ -187,12 +203,13 @@ class Node {
     void read_card(std::uint8_t address, std::size_t count);
 
     /**
-     * Writes one of the card's registers, in the same way.
+     * Writes the card's registers, in the same way.
      *
-     * @param address The register.
-     * @param value What to write.
+     * @param address The first register.
+     * @param values What to write.
      */
-    void write_card(std::uint8_t address, std::uint16_t value);
+    void write_card(std::uint8_t address,
+                    std::span<const std::uint16_t> values);
 
     /**
      * Schedules something, unless the bridge loses its power first.

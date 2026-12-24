@@ -108,10 +108,11 @@ std::vector<Frame> write_all(const mad_state &state, mad_bridge_id to = {},
                              std::uint16_t request_id = 0) {
     std::vector<Frame> frames;
     const mad_state_envelope envelope{coordinator, to, request_id};
-    for (std::uint8_t part = 0; part < mad_state_part_count(&state); ++part) {
+    for (std::uint8_t part = 0; part < mad_state_part_count(&state, nullptr);
+         ++part) {
         Frame frame(MAD_CONTROL_FRAME_MAX);
-        frame.resize(
-            mad_write_state_frame(&state, part, &envelope, frame.data()));
+        frame.resize(mad_write_state_frame(&state, nullptr, part, &envelope,
+                                           frame.data()));
         frames.push_back(frame);
     }
     return frames;
@@ -264,6 +265,68 @@ TEST_CASE("A state is laid out as the specification says") {
 
 /**
  * @START_SCENARIO
+ * @GIVEN{A state with 14 cards, of which every other one has known settings}
+ * @WHEN{It is written with them, and its parts are joined again}
+ * @THEN{Each settings entry comes back with the handle of its card}
+ * @END_SCENARIO
+ */
+TEST_CASE("A state can carry card settings") {
+    GIVEN("a state in which every other card has known settings") {
+        const auto state = make_state(14, 3);
+        std::array<mad_card_settings, 14> values{};
+        mad_settings_list list{};
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            values.at(i).enable = 1;
+            values.at(i).gain_left = static_cast<std::uint16_t>(0x500 + i);
+            values.at(i).input_pan[14] = static_cast<std::uint16_t>(0x600 + i);
+            list.of_card[i] = i % 2 == 0 ? &values.at(i) : nullptr;
+        }
+
+        WHEN("it is written, and its parts are joined again") {
+            const mad_state_envelope envelope{coordinator, other, 1};
+            const std::uint8_t parts = mad_state_part_count(state.get(), &list);
+            std::vector<std::uint8_t> data;
+            for (std::uint8_t part = 0; part < parts; ++part) {
+                Frame frame(MAD_CONTROL_FRAME_MAX);
+                frame.resize(mad_write_state_frame(state.get(), &list, part,
+                                                   &envelope, frame.data()));
+                REQUIRE(read_part(frame).parts == parts);
+                data.insert(data.end(), frame.begin() + headers + 28,
+                            frame.end());
+            }
+
+            THEN("the state is the same, and seven entries follow it") {
+                REQUIRE(data.size() == 16 + 14 * 40 + 3 * 12 + 7 * 72);
+                REQUIRE(parts == 3);
+                REQUIRE(data[15] == 7);
+                const auto result = std::make_unique<mad_state>();
+                REQUIRE(mad_read_state(data.data(), data.size(), result.get()));
+                REQUIRE(result->card_count == 14);
+            }
+
+            THEN("each entry has its card's handle and settings") {
+                mad_handle handle{};
+                mad_card_settings settings{};
+                for (std::size_t i = 0; i < 7; ++i) {
+                    CAPTURE(i);
+                    REQUIRE(mad_read_state_settings(data.data(), data.size(), i,
+                                                    &handle, &settings));
+                    REQUIRE(handle.value == 0x100 + 2 * i);
+                    REQUIRE(settings.enable == 1);
+                    REQUIRE(settings.gain_left == 0x500 + 2 * i);
+                    REQUIRE(settings.input_pan[14] == 0x600 + 2 * i);
+                }
+                REQUIRE_FALSE(mad_read_state_settings(data.data(), data.size(),
+                                                      7, &handle, &settings));
+                REQUIRE_FALSE(mad_read_state_settings(
+                    data.data(), data.size() - 1, 6, &handle, &settings));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
  * @GIVEN{The data of a state}
  * @WHEN{Its size does not match its counts, or a count is too large}
  * @THEN{It is refused}
@@ -392,6 +455,18 @@ TEST_CASE("Only parts of the same state are joined") {
             THEN("it starts again") {
                 REQUIRE_FALSE(
                     mad_store_take_part(store.get(), &newer_second, 5));
+                REQUIRE_FALSE(mad_store_take_part(store.get(), &second, 5));
+            }
+        }
+
+        WHEN("the coordinator has restarted, and uses the same numbers again") {
+            ++state->version.session;
+            const auto other = write_all(*state);
+            const mad_state_part other_second = read_part(other[1]);
+
+            THEN("it starts again") {
+                REQUIRE_FALSE(
+                    mad_store_take_part(store.get(), &other_second, 5));
                 REQUIRE_FALSE(mad_store_take_part(store.get(), &second, 5));
             }
         }

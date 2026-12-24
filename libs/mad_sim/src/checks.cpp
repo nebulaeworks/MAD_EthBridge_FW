@@ -19,10 +19,11 @@ namespace {
 std::vector<std::uint8_t> contents(const mad_state &state) {
     std::vector<std::uint8_t> bytes;
     const mad_state_envelope envelope{};
-    for (std::uint8_t part = 0; part < mad_state_part_count(&state); ++part) {
+    for (std::uint8_t part = 0; part < mad_state_part_count(&state, nullptr);
+         ++part) {
         Frame frame(MAD_CONTROL_FRAME_MAX);
-        frame.resize(
-            mad_write_state_frame(&state, part, &envelope, frame.data()));
+        frame.resize(mad_write_state_frame(&state, nullptr, part, &envelope,
+                                           frame.data()));
         bytes.append_range(frame);
     }
     return bytes;

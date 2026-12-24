@@ -1,18 +1,8 @@
 #include "internal.h"
 
-/**
- * How much a state is worth keeping.
- */
-typedef enum state_kind : uint8_t {
-    /** It is new. */
-    KIND_NEW,
-
-    /** It is established, but nobody has decided on it. */
-    KIND_UNTOUCHED,
-
-    /** It is chosen. */
-    KIND_CHOSEN
-} state_kind;
+/** How often a bridge tells its new coordinator what it holds before it takes
+ * a better state. Nobody replies to that, and a message can be lost. */
+static constexpr uint8_t INTRODUCTIONS = 3;
 
 /**
  * What kind of state a peer holds.
@@ -20,11 +10,11 @@ typedef enum state_kind : uint8_t {
  * @param sender What the peer says about itself.
  * @return The kind, if it holds one.
  */
-static state_kind kind_of(const mad_sender *sender) {
+static mad_state_kind kind_of(const mad_sender *sender) {
     if (sender->state_is_new) {
-        return KIND_NEW;
+        return MAD_KIND_NEW;
     }
-    return sender->state_is_chosen ? KIND_CHOSEN : KIND_UNTOUCHED;
+    return sender->state_is_chosen ? MAD_KIND_CHOSEN : MAD_KIND_UNTOUCHED;
 }
 
 /**
@@ -36,7 +26,7 @@ static state_kind kind_of(const mad_sender *sender) {
  * @param than The version of the other state, or none.
  * @return The peer, or nullptr.
  */
-static const mad_peer *find_newer(const mad_bridge *bridge, state_kind kind,
+static const mad_peer *find_newer(const mad_bridge *bridge, mad_state_kind kind,
                                   mad_state_version than) {
     const mad_peer *newest = nullptr;
     for (size_t i = 0; i < bridge->peer_count; ++i) {
@@ -59,9 +49,9 @@ static const mad_peer *find_newer(const mad_bridge *bridge, state_kind kind,
  */
 static const mad_peer *find_established(const mad_bridge *bridge) {
     const mad_state_version none = {};
-    const mad_peer *untouched = find_newer(bridge, KIND_UNTOUCHED, none);
+    const mad_peer *untouched = find_newer(bridge, MAD_KIND_UNTOUCHED, none);
     const mad_peer *chosen =
-        find_newer(bridge, KIND_CHOSEN,
+        find_newer(bridge, MAD_KIND_CHOSEN,
                    untouched != nullptr ? untouched->message.held : none);
     return chosen != nullptr ? chosen : untouched;
 }
@@ -164,9 +154,9 @@ static const mad_peer *find_rival(const mad_bridge *bridge) {
     const mad_coordinator *coordinator = &bridge->coordination.coordinator;
     const mad_peer *rival = nullptr;
     if (!held->is_chosen) {
-        rival = find_newer(bridge, KIND_CHOSEN, none);
+        rival = find_newer(bridge, MAD_KIND_CHOSEN, none);
     } else if (coordinator->adopting) {
-        rival = find_newer(bridge, KIND_UNTOUCHED, held->version);
+        rival = find_newer(bridge, MAD_KIND_UNTOUCHED, held->version);
     }
     const bool has_lost =
         rival != nullptr &&
@@ -175,18 +165,66 @@ static const mad_peer *find_rival(const mad_bridge *bridge) {
 }
 
 /**
+ *
+ */
+mad_state_kind mad_choice_own_kind(const mad_bridge *bridge) {
+    if (!mad_store_is_established(&bridge->store)) {
+        return MAD_KIND_NEW;
+    }
+    return mad_store_held(&bridge->store)->is_chosen ? MAD_KIND_CHOSEN
+                                                     : MAD_KIND_UNTOUCHED;
+}
+
+/**
+ * @internal
+ * A state can also become chosen, or established, without being replaced. A
+ * peer that has not heard of that yet is not behind in this sense: its card's
+ * settings already belong to this state.
+ */
+bool mad_choice_is_behind(const mad_bridge *bridge, const mad_peer *peer) {
+    const mad_state_version held = mad_store_held(&bridge->store)->version;
+    const mad_state_version theirs = peer->message.held;
+    const bool is_same_state =
+        held.generation == theirs.generation && mad_same_origin(held, theirs);
+    return mad_bridge_is_coordinator(bridge) && mad_peer_counts(peer) &&
+           mad_same_bridge(peer->message.follows, bridge->config.id) &&
+           !mad_state_version_is_none(theirs) && !is_same_state &&
+           kind_of(&peer->message.sender) < mad_choice_own_kind(bridge);
+}
+
+/**
+ * @internal
+ * If a coordinator only heard of a follower that holds its own state already,
+ * it would take the settings of the follower's card for the right ones. When a
+ * new coordinator takes over the same system, the two states are of the same
+ * kind, and nothing has to wait.
+ */
+bool mad_choice_introduces_itself(const mad_bridge *bridge) {
+    const mad_coordination *coordination = &bridge->coordination;
+    const mad_peer *coordinator =
+        mad_bridge_find_peer(bridge, coordination->follows);
+    return coordinator != nullptr &&
+           coordination->introductions < INTRODUCTIONS &&
+           !mad_state_version_is_none(
+               mad_store_held(&bridge->store)->version) &&
+           mad_choice_own_kind(bridge) <
+               kind_of(&coordinator->announcement.sender);
+}
+
+/**
+ * Finds a peer whose state may have to replace the coordinator's own.
+ *
  * @internal
  * Any established state replaces one that is not. Apart from that, a new
  * coordinator first looks for a newer state of the same kind as its own.
+ *
+ * @param bridge The coordinator.
+ * @return The peer, or nullptr if there is none.
  */
-const mad_peer *mad_choice_find_state(const mad_bridge *bridge) {
-    if (!bridge->link_up) {
-        return nullptr;
-    }
+static const mad_peer *find_better(const mad_bridge *bridge) {
     const mad_state *held = mad_store_held(&bridge->store);
-    state_kind own = held->is_chosen ? KIND_CHOSEN : KIND_UNTOUCHED;
-    if (!mad_store_is_established(&bridge->store)) {
-        own = KIND_NEW;
+    const mad_state_kind own = mad_choice_own_kind(bridge);
+    if (own == MAD_KIND_NEW) {
         const mad_peer *established = find_established(bridge);
         if (established != nullptr) {
             return established;
@@ -198,7 +236,23 @@ const mad_peer *mad_choice_find_state(const mad_bridge *bridge) {
             return newer;
         }
     }
-    return own == KIND_NEW ? nullptr : find_rival(bridge);
+    return own == MAD_KIND_NEW ? nullptr : find_rival(bridge);
+}
+
+/**
+ * @internal
+ * If the peer follows another coordinator, one of the two is about to stop, and
+ * a state of a better kind has to wait for that. If this coordinator took it
+ * over and then stopped, nobody would know that its cards still have to be
+ * given back their settings. If the other one has already gone, the peer will
+ * soon say so.
+ */
+const mad_peer *mad_choice_find_state(const mad_bridge *bridge) {
+    const mad_peer *holder = bridge->link_up ? find_better(bridge) : nullptr;
+    const bool has_to_wait =
+        holder != nullptr && mad_peer_is_elsewhere(bridge, holder) &&
+        kind_of(&holder->message.sender) > mad_choice_own_kind(bridge);
+    return has_to_wait ? nullptr : holder;
 }
 
 /**

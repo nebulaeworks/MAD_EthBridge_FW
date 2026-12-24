@@ -17,6 +17,7 @@
 #include "mad_bridge/card.h"
 #include "mad_bridge/clock.h"
 #include "mad_bridge/coordination.h"
+#include "mad_bridge/memory.h"
 #include "mad_bridge/random.h"
 #include "mad_bridge/store.h"
 #include "mad_bridge/types.h"
@@ -77,6 +78,18 @@ typedef struct mad_peer {
 
     /** What this bridge has decided about it, if it is the coordinator. */
     mad_place place;
+
+    /** Whether this bridge, as coordinator, has added its card to the state
+     * and has not looked at it since. */
+    bool is_newcomer;
+
+    /** Whether this bridge, as coordinator, has worked out which settings to
+     * give back to its card, since it came from a state of a lesser kind. What
+     * it says after that is not from before. */
+    bool is_compared;
+
+    /** When this bridge, as coordinator, may next write to its card. */
+    mad_instant write_from;
 } mad_peer;
 
 /**
@@ -101,6 +114,9 @@ typedef struct mad_bridge {
 
     /** What it remembers about coordinators. */
     mad_coordination coordination;
+
+    /** What it remembers about the settings of other cards. */
+    mad_memory memory;
 
     /** Whether its network link is up. */
     bool link_up;
