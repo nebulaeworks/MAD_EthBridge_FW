@@ -165,13 +165,17 @@ static bool is_incompatible(const mad_state_card *card) {
 }
 
 /**
- * Whether the bridges at both ends of a route can do what it needs.
+ * Whether the bridges at both ends of a route can do what it needs. An input
+ * without a source needs nothing.
  *
  * @param state The state, with its frame sizes worked out.
  * @param route The route, which is accepted.
  * @return Whether they can.
  */
 static bool is_possible(const mad_state *state, const mad_state_route *route) {
+    if (route->source.value == 0) {
+        return true;
+    }
     const size_t from = find_card(state, route->source);
     const size_t to = find_card(state, route->dest);
     if (from == state->card_count || to == state->card_count ||
@@ -272,6 +276,68 @@ void mad_routes_plan(mad_state *state) {
     }
     for (size_t i = 0; i < state->route_count; ++i) {
         mad_state_route *route = &state->routes[i];
-        route->delay = route->refused ? 0 : (uint16_t)full_delay(state, route);
+        const bool is_used = !route->refused && route->source.value != 0;
+        route->delay = is_used ? (uint16_t)full_delay(state, route) : 0;
     }
+}
+
+/**
+ *
+ */
+bool mad_routes_are_possible(mad_state *state) {
+    set_sizes(state);
+    return all_are_possible(state);
+}
+
+/**
+ * Takes the source away from an input.
+ *
+ * @param route The input's entry.
+ */
+static void take_source(mad_state_route *route) {
+    route->source.value = 0;
+    route->delay_request_us = 0;
+    route->delay = 0;
+    route->refused = false;
+}
+
+/**
+ *
+ */
+void mad_routes_clear(mad_state *state) {
+    for (size_t i = 0; i < state->route_count; ++i) {
+        take_source(&state->routes[i]);
+    }
+    mad_routes_remove_unused(state);
+}
+
+/**
+ *
+ */
+void mad_routes_drop_card(mad_state *state, mad_handle handle) {
+    for (size_t i = 0; i < state->route_count; ++i) {
+        mad_state_route *route = &state->routes[i];
+        const bool receives = route->dest.value == handle.value;
+        if (receives) {
+            route->align_group = 0;
+        }
+        if (receives || route->source.value == handle.value) {
+            take_source(route);
+        }
+    }
+    mad_routes_remove_unused(state);
+}
+
+/**
+ *
+ */
+void mad_routes_remove_unused(mad_state *state) {
+    uint16_t kept = 0;
+    for (size_t i = 0; i < state->route_count; ++i) {
+        const mad_state_route route = state->routes[i];
+        if (route.source.value != 0 || route.align_group != 0) {
+            state->routes[kept++] = route;
+        }
+    }
+    state->route_count = kept;
 }

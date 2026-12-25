@@ -62,6 +62,12 @@ typedef struct mad_store {
     /** Whether next is waiting for its time to come. */
     bool next_waiting;
 
+    /** What the coordinator is changing, if has_draft is set. */
+    mad_state draft;
+
+    /** Whether there is a draft. */
+    bool has_draft;
+
     /** The parts of a state that have arrived so far. */
     mad_assembly assembly;
 } mad_store;
@@ -113,9 +119,9 @@ bool mad_store_finish(mad_store *store);
 void mad_store_abandon(mad_store *store);
 
 /**
- * Prepares the next state for changes, starting from the newest one held.
- * It only counts once mad_store_commit() is called. Until then, calling
- * this again starts afresh and drops the changes.
+ * Prepares a state for changes, starting from the newest one held. It only
+ * counts once mad_store_commit() is called. Until then, calling this again
+ * returns the same draft with its changes.
  *
  * @param store The bridge's copy.
  * @return The state to change.
@@ -123,11 +129,18 @@ void mad_store_abandon(mad_store *store);
 [[nodiscard]] mad_state *mad_store_draft(mad_store *store);
 
 /**
- * Holds the draft as the next state.
+ * Holds the draft as the next state, in place of any that is still waiting.
+ *
+ * @param store The bridge's copy, which has a draft.
+ */
+void mad_store_commit(mad_store *store);
+
+/**
+ * Drops the draft, if there is one.
  *
  * @param store The bridge's copy.
  */
-void mad_store_commit(mad_store *store);
+void mad_store_drop_draft(mad_store *store);
 
 /**
  * Puts the next state into effect.

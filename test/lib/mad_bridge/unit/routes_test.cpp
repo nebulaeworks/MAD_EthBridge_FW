@@ -272,6 +272,61 @@ TEST_CASE("Routes that are not possible are refused") {
     }
 }
 
+/**
+ * @START_SCENARIO
+ * @GIVEN{Inputs that belong to align groups}
+ * @WHEN{They lose their source, or a card is swapped}
+ * @THEN{Each input keeps its align group, unless its own card is gone}
+ * @END_SCENARIO
+ */
+TEST_CASE("An input keeps its align group without a source") {
+    GIVEN("two inputs in an align group, and one in none") {
+        mad_state state = four_cards();
+        add_route(state, 1, 2).align_group = 7;
+        add_route(state, 3, 4).align_group = 7;
+        add_route(state, 1, 3);
+        state.routes[0].delay_request_us = 1000;
+        mad_routes_plan(&state);
+        REQUIRE(state.routes[1].delay == 48);
+
+        WHEN("the card that sends to the first is swapped") {
+            mad_routes_drop_card(&state, {1});
+            mad_routes_plan(&state);
+
+            THEN("only the align group is left, and holds nobody up") {
+                REQUIRE(state.route_count == 2);
+                REQUIRE(state.routes[0].source.value == 0);
+                REQUIRE(state.routes[0].align_group == 7);
+                REQUIRE(state.routes[0].delay_request_us == 0);
+                REQUIRE(state.routes[0].delay == 0);
+                REQUIRE_FALSE(state.routes[0].refused);
+                REQUIRE(state.routes[1].delay == 19);
+            }
+        }
+
+        WHEN("the card with the first input is swapped") {
+            mad_routes_drop_card(&state, {2});
+
+            THEN("nothing is left of it") {
+                REQUIRE(state.route_count == 2);
+                REQUIRE(state.routes[0].dest.value == 4);
+                REQUIRE(state.routes[1].dest.value == 3);
+            }
+        }
+
+        WHEN("every source is taken away") {
+            mad_routes_clear(&state);
+
+            THEN("the align groups are left") {
+                REQUIRE(state.route_count == 2);
+                REQUIRE(state.routes[0].align_group == 7);
+                REQUIRE(state.routes[1].align_group == 7);
+                REQUIRE(mad_routes_are_possible(&state));
+            }
+        }
+    }
+}
+
 /** @} */
 
 } // namespace mad::bridge::test::unit

@@ -483,6 +483,33 @@ const mad_state_card *mad_state_find_card(const mad_state *state,
 }
 
 /**
+ *
+ */
+const mad_state_card *mad_state_find_handle(const mad_state *state,
+                                            mad_handle handle) {
+    for (size_t i = 0; i < state->card_count; ++i) {
+        if (state->cards[i].handle.value == handle.value) {
+            return &state->cards[i];
+        }
+    }
+    return nullptr;
+}
+
+/**
+ *
+ */
+const mad_state_route *mad_state_find_route(const mad_state *state,
+                                            mad_handle dest, uint16_t input) {
+    for (size_t i = 0; i < state->route_count; ++i) {
+        const mad_state_route *route = &state->routes[i];
+        if (route->dest.value == dest.value && route->input == input) {
+            return route;
+        }
+    }
+    return nullptr;
+}
+
+/**
  * @internal
  * Compares what would be sent, because the structs have unused bytes
  * between their fields.

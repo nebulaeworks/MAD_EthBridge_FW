@@ -347,6 +347,26 @@ void mad_card_learn(mad_card *card, const uint16_t *values) {
 }
 
 /**
+ * @internal
+ * If the card never carries it out, it is reset. All its settings are then
+ * written again.
+ */
+void mad_card_expect_write(mad_card *card, const mad_transfer *transfer) {
+    if (!is_mixer(card)) {
+        return;
+    }
+    mad_settings_write(&card->own, transfer->address, transfer->values,
+                       transfer->count);
+    for (uint8_t i = 0; i < transfer->count; ++i) {
+        const uint8_t address = (uint8_t)(transfer->address + 2 * i);
+        uint16_t *held = mad_setting_at(&card->registers.settings, address);
+        if (held != nullptr) {
+            *held = transfer->values[i];
+        }
+    }
+}
+
+/**
  *
  */
 mad_card_task mad_card_next_task(const mad_card *card) {
@@ -419,6 +439,8 @@ void mad_card_begin_task(mad_card *card, mad_instant now, mad_card_work work,
     case MAD_WORK_NONE:
     case MAD_WORK_READ:
     case MAD_WORK_CLEAR_FLAGS:
+    case MAD_WORK_TRANSFER:
+    case MAD_WORK_SHUT_DOWN:
         break;
     }
 }

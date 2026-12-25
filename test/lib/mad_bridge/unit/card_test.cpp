@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "mad_bridge/mad_bridge.h"
 
@@ -224,6 +225,15 @@ struct Bench {
     void set_rate(std::uint16_t rate) {
         orders.rate = rate;
         mad_card_set_orders(&card, &orders);
+    }
+
+    /**
+     * Finds out whether a transfer has finished.
+     *
+     * @return How far it has got.
+     */
+    mad_transfer_stage take_transfer() {
+        return mad_card_take_transfer(&card, MAD_USER_COMMANDS);
     }
 
     /**
@@ -531,6 +541,268 @@ TEST_CASE("A card is muted while its sample rate changes") {
                 bench.set_rate(480);
                 bench.run_for(200 * ms);
                 REQUIRE(bench.is_heard());
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A card that plays}
+ * @WHEN{The system is turned off, and on again}
+ * @THEN{The card can prepare for that, and starts again as a new one}
+ * @END_SCENARIO
+ */
+TEST_CASE("A card is shut down before its power goes off") {
+    GIVEN("a card that plays, and is quieter than when it was new") {
+        Bench bench;
+        bench.plug_in();
+        mad_card_restore(&bench.card, nullptr);
+        bench.set(MAD_REG_CONTROL, MAD_CONTROL_ENABLE);
+        bench.set(MAD_REG_GAIN_L, 0x1000);
+        bench.run_for(1 * second);
+        REQUIRE(bench.is_heard());
+        const std::uint64_t began = bench.now;
+        bench.steps.clear();
+        bench.orders.shut_down = true;
+        mad_card_set_orders(&bench.card, &bench.orders);
+
+        WHEN("it is ready for that after a while") {
+            bench.run_for(100 * ms);
+            const std::size_t before = bench.steps.size();
+            bench.reg(MAD_REG_STATUS) |= MAD_STATUS_SHUTDOWN_OK;
+            bench.run_for(20 * ms);
+
+            THEN("it is muted and told at once, and then loses its power") {
+                REQUIRE(before == 1);
+                REQUIRE(bench.steps.size() == 2);
+                REQUIRE(bench.steps[0].at == began);
+                REQUIRE(bench.steps[0].action.address == MAD_REG_CONTROL);
+                REQUIRE(bench.steps[0].action.values[0] ==
+                        (MAD_CONTROL_ENABLE | MAD_CONTROL_MUTE |
+                         MAD_CONTROL_SHUTDOWN));
+                REQUIRE(bench.steps[1].action.kind == MAD_ACTION_CARD_POWER);
+                REQUIRE_FALSE(bench.steps[1].action.on);
+                REQUIRE(bench.card.phase == MAD_CARD_OFF);
+                REQUIRE(mad_card_next_poll(&bench.card).ns == MAD_NEVER);
+            }
+        }
+
+        WHEN("it is never ready for that") {
+            bench.answers = GENERATE(true, false);
+            bench.run_for(1 * second);
+
+            THEN("it loses its power after half a second") {
+                REQUIRE(bench.steps.back().action.kind ==
+                        MAD_ACTION_CARD_POWER);
+                REQUIRE(bench.steps.back().at == began + 500 * ms);
+                // It is told again as long as it has not answered.
+                REQUIRE((bench.steps.size() > 2) == !bench.answers);
+                REQUIRE(bench.card.faults == 0);
+            }
+        }
+
+        WHEN("another card is plugged in while it is off") {
+            bench.run_for(1 * second);
+            mad_card_set_present(&bench.card, {bench.now}, false);
+            mad_card_set_present(&bench.card, {bench.now}, true);
+            bench.steps.clear();
+            bench.run_for(1 * second);
+
+            THEN("that one gets no power") { REQUIRE(bench.steps.empty()); }
+        }
+
+        WHEN("the system is turned on again before it is off") {
+            bench.run_for(100 * ms);
+            bench.orders.shut_down = false;
+            mad_card_set_orders(&bench.card, &bench.orders);
+            mad_card_start_again(&bench.card, {bench.now});
+            bench.run_for(2 * second);
+
+            THEN("it still goes off first, and then has forgotten its volume") {
+                REQUIRE(bench.steps.size() >= 3);
+                REQUIRE_FALSE(bench.steps[1].action.on);
+                REQUIRE(bench.steps[2].action.kind == MAD_ACTION_CARD_POWER);
+                REQUIRE(bench.steps[2].action.on);
+                REQUIRE(bench.card.phase == MAD_CARD_RUNNING);
+                REQUIRE(bench.reg(MAD_REG_GAIN_L) == own_gain);
+                REQUIRE_FALSE(bench.is_heard());
+            }
+        }
+    }
+
+    GIVEN("a card that plays, on a bridge that missed being turned off") {
+        Bench bench;
+        bench.plug_in();
+        mad_card_restore(&bench.card, nullptr);
+        bench.set(MAD_REG_GAIN_L, 0x1000);
+        bench.run_for(1 * second);
+        bench.steps.clear();
+
+        WHEN("the system starts again") {
+            mad_card_start_again(&bench.card, {bench.now});
+            bench.run_for(1 * second);
+
+            THEN("it is reset, and has forgotten its volume") {
+                REQUIRE(bench.steps[0].action.kind == MAD_ACTION_CARD_RESET);
+                REQUIRE(bench.card.phase == MAD_CARD_RUNNING);
+                REQUIRE(bench.reg(MAD_REG_GAIN_L) == own_gain);
+                REQUIRE(bench.card.own.values.gain_left == own_gain);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A card that plays}
+ * @WHEN{It pulls INT_N low}
+ * @THEN{Its INT_FLAGS are read and cleared at once, and passed on}
+ * @END_SCENARIO
+ */
+TEST_CASE("A card's interrupts are noticed at once") {
+    GIVEN("a card that plays and has some interrupts enabled") {
+        Bench bench;
+        bench.plug_in();
+        mad_card_restore(&bench.card, nullptr);
+        bench.set(MAD_REG_CONTROL, MAD_CONTROL_ENABLE);
+        bench.reg(MAD_REG_INT_ENABLE) = MAD_INT_MAILBOX | MAD_INT_ERROR;
+        bench.run_for(1 * second);
+        bench.steps.clear();
+
+        WHEN("it pulls INT_N low") {
+            bench.reg(MAD_REG_INT_FLAGS) = MAD_INT_MAILBOX | MAD_INT_BAD_RATE;
+            mad_card_set_interrupt(&bench.card, {bench.now}, true);
+            REQUIRE(mad_card_next_poll(&bench.card).ns <= bench.now);
+            mad_action action;
+            REQUIRE(mad_card_poll(&bench.card, {bench.now}, &action));
+            REQUIRE(action.kind == MAD_ACTION_CARD_READ);
+            bench.carry_out(action);
+
+            THEN("nothing is passed on before the flags are cleared") {
+                REQUIRE(mad_card_take_interrupts(&bench.card, UINT16_MAX) == 0);
+            }
+
+            THEN("only those that it interrupts for are passed on, once") {
+                mad_card_set_interrupt(&bench.card, {bench.now}, false);
+                bench.run_for(1 * ms);
+                REQUIRE(bench.reg(MAD_REG_INT_FLAGS) == 0);
+                REQUIRE(mad_card_take_interrupts(&bench.card, MAD_INT_ERROR) ==
+                        0);
+                REQUIRE(mad_card_take_interrupts(&bench.card, UINT16_MAX) ==
+                        MAD_INT_MAILBOX);
+                REQUIRE(mad_card_take_interrupts(&bench.card, UINT16_MAX) == 0);
+            }
+
+            THEN("they are read again soon if INT_N stays low") {
+                REQUIRE(mad_card_poll(&bench.card, {bench.now}, &action));
+                bench.carry_out(action);
+                bench.reg(MAD_REG_INT_FLAGS) = MAD_INT_ERROR;
+                bench.run_for(2 * ms);
+                REQUIRE(mad_card_take_interrupts(&bench.card, UINT16_MAX) ==
+                        (MAD_INT_MAILBOX | MAD_INT_ERROR));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A card that plays}
+ * @WHEN{Someone asks for a read or a write of its registers}
+ * @THEN{It is carried out once the settings are in place, or fails}
+ * @END_SCENARIO
+ */
+TEST_CASE("Any registers of a card can be read and written") {
+    GIVEN("a card that plays") {
+        Bench bench;
+        bench.plug_in();
+        mad_card_restore(&bench.card, nullptr);
+        bench.set(MAD_REG_CONTROL, MAD_CONTROL_ENABLE);
+        bench.run_for(1 * second);
+        bench.steps.clear();
+        REQUIRE(bench.take_transfer() == MAD_TRANSFER_NONE);
+
+        WHEN("a read follows a change of a setting") {
+            bench.set(MAD_REG_GAIN_L, 77);
+            const mad_transfer transfer{
+                MAD_USER_COMMANDS, false, MAD_REG_GAIN_L, 2, {}};
+            mad_card_ask(&bench.card, {bench.now}, &transfer);
+            REQUIRE(bench.take_transfer() == MAD_TRANSFER_WAITING);
+            bench.run_for(1 * ms);
+
+            THEN("it returns the new value") {
+                REQUIRE(bench.take_transfer() == MAD_TRANSFER_DONE);
+                REQUIRE(bench.card.transfer.values[0] == 77);
+                REQUIRE(bench.card.transfer.values[1] == own_gain);
+                REQUIRE(bench.take_transfer() == MAD_TRANSFER_NONE);
+            }
+        }
+
+        WHEN("registers of the card's own are written") {
+            const mad_transfer transfer{
+                MAD_USER_COMMANDS, true, 0x60, 2, {0x1234, 0x5678}};
+            mad_card_ask(&bench.card, {bench.now}, &transfer);
+
+            THEN("they are written in one go") {
+                bench.run_for(1 * ms);
+                REQUIRE(bench.take_transfer() == MAD_TRANSFER_DONE);
+                REQUIRE(bench.steps.size() == 1);
+                REQUIRE(bench.reg(0x62) == 0x5678);
+            }
+
+            THEN("it is tried again if the card misses it once") {
+                bench.answers = false;
+                bench.run_for(1 * ms);
+                REQUIRE(bench.take_transfer() == MAD_TRANSFER_WAITING);
+                bench.answers = true;
+                bench.run_for(20 * ms);
+                REQUIRE(bench.take_transfer() == MAD_TRANSFER_DONE);
+            }
+
+            THEN("it fails if the card has stopped answering") {
+                bench.answers = false;
+                bench.run_for(50 * ms);
+                REQUIRE(bench.take_transfer() == MAD_TRANSFER_FAILED);
+                bench.answers = true;
+                bench.run_for(1 * second);
+                REQUIRE(bench.reg(0x62) == 0);
+            }
+
+            THEN("it fails if the card is taken out") {
+                mad_card_set_present(&bench.card, {bench.now}, false);
+                REQUIRE(bench.take_transfer() == MAD_TRANSFER_FAILED);
+            }
+        }
+
+        WHEN("a transfer is always waiting") {
+            const mad_transfer transfer{MAD_USER_COMMANDS, false, 0x60, 1, {}};
+            bench.answers = true;
+            const std::uint64_t end = bench.now + 600 * ms;
+            while (bench.now < end) {
+                if (bench.card.transfer_stage != MAD_TRANSFER_WAITING) {
+                    mad_card_ask(&bench.card, {bench.now}, &transfer);
+                }
+                bench.reg(MAD_REG_STATUS) |= MAD_STATUS_SIGNAL;
+                bench.run_for(1 * ms);
+            }
+
+            THEN("the card is still watched") {
+                REQUIRE((bench.card.status & MAD_STATUS_SIGNAL) != 0);
+            }
+        }
+
+        WHEN("RESET is written to CONTROL along with a setting") {
+            constexpr std::array<std::uint16_t, 2> values{
+                MAD_CONTROL_ENABLE | MAD_CONTROL_RESET, 77};
+            mad_card_write(&bench.card, MAD_REG_CONTROL, values.data(), 2);
+            bench.run_for(500 * ms);
+
+            THEN("the card restarts, and gets its settings back") {
+                REQUIRE(bench.find(MAD_ACTION_CARD_RESET) == 0);
+                REQUIRE(bench.is_heard());
+                REQUIRE(bench.reg(MAD_REG_GAIN_L) == 77);
+                REQUIRE(bench.card.faults == 0);
             }
         }
     }

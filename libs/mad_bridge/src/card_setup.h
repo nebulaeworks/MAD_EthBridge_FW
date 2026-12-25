@@ -46,6 +46,15 @@ typedef struct mad_card_task {
 void mad_card_learn(mad_card *card, const uint16_t *values);
 
 /**
+ * Notes that a write is about to change some of a mixer's settings, so that the
+ * setup does not write them again.
+ *
+ * @param card The card.
+ * @param transfer The write.
+ */
+void mad_card_expect_write(mad_card *card, const mad_transfer *transfer);
+
+/**
  * Finds the next thing that the card's setup needs.
  *
  * @param card The card.

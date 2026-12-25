@@ -271,6 +271,119 @@ TEST_CASE("COMMAND frames follow the specified layout") {
 
 /**
  * @START_SCENARIO
+ * @GIVEN{A reply to a COMMAND}
+ * @WHEN{It is written as a frame and read again}
+ * @THEN{It holds what was read, or only says how it went}
+ * @END_SCENARIO
+ */
+TEST_CASE("COMMAND replies hold the values that were read") {
+    GIVEN("a reply with two values") {
+        constexpr mad_bridge_id from{{0x02, 0x11, 0x22, 0x33, 0x44, 0x55}};
+        constexpr mad_bridge_id to{{0x02, 0x66, 0x77, 0x88, 0x99, 0xAA}};
+        const mad_command_reply reply{MAD_RESULT_SUCCESS, 2, {0x0606, 0x0707}};
+        Bytes bytes{};
+        const std::size_t size = mad_write_command_reply_frame(
+            &reply, from, to, 0x1234, bytes.data());
+        mad_control_header header{};
+        REQUIRE(
+            mad_read_control_header(bytes.data() + header_at, size, &header));
+
+        THEN("every field is in place") {
+            REQUIRE(size == 14 + 8 + 4);
+            REQUIRE(bytes[1] == 0x66);
+            REQUIRE(bytes[header_at + 1] == 3);
+            REQUIRE(bytes[header_at + 2] == 5);
+            REQUIRE(bytes[header_at + 3] == 0);
+            REQUIRE(bytes[header_at + 7] == 4);
+            REQUIRE(at(bytes, 0) == 0x0606);
+            REQUIRE(at(bytes, 2) == 0x0707);
+        }
+
+        WHEN("it is read") {
+            mad_command_reply read{};
+
+            THEN("the values come back") {
+                REQUIRE(mad_read_command_reply(&header, bytes.data() + body_at,
+                                               &read));
+                REQUIRE(read.result == MAD_RESULT_SUCCESS);
+                REQUIRE(read.count == 2);
+                REQUIRE(read.values[1] == 0x0707);
+            }
+
+            THEN("one that does not add up is refused") {
+                const auto is_read = [&] {
+                    return mad_read_command_reply(
+                        &header, bytes.data() + body_at, &read);
+                };
+                header.length = 3;
+                REQUIRE_FALSE(is_read());
+                header.length = 34;
+                REQUIRE_FALSE(is_read());
+                header.length = 0;
+                header.result = 5;
+                REQUIRE_FALSE(is_read());
+                header.result = MAD_RESULT_REFUSED;
+                REQUIRE(is_read());
+                header.length = 2;
+                REQUIRE_FALSE(is_read());
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{An EVENT message}
+ * @WHEN{It and its reply are written as frames}
+ * @THEN{Every field is where the specification puts it}
+ * @END_SCENARIO
+ */
+TEST_CASE("EVENT frames follow the specified layout") {
+    GIVEN("an EVENT message") {
+        constexpr mad_bridge_id from{{0x02, 0x11, 0x22, 0x33, 0x44, 0x55}};
+        constexpr mad_bridge_id to{{0x02, 0x66, 0x77, 0x88, 0x99, 0xAA}};
+        const mad_card_event event{{0x0102}, 0x0304};
+        Bytes bytes{};
+
+        WHEN("it is written as a frame") {
+            const std::size_t size =
+                mad_write_event_frame(&event, from, to, 0x1234, bytes.data());
+
+            THEN("every field is in place, and can be read again") {
+                REQUIRE(size == 14 + 8 + 4);
+                REQUIRE(bytes[1] == 0x66);
+                REQUIRE(bytes[header_at + 1] == 2);
+                REQUIRE(bytes[header_at + 2] == 6);
+                REQUIRE(bytes[header_at + 5] == 0x34);
+                REQUIRE(bytes[header_at + 7] == 4);
+                REQUIRE(at(bytes, 0) == 0x0102);
+                REQUIRE(at(bytes, 2) == 0x0304);
+                mad_card_event read{};
+                REQUIRE(mad_read_event(bytes.data() + body_at, 4, &read));
+                REQUIRE(read.card.value == 0x0102);
+                REQUIRE(read.flags == 0x0304);
+                REQUIRE_FALSE(mad_read_event(bytes.data() + body_at, 6, &read));
+            }
+        }
+
+        WHEN("its reply is written") {
+            const std::size_t size =
+                mad_write_event_reply_frame(to, from, 0x1234, bytes.data());
+
+            THEN("it is a header and nothing else") {
+                REQUIRE(size == 14 + 8);
+                REQUIRE(bytes[1] == 0x11);
+                REQUIRE(bytes[header_at + 1] == 3);
+                REQUIRE(bytes[header_at + 2] == 6);
+                REQUIRE(bytes[header_at + 5] == 0x34);
+                REQUIRE(bytes[header_at + 7] == 0);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
  * @GIVEN{A COORDINATOR message in which every field is different}
  * @WHEN{It is written as a frame and read again}
  * @THEN{Every field is where the specification puts it, and comes back}

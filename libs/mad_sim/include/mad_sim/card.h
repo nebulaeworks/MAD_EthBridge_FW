@@ -13,10 +13,12 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "mad_bridge/registers.h"
 
+#include "mad_sim/mailbox.h"
 #include "mad_sim/scheduler.h"
 #include "mad_sim/time.h"
 
@@ -55,11 +57,14 @@ struct CardConfig {
 
     /** From being told to shut down to setting SHUTDOWN_OK. */
     Duration shutdown_time{std::chrono::milliseconds(100)};
+
+    /** From a completed mailbox command to taking its result. */
+    Duration mailbox_time{std::chrono::microseconds(100)};
 };
 
 /**
  * A card as the Host sees it: its power and reset pins, its clocks and its
- * registers. It has no audio and no mailbox yet.
+ * registers. It has no audio yet.
  */
 class Card {
   public:
@@ -152,6 +157,29 @@ class Card {
      */
     [[nodiscard]] bool interrupting() const;
 
+    /**
+     * Sets what to run each time INT_N changes.
+     *
+     * @param action What to run.
+     */
+    void on_interrupt(std::function<void()> action) {
+        on_interrupt_ = std::move(action);
+    }
+
+    /**
+     * Puts a command into the card's mailbox, behind any others.
+     *
+     * @param command The command.
+     */
+    void give_command(MailboxCommand command);
+
+    /**
+     * The card's mailbox.
+     *
+     * @return The mailbox.
+     */
+    [[nodiscard]] const Mailbox &mailbox() const { return mailbox_; }
+
     /** Restarts the card by itself, as a crash would. */
     void restart();
 
@@ -206,6 +234,12 @@ class Card {
     /** Starts locking to the clocks again, if the card can. */
     void relock();
 
+    /** Shows the next command in the mailbox, if there is room for it. */
+    void show_command();
+
+    /** Says so if INT_N has changed. */
+    void update_interrupt();
+
     /**
      * Writes one register, as far as the contract allows it.
      *
@@ -237,6 +271,15 @@ class Card {
 
     /** The registers, by address divided by 2. */
     std::array<std::uint16_t, register_count> registers_{};
+
+    /** Its mailbox. */
+    Mailbox mailbox_;
+
+    /** What to run each time INT_N changes. */
+    std::function<void()> on_interrupt_;
+
+    /** Whether INT_N was low when that last ran. */
+    bool was_interrupting_{};
 
     /** Rises with each restart. Shared with the events still to come, so
      * they can tell whether they are out of date, even once the card has

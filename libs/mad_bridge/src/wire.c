@@ -36,6 +36,9 @@ enum coordinator_offset {
 /** Bytes in a COMMAND message, before the values. */
 static constexpr size_t COMMAND_SIZE = 16;
 
+/** Bytes in an EVENT message. */
+static constexpr size_t EVENT_SIZE = 4;
+
 /** Bits of the FLAGS field. */
 enum sender_flag {
     /** The bridge has a card. */
@@ -330,14 +333,83 @@ size_t mad_write_command_frame(const mad_command *command, mad_bridge_id from,
 /**
  *
  */
-size_t mad_write_command_reply_frame(mad_result result, mad_bridge_id from,
-                                     mad_bridge_id to, uint16_t request_id,
-                                     uint8_t *bytes) {
+bool mad_read_command_reply(const mad_control_header *header,
+                            const uint8_t *body, mad_command_reply *reply) {
+    const size_t count = header->length / 2;
+    if (header->length % 2 != 0 || count > MAD_VALUES_MAX ||
+        header->result > MAD_RESULT_REFUSED ||
+        (header->result != MAD_RESULT_SUCCESS && count != 0)) {
+        return false;
+    }
+    memset(reply, 0, sizeof *reply);
+    reply->result = (mad_result)header->result;
+    reply->count = (uint8_t)count;
+    for (size_t i = 0; i < count; ++i) {
+        reply->values[i] = mad_get_u16(body + 2 * i);
+    }
+    return true;
+}
+
+/**
+ *
+ */
+size_t mad_write_command_reply_frame(const mad_command_reply *reply,
+                                     mad_bridge_id from, mad_bridge_id to,
+                                     uint16_t request_id, uint8_t *bytes) {
+    const size_t size = 2 * (size_t)reply->count;
     const mad_frame_header header = {.to = to,
                                      .from = from,
                                      .type = MAD_FRAME_REPLY,
                                      .message = MAD_MESSAGE_COMMAND,
-                                     .result = result,
+                                     .result = reply->result,
+                                     .request_id = request_id,
+                                     .length = (uint16_t)size};
+    uint8_t *body = mad_put_frame_header(bytes, &header);
+    for (size_t i = 0; i < reply->count; ++i) {
+        mad_put_u16(body + 2 * i, reply->values[i]);
+    }
+    return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE + size;
+}
+
+/**
+ *
+ */
+bool mad_read_event(const uint8_t *body, size_t size, mad_card_event *event) {
+    if (size != EVENT_SIZE) {
+        return false;
+    }
+    event->card.value = mad_get_u16(body);
+    event->flags = mad_get_u16(body + 2);
+    return true;
+}
+
+/**
+ *
+ */
+size_t mad_write_event_frame(const mad_card_event *event, mad_bridge_id from,
+                             mad_bridge_id to, uint16_t request_id,
+                             uint8_t *bytes) {
+    const mad_frame_header header = {.to = to,
+                                     .from = from,
+                                     .type = MAD_FRAME_REQUEST,
+                                     .message = MAD_MESSAGE_EVENT,
+                                     .request_id = request_id,
+                                     .length = EVENT_SIZE};
+    uint8_t *body = mad_put_frame_header(bytes, &header);
+    mad_put_u16(body, event->card.value);
+    mad_put_u16(body + 2, event->flags);
+    return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE + EVENT_SIZE;
+}
+
+/**
+ *
+ */
+size_t mad_write_event_reply_frame(mad_bridge_id from, mad_bridge_id to,
+                                   uint16_t request_id, uint8_t *bytes) {
+    const mad_frame_header header = {.to = to,
+                                     .from = from,
+                                     .type = MAD_FRAME_REPLY,
+                                     .message = MAD_MESSAGE_EVENT,
                                      .request_id = request_id};
     mad_put_frame_header(bytes, &header);
     return MAD_ETHERNET_HEADER_SIZE + MAD_CONTROL_HEADER_SIZE;

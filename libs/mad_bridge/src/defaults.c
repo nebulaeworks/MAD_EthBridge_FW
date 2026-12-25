@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "mad_bridge/registers.h"
+#include "mad_bridge/routes.h"
 
 /** The highest input that a card can have. */
 static constexpr uint8_t LAST_INPUT = 15;
@@ -47,23 +48,6 @@ static unsigned roles_of(const mad_state_card *card) {
 }
 
 /**
- * Looks up a card by its handle.
- *
- * @param state The state.
- * @param handle The handle.
- * @return The card, or nullptr if there is none.
- */
-static const mad_state_card *find_card(const mad_state *state,
-                                       mad_handle handle) {
-    for (size_t i = 0; i < state->card_count; ++i) {
-        if (state->cards[i].handle.value == handle.value) {
-            return &state->cards[i];
-        }
-    }
-    return nullptr;
-}
-
-/**
  * The mixer that routes lead to or from.
  *
  * @param state The state.
@@ -71,9 +55,12 @@ static const mad_state_card *find_card(const mad_state *state,
  */
 static const mad_state_card *find_routed_mixer(const mad_state *state) {
     for (size_t i = 0; i < state->route_count; ++i) {
+        if (state->routes[i].source.value == 0) {
+            continue;
+        }
         const mad_state_card *ends[] = {
-            find_card(state, state->routes[i].dest),
-            find_card(state, state->routes[i].source)};
+            mad_state_find_handle(state, state->routes[i].dest),
+            mad_state_find_handle(state, state->routes[i].source)};
         for (size_t j = 0; j < 2; ++j) {
             if (ends[j] != nullptr && roles_of(ends[j]) == ROLE_MIXER) {
                 return ends[j];
@@ -189,7 +176,8 @@ static uint8_t pick_input(const mad_state *state, const mad_state_card *dest,
         if (route->source.value == source->handle.value) {
             return 0;
         }
-        const mad_state_card *sends = find_card(state, route->source);
+        const mad_state_card *sends =
+            mad_state_find_handle(state, route->source);
         if (source->present && (sends == nullptr || !sends->present)) {
             idle = input;
         }
@@ -283,6 +271,21 @@ bool mad_card_is_compatible(const mad_state_card *card) {
 }
 
 /**
+ * Whether any input has a source.
+ *
+ * @param state The state.
+ * @return Whether one has.
+ */
+static bool has_sources(const mad_state *state) {
+    for (size_t i = 0; i < state->route_count; ++i) {
+        if (state->routes[i].source.value != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @internal
  * A setup that begins from nothing is for every card, even absent ones. After
  * that, an absent source is left alone until it returns.
@@ -296,13 +299,13 @@ void mad_defaults_add_routes(mad_state *state, uint8_t capacity,
     const mad_state_card *mixer =
         routed != nullptr ? routed : find_working_mixer(state);
     if (routed != nullptr && !mad_card_works(routed) && new_mixer.value != 0) {
-        mixer = find_card(state, new_mixer);
+        mixer = mad_state_find_handle(state, new_mixer);
     }
     if (mixer != routed) {
-        state->route_count = 0;
+        mad_routes_clear(state);
     }
 
-    const bool is_first = state->route_count == 0;
+    const bool is_first = !has_sources(state);
     bool added = true;
     while (added) {
         added = false;

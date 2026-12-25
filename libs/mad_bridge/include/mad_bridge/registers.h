@@ -74,8 +74,53 @@ typedef enum mad_register : uint8_t {
     MAD_REG_INPUT_GAIN_1 = 0x22,
 
     /** Pan of mixer input 1. The others follow it. */
-    MAD_REG_INPUT_PAN_1 = 0x40
+    MAD_REG_INPUT_PAN_1 = 0x40,
+
+    /** State of the mailbox, see mad_mailbox_status. The rest of the command
+     * follows it. */
+    MAD_REG_MBOX_STATUS = 0x80,
+
+    /** Handle that the command is for. */
+    MAD_REG_MBOX_TARGET = 0x82,
+
+    /** First register of the command. */
+    MAD_REG_MBOX_REG = 0x84,
+
+    /** How many values the command has. */
+    MAD_REG_MBOX_LENGTH = 0x86,
+
+    /** Whether the command writes or reads, see mad_opcode. */
+    MAD_REG_MBOX_OPCODE = 0x88,
+
+    /** How the command went, see mad_result. */
+    MAD_REG_MBOX_RESULT = 0x8A,
+
+    /** What has happened, see mad_event_type. The card that it is about and the
+     * details follow it. */
+    MAD_REG_EVENT_TYPE = 0x90,
+
+    /** The first value to write, or that has been read. The others follow
+     * it. */
+    MAD_REG_MBOX_DATA_1 = 0xA0
 } mad_register;
+
+/** Registers in the block that holds a whole mailbox command. */
+constexpr uint8_t MAD_MAILBOX_REGISTERS =
+    (MAD_REG_MBOX_DATA_1 - MAD_REG_MBOX_STATUS) / 2 + 16;
+
+/**
+ * What MBOX_STATUS can hold.
+ */
+typedef enum mad_mailbox_status : uint16_t {
+    /** There is no command. */
+    MAD_MAILBOX_EMPTY = 0,
+
+    /** A command is waiting to be carried out. */
+    MAD_MAILBOX_PENDING = 1,
+
+    /** It has been carried out, or has failed. */
+    MAD_MAILBOX_COMPLETE = 2
+} mad_mailbox_status;
 
 /**
  * Bits of STATUS.

@@ -16,9 +16,12 @@
 #include "mad_bridge/action.h"
 #include "mad_bridge/card.h"
 #include "mad_bridge/clock.h"
+#include "mad_bridge/controller.h"
 #include "mad_bridge/coordination.h"
+#include "mad_bridge/events.h"
 #include "mad_bridge/memory.h"
 #include "mad_bridge/random.h"
+#include "mad_bridge/requests.h"
 #include "mad_bridge/store.h"
 #include "mad_bridge/types.h"
 #include "mad_bridge/wire.h"
@@ -45,6 +48,13 @@ typedef struct mad_bridge_config {
     /** What the hardware can do. A capacity of 0, or more than there is
      * memory for, stands for MAD_CAPACITY. */
     mad_bridge_abilities abilities;
+
+    /** The version of the firmware, for controllers to read. */
+    uint16_t firmware_version;
+
+    /** Whether it starts because its own power has just been connected, and not
+     * for any other reason, such as a crash. It then turns the system on. */
+    bool is_power_on;
 } mad_bridge_config;
 
 /**
@@ -90,6 +100,9 @@ typedef struct mad_peer {
 
     /** When this bridge, as coordinator, may next write to its card. */
     mad_instant write_from;
+
+    /** What its controller is being told about this bridge's card. */
+    mad_event_delivery delivery;
 } mad_peer;
 
 /**
@@ -117,6 +130,22 @@ typedef struct mad_bridge {
 
     /** What it remembers about the settings of other cards. */
     mad_memory memory;
+
+    /** The commands that wait for its own card. */
+    mad_requests requests;
+
+    /** What it remembers about its own card if that is a controller. */
+    mad_controller controller;
+
+    /** What that controller has been told. */
+    mad_events events;
+
+    /** Whether it has to turn the system on, if that is off. Until then, its
+     * card stays on. */
+    bool turns_on;
+
+    /** When it may next ask for that. */
+    mad_instant ask_due;
 
     /** Whether its network link is up. */
     bool link_up;
@@ -180,6 +209,16 @@ void mad_bridge_set_clock(mad_bridge *bridge, mad_instant now,
  */
 void mad_bridge_set_card_present(mad_bridge *bridge, mad_instant now,
                                  bool present);
+
+/**
+ * Says whether the card is asking for attention.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param low Whether INT_N is low.
+ */
+void mad_bridge_set_card_interrupt(mad_bridge *bridge, mad_instant now,
+                                   bool low);
 
 /**
  * Takes the result of a MAD_ACTION_CARD_READ or MAD_ACTION_CARD_WRITE.

@@ -91,6 +91,10 @@ class Node {
      */
     void power_on(Duration link_time = {});
 
+    /** Restarts the bridge, as a crash would. It remembers nothing, but knows
+     * that its power had not been cut. */
+    void crash();
+
     /**
      * Plugs in a card, in place of any other.
      *
@@ -102,7 +106,7 @@ class Node {
     void remove_card();
 
     /**
-     * Changes one of the card's settings, as a controller will be able to.
+     * Changes one of the card's settings, as if a controller had done so.
      *
      * @param address The register that holds the setting.
      * @param value What to write.
@@ -172,8 +176,21 @@ class Node {
      */
     [[nodiscard]] mad_instant local_now() const;
 
-    /** Starts the bridge logic and its clock from nothing. */
-    void start();
+    /**
+     * Starts the bridge logic and its clock from nothing.
+     *
+     * @param is_power_on Whether that is because its power has been connected.
+     */
+    void start_bridge(bool is_power_on);
+
+    /**
+     * Starts the bridge, its card and its network link.
+     *
+     * @param is_power_on Whether that is because its power has been connected.
+     * @param link_time How long its network link takes to come up, if the
+     * cable is plugged in.
+     */
+    void start(bool is_power_on, Duration link_time);
 
     /**
      * Brings the network link up or down.

@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "mad_bridge/action.h"
+#include "mad_bridge/registers.h"
 #include "mad_bridge/settings.h"
 #include "mad_bridge/types.h"
 #include "mad_bridge/wire.h"
@@ -24,6 +25,12 @@ extern "C" {
 typedef enum mad_card_phase {
     /** There is no card. */
     MAD_CARD_ABSENT,
+
+    /** The system is off, and so is the card. */
+    MAD_CARD_OFF,
+
+    /** The system is off, and the card prepares for that. */
+    MAD_CARD_SHUTTING_DOWN,
 
     /** Power is on, or about to be, and the card is held in reset. */
     MAD_CARD_POWERING,
@@ -73,8 +80,65 @@ typedef enum mad_card_work : uint8_t {
     MAD_WORK_WRITE_INPUT_ENABLE,
 
     /** Write CONTROL, both gains and MUTE, which are next to each other. */
-    MAD_WORK_WRITE_LEVELS
+    MAD_WORK_WRITE_LEVELS,
+
+    /** Carry out mad_card::transfer. */
+    MAD_WORK_TRANSFER,
+
+    /** Tell the card to prepare for power-off. */
+    MAD_WORK_SHUT_DOWN
 } mad_card_work;
+
+/**
+ * How far a read or write has got that someone else has asked for.
+ */
+typedef enum mad_transfer_stage : uint8_t {
+    /** There is none. */
+    MAD_TRANSFER_NONE,
+
+    /** It has not finished. */
+    MAD_TRANSFER_WAITING,
+
+    /** The card has carried it out. */
+    MAD_TRANSFER_DONE,
+
+    /** The card has not answered, or has restarted. */
+    MAD_TRANSFER_FAILED
+} mad_transfer_stage;
+
+/**
+ * Who can ask for a read or write.
+ */
+typedef enum mad_transfer_user : uint8_t {
+    /** Commands for the card. */
+    MAD_USER_COMMANDS,
+
+    /** The mailbox, if the card is a controller. */
+    MAD_USER_MAILBOX,
+
+    /** Events, if the card is a controller. */
+    MAD_USER_EVENTS
+} mad_transfer_user;
+
+/**
+ * A read or write of any registers, which the card's own setup does not need.
+ */
+typedef struct mad_transfer {
+    /** Who asks for it. */
+    mad_transfer_user user;
+
+    /** Whether it writes. */
+    bool is_write;
+
+    /** The first register. */
+    uint8_t address;
+
+    /** How many registers. Up to MAD_VALUES_MAX can be written. */
+    uint8_t count;
+
+    /** What to write, or what has been read. */
+    uint16_t values[MAD_MAILBOX_REGISTERS];
+} mad_transfer;
 
 /**
  * What the rest of the system asks of a card, whatever its settings.
@@ -91,6 +155,9 @@ typedef struct mad_card_orders {
 
     /** Whether the card may be heard, once it is ready for that. */
     bool audible;
+
+    /** Whether the card has to be off. */
+    bool shut_down;
 } mad_card_orders;
 
 /**
@@ -143,15 +210,38 @@ typedef struct mad_card {
     /** When to use the bus again after the card has not answered. */
     mad_instant retry_at;
 
+    /** Whether it holds INT_N low. */
+    bool interrupting;
+
     /** Bits of INT_FLAGS that have been seen and are still to be
      * cleared. */
     uint16_t flags_to_clear;
 
+    /** Its INT_ENABLE register, when those were seen. */
+    uint16_t flags_enabled;
+
+    /** Bits of INT_FLAGS that have been cleared, and that nobody has dealt with
+     * yet. Only those that it uses INT_N for. */
+    uint16_t raised;
+
+    /** What someone else has asked for. */
+    mad_transfer transfer;
+
+    /** How far that has got. */
+    mad_transfer_stage transfer_stage;
+
+    /** When it was asked for. */
+    mad_instant transfer_from;
+
     /** When there is next something to do. */
     mad_instant next_step;
 
-    /** When the time limits for answering and becoming READY began. */
+    /** When the time limits for answering and becoming READY began, or the one
+     * for shutting down. */
     mad_instant started;
+
+    /** Whether the card has been told to shut down, if it has to. */
+    bool is_told;
 
     /** Its identity registers, all 0 until it has answered. */
     mad_card_identity identity;
@@ -209,6 +299,15 @@ void mad_card_start(mad_card *card, uint16_t restarts);
 void mad_card_set_present(mad_card *card, mad_instant now, bool present);
 
 /**
+ * Forgets the card's settings and restarts it, because the whole system starts
+ * again. It then counts as a new card.
+ *
+ * @param card The card.
+ * @param now The current time.
+ */
+void mad_card_start_again(mad_card *card, mad_instant now);
+
+/**
  * Finds the next thing to do for the card.
  *
  * @param card The card.
@@ -230,6 +329,49 @@ void mad_card_set_present(mad_card *card, mad_instant now, bool present);
  */
 void mad_card_done(mad_card *card, mad_instant now, bool answered,
                    const uint16_t *values);
+
+/**
+ * Says whether the card holds INT_N low, so that its INT_FLAGS are read at
+ * once.
+ *
+ * @param card The card.
+ * @param now The current time.
+ * @param low Whether it does.
+ */
+void mad_card_set_interrupt(mad_card *card, mad_instant now, bool low);
+
+/**
+ * Takes bits of INT_FLAGS that the card has raised, so that they are not
+ * reported again.
+ *
+ * @param card The card.
+ * @param mask The bits to take.
+ * @return Those of them that were raised.
+ */
+[[nodiscard]] uint16_t mad_card_take_interrupts(mad_card *card, uint16_t mask);
+
+/**
+ * Asks for a read or write, which waits until the card has all its settings.
+ * There can only be one at a time.
+ *
+ * @param card The card, whose transfer_stage is MAD_TRANSFER_NONE.
+ * @param now The current time.
+ * @param transfer What to do.
+ */
+void mad_card_ask(mad_card *card, mad_instant now,
+                  const mad_transfer *transfer);
+
+/**
+ * Finds out whether that has finished. If so, another one can be asked for, but
+ * mad_card::transfer still holds what was read.
+ *
+ * @param card The card.
+ * @param user Who wants to know.
+ * @return How far it has got, or MAD_TRANSFER_NONE if someone else has asked
+ * for it.
+ */
+[[nodiscard]] mad_transfer_stage mad_card_take_transfer(mad_card *card,
+                                                        mad_transfer_user user);
 
 /**
  * Says what the rest of the system asks of the card.
@@ -275,7 +417,8 @@ void mad_card_set_orders(mad_card *card, const mad_card_orders *orders);
 void mad_card_restore(mad_card *card, const mad_card_settings *settings);
 
 /**
- * Changes the card's settings, as a write to its registers does.
+ * Changes the card's settings, as a write to its registers does. A write that
+ * sets RESET in CONTROL restarts the card as well.
  *
  * @param card The card.
  * @param address The first register.

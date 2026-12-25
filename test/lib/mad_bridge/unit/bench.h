@@ -7,8 +7,11 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -104,16 +107,121 @@ struct Bench {
     /** Every frame it has sent. */
     std::vector<Frame> sent;
 
+    /** The registers of its card, by address divided by 2. */
+    std::array<std::uint16_t, 128> registers{};
+
+    /** What they hold after a reset. */
+    std::array<std::uint16_t, 128> reset_values{};
+
+    /** Every event it has given to its card: the type, the card that it is
+     * about, and the flags. */
+    std::vector<std::array<std::uint16_t, 3>> events;
+
+    /** Whether plug_in() has been called. Otherwise nothing answers for the
+     * card, and a test can play its part. */
+    bool has_card{};
+
+    /** A register, if any. The card takes long over reads and writes that begin
+     * there, until answer_now() is called. */
+    std::optional<std::uint8_t> slow_address;
+
+    /** The read or write that it has not answered yet. */
+    std::optional<mad_action> held_back;
+
     /**
      * Starts the bridge.
      *
      * @param capacity Its CAPACITY.
+     * @param is_power_on Whether its power has just been connected.
      */
-    explicit Bench(std::uint8_t capacity = MAD_CAPACITY) {
+    explicit Bench(std::uint8_t capacity = MAD_CAPACITY,
+                   bool is_power_on = false) {
         mad_bridge_config config{own_id, 1, {}};
         config.abilities.capacity = capacity;
+        config.is_power_on = is_power_on;
         mad_bridge_start(bridge.get(), {now}, &config);
         mad_bridge_set_link(bridge.get(), {now}, true);
+    }
+
+    /**
+     * Plugs in a card that is READY and does nothing but hold registers.
+     *
+     * @param card_id Its card ID.
+     * @param caps Its CAPS.
+     */
+    void plug_in(std::uint16_t card_id, std::uint16_t caps) {
+        has_card = true;
+        reset_values.fill(0);
+        reset_values[MAD_REG_ID / 2] = card_id;
+        reset_values[MAD_REG_CONTRACT / 2] = MAD_VERSION_CODE(2, 0, 0);
+        reset_values[MAD_REG_CAPS / 2] = caps;
+        reset_values[MAD_REG_RATES / 2] = MAD_RATE_48000;
+        reset_values[MAD_REG_STATUS / 2] = MAD_STATUS_READY;
+        reset_values[MAD_REG_INT_ENABLE / 2] = 0x0051;
+        registers = reset_values;
+        mad_bridge_set_card_present(bridge.get(), {now}, true);
+        run_for(0);
+    }
+
+    /**
+     * Does what the bridge asks for.
+     *
+     * @param action What it asks for.
+     */
+    void carry_out(const mad_action &action) {
+        const std::size_t first = action.address / 2;
+        if (action.kind == MAD_ACTION_SEND_FRAME) {
+            sent.emplace_back(action.frame, action.frame + action.frame_size);
+        } else if (!has_card) {
+            return;
+        } else if (action.kind == MAD_ACTION_CARD_POWER ||
+                   (action.kind == MAD_ACTION_CARD_RESET && action.on)) {
+            registers = reset_values;
+        } else if (slow_address == action.address &&
+                   (action.kind == MAD_ACTION_CARD_READ ||
+                    action.kind == MAD_ACTION_CARD_WRITE)) {
+            held_back = action;
+        } else if (action.kind == MAD_ACTION_CARD_READ) {
+            mad_bridge_card_done(bridge.get(), {now}, true, &registers[first]);
+        } else if (action.kind == MAD_ACTION_CARD_WRITE) {
+            for (std::size_t i = 0; i < action.count; ++i) {
+                registers.at(first + i) = action.address == MAD_REG_INT_FLAGS
+                                              ? std::uint16_t{0}
+                                              : action.values[i];
+            }
+            mad_bridge_card_done(bridge.get(), {now}, true, nullptr);
+            if (action.address == MAD_REG_EVENT_TYPE) {
+                REQUIRE(action.count == 3);
+                events.push_back(
+                    {action.values[0], action.values[1], action.values[2]});
+            }
+            if (action.address == MAD_REG_INT_FLAGS) {
+                mad_bridge_set_card_interrupt(bridge.get(), {now}, false);
+            }
+        }
+    }
+
+    /**
+     * Has the card answer whatever it has held back since slow_address was set,
+     * and be quick again.
+     */
+    void answer_now() {
+        slow_address.reset();
+        if (held_back) {
+            carry_out(*held_back);
+            held_back.reset();
+        }
+        run_for(0);
+    }
+
+    /**
+     * Has the card raise interrupts, which pulls INT_N low.
+     *
+     * @param flags The bits to set in INT_FLAGS.
+     */
+    void raise(std::uint16_t flags) {
+        registers[MAD_REG_INT_FLAGS / 2] |= flags;
+        mad_bridge_set_card_interrupt(bridge.get(), {now}, true);
     }
 
     /**
@@ -126,10 +234,7 @@ struct Bench {
         while (true) {
             mad_action action;
             while (mad_bridge_poll(bridge.get(), {now}, &action)) {
-                if (action.kind == MAD_ACTION_SEND_FRAME) {
-                    sent.emplace_back(action.frame,
-                                      action.frame + action.frame_size);
-                }
+                carry_out(action);
             }
             const std::uint64_t next = mad_bridge_next_poll(bridge.get()).ns;
             if (next > end) {
@@ -315,6 +420,34 @@ inline std::vector<Frame> commands_from(const Bench &bench,
         }
     }
     return found;
+}
+
+/**
+ * Delivers a command.
+ *
+ * @param bench The bridge under test.
+ * @param command The command.
+ * @param from Who sends it.
+ * @param id Its REQUEST_ID.
+ */
+inline void send(Bench &bench, const mad_command &command, mad_bridge_id from,
+                 std::uint16_t id) {
+    Frame frame(MAD_CONTROL_FRAME_MAX);
+    frame.resize(
+        mad_write_command_frame(&command, from, own_id, id, frame.data()));
+    bench.deliver(frame);
+}
+
+/**
+ * The result in the last reply to a command that a bridge has sent.
+ *
+ * @param bench The bridge under test, which has sent one.
+ * @return The result.
+ */
+inline int last_result(const Bench &bench) {
+    const auto replies = commands_from(bench, MAD_FRAME_REPLY);
+    REQUIRE_FALSE(replies.empty());
+    return replies.back()[17];
 }
 
 } // namespace mad::bridge::test::unit

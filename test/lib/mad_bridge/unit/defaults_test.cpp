@@ -223,6 +223,23 @@ TEST_CASE("With a mixer, everything goes through it") {
             }
         }
 
+        WHEN("another one takes over, and some inputs have align groups") {
+            state.routes[0].align_group = 3;
+            state.routes[1].align_group = 4;
+            state.cards[1].present = false;
+            const mad_state_card &added = add_card(state, mixer);
+            mad_defaults_add_routes(&state, enough, added.handle);
+
+            THEN("the inputs keep them, and the old mixer is not used") {
+                REQUIRE(routes_of(state) == "0>2.1 6>5.1 1>6.1 ");
+                REQUIRE(state.routes[0].align_group == 3);
+                REQUIRE(state.routes[1].align_group == 4);
+                mad_defaults_add_routes(&state, enough, no_mixer);
+                REQUIRE(routes_of(state) == "0>2.1 6>5.1 1>6.1 ");
+                REQUIRE(enabled_in(state) == "100011");
+            }
+        }
+
         WHEN("a mixer is added while the one in use works") {
             const mad_state_card &added = add_card(state, mixer);
             mad_defaults_add_routes(&state, enough, added.handle);

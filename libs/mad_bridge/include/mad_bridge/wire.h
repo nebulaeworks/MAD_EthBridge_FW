@@ -84,15 +84,22 @@ typedef enum mad_message : uint8_t {
     MAD_MESSAGE_GET_STATE = 4,
 
     /** A request to write or read registers, and its reply. */
-    MAD_MESSAGE_COMMAND = 5
+    MAD_MESSAGE_COMMAND = 5,
+
+    /** Something that a card wants controllers to know, and its reply. */
+    MAD_MESSAGE_EVENT = 6
 } mad_message;
 
 /**
- * The RESULT field of a reply. Only the results in use so far are listed.
+ * The RESULT field of a reply, which is also what MBOX_RESULT holds. A bus
+ * error counts as no answer here, because bridges can't tell them apart.
  */
 typedef enum mad_result : uint8_t {
-    /** The request was carried out. */
+    /** The request was carried out, or will be. */
     MAD_RESULT_SUCCESS = 0,
+
+    /** Whoever has to carry it out can't be reached. */
+    MAD_RESULT_NO_ANSWER = 1,
 
     /** The card that it is for is not there. */
     MAD_RESULT_UNKNOWN_TARGET = 3,
@@ -534,19 +541,92 @@ size_t mad_write_command_frame(const mad_command *command, mad_bridge_id from,
                                uint8_t *bytes);
 
 /**
- * Writes a whole Ethernet frame that replies to a COMMAND that wrote
- * registers, or that was not carried out.
+ * What comes back after a COMMAND.
+ */
+typedef struct mad_command_reply {
+    /** How it went. */
+    mad_result result;
+
+    /** How many registers were read. 0 after a write, or if it failed. */
+    uint8_t count;
+
+    /** What was read. */
+    uint16_t values[MAD_VALUES_MAX];
+} mad_command_reply;
+
+/**
+ * Reads a whole reply to a COMMAND.
  *
- * @param result How it went.
+ * @param header Its control header.
+ * @param body What follows that.
+ * @param reply Where to put the result.
+ * @return Whether it is a possible reply.
+ */
+[[nodiscard]] bool mad_read_command_reply(const mad_control_header *header,
+                                          const uint8_t *body,
+                                          mad_command_reply *reply);
+
+/**
+ * Writes a whole Ethernet frame that replies to a COMMAND.
+ *
+ * @param reply What to say.
  * @param from The bridge that replies.
  * @param to The bridge that sent the command.
  * @param request_id Which request it replies to.
  * @param bytes Where to write it. Needs MAD_CONTROL_FRAME_MAX bytes.
  * @return How many bytes were written.
  */
-size_t mad_write_command_reply_frame(mad_result result, mad_bridge_id from,
-                                     mad_bridge_id to, uint16_t request_id,
-                                     uint8_t *bytes);
+size_t mad_write_command_reply_frame(const mad_command_reply *reply,
+                                     mad_bridge_id from, mad_bridge_id to,
+                                     uint16_t request_id, uint8_t *bytes);
+
+/**
+ * An EVENT message: a card has raised an interrupt.
+ */
+typedef struct mad_card_event {
+    /** The card. */
+    mad_handle card;
+
+    /** Its INT_FLAGS. */
+    uint16_t flags;
+} mad_card_event;
+
+/**
+ * Reads a whole EVENT request.
+ *
+ * @param body What follows the control header.
+ * @param size The LENGTH from the control header.
+ * @param event Where to put the result.
+ * @return Whether size is right for it.
+ */
+[[nodiscard]] bool mad_read_event(const uint8_t *body, size_t size,
+                                  mad_card_event *event);
+
+/**
+ * Writes a whole Ethernet frame that sends an EVENT to a bridge.
+ *
+ * @param event The event.
+ * @param from The bridge that sends it.
+ * @param to The bridge whose controller is to be told.
+ * @param request_id Identifies the reply.
+ * @param bytes Where to write it. Needs MAD_CONTROL_FRAME_MAX bytes.
+ * @return How many bytes were written.
+ */
+size_t mad_write_event_frame(const mad_card_event *event, mad_bridge_id from,
+                             mad_bridge_id to, uint16_t request_id,
+                             uint8_t *bytes);
+
+/**
+ * Writes a whole Ethernet frame that says an EVENT has arrived.
+ *
+ * @param from The bridge that replies.
+ * @param to The bridge that sent the event.
+ * @param request_id Which request it replies to.
+ * @param bytes Where to write it. Needs MAD_CONTROL_FRAME_MAX bytes.
+ * @return How many bytes were written.
+ */
+size_t mad_write_event_reply_frame(mad_bridge_id from, mad_bridge_id to,
+                                   uint16_t request_id, uint8_t *bytes);
 
 #ifdef __cplusplus
 }

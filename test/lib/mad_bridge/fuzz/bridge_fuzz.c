@@ -5,7 +5,8 @@
  * what does, looking for something that makes a bridge misuse memory, send
  * memory that was never written, or never finish. Each bridge must also be
  * able to read whatever the other sends, and once the network works again they
- * must agree on a coordinator and on the shared state.
+ * must agree on a coordinator and on the shared state, and have completed every
+ * command that a controller has shown them.
  *
  * This is C, like the library, because MemorySanitizer needs everything that
  * runs to be compiled with it, and the C++ standard library is not.
@@ -48,6 +49,9 @@ static constexpr size_t SETTINGS_SIZE = 72;
 
 /** Bytes before the data in a STATE message. */
 static constexpr size_t PART_HEADER_SIZE = 28;
+
+/** Registers that a card has room for. */
+static constexpr size_t REGISTERS = 128;
 
 /** Frames that can be on their way at once. Any more are lost. */
 static constexpr size_t QUEUE_SIZE = 32;
@@ -110,6 +114,9 @@ enum event {
     /** The shared time changes. */
     EVENT_CLOCK,
 
+    /** A controller shows a command, or raises other interrupts. */
+    EVENT_MAILBOX,
+
     /** How many kinds there are. */
     EVENT_COUNT
 };
@@ -140,6 +147,18 @@ typedef struct sent_frame {
 } sent_frame;
 
 /**
+ * A controller card that does what it should, apart from what it shows in its
+ * mailbox. Any other card answers at random.
+ */
+typedef struct controller_card {
+    /** Whether the bridge has one. */
+    bool is_used;
+
+    /** Its registers, by address divided by 2. */
+    uint16_t registers[REGISTERS];
+} controller_card;
+
+/**
  * The bridges and what is between them.
  */
 typedef struct fuzz_network {
@@ -148,6 +167,9 @@ typedef struct fuzz_network {
 
     /** Whether each has a card. */
     bool has_card[BRIDGES];
+
+    /** Those cards, if they are controllers. */
+    controller_card controllers[BRIDGES];
 
     /** The time, which both bridges' own clocks agree on. */
     mad_instant now;
@@ -226,8 +248,13 @@ static void check_readable(const uint8_t *bytes, size_t size) {
     } else if (header.message == MAD_MESSAGE_COMMAND) {
         mad_command command;
         require(header.type == MAD_FRAME_REPLY
-                    ? header.length == 0
+                    ? header.length <= 2 * (size_t)MAD_VALUES_MAX
                     : mad_read_command(body, header.length, &command));
+    } else if (header.message == MAD_MESSAGE_EVENT) {
+        mad_card_event event;
+        require(header.type == MAD_FRAME_REPLY
+                    ? header.length == 0
+                    : mad_read_event(body, header.length, &event));
     } else if (header.length > 0) {
         mad_state_part part;
         require(mad_read_state_part(body, header.length, &part));
@@ -358,6 +385,57 @@ static void send(fuzz_network *network, size_t from, const mad_action *action) {
 }
 
 /**
+ * Starts a controller card from reset.
+ *
+ * @param card The card.
+ */
+static void reset_controller(controller_card *card) {
+    memset(card->registers, 0, sizeof card->registers);
+    card->registers[MAD_REG_ID / 2] = 0x0C01;
+    card->registers[MAD_REG_CONTRACT / 2] = MAD_VERSION_CODE(2, 0, 0);
+    card->registers[MAD_REG_CAPS / 2] = MAD_CAP_HID | MAD_CAP_AUDIO_SINK;
+    card->registers[MAD_REG_RATES / 2] = MAD_RATE_48000;
+    card->registers[MAD_REG_STATUS / 2] =
+        MAD_STATUS_READY | MAD_STATUS_CLOCK_LOCK;
+    card->registers[MAD_REG_INT_ENABLE / 2] = MAD_INT_READY | MAD_INT_MAILBOX;
+}
+
+/**
+ * Tells a bridge whether its controller card holds INT_N low.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ */
+static void update_interrupt(fuzz_network *network, size_t at) {
+    const uint16_t *registers = network->controllers[at].registers;
+    mad_bridge_set_card_interrupt(network->bridges[at], network->now,
+                                  (registers[MAD_REG_INT_FLAGS / 2] &
+                                   registers[MAD_REG_INT_ENABLE / 2]) != 0);
+}
+
+/**
+ * Has a controller card carry out a write.
+ *
+ * @param card The card.
+ * @param action What to write.
+ */
+static void write_controller(controller_card *card, const mad_action *action) {
+    for (size_t i = 0; i < action->count; ++i) {
+        const size_t at = action->address / 2 + i;
+        const uint16_t value = action->values[i];
+        require(at < REGISTERS);
+        if (at == MAD_REG_INT_FLAGS / 2) {
+            card->registers[at] &= (uint16_t)~value;
+        } else {
+            card->registers[at] = value;
+        }
+        if (at == MAD_REG_CONTROL / 2 && (value & MAD_CONTROL_SHUTDOWN) != 0) {
+            card->registers[MAD_REG_STATUS / 2] |= MAD_STATUS_SHUTDOWN_OK;
+        }
+    }
+}
+
+/**
  * Has a card answer, or not.
  *
  * @internal
@@ -366,10 +444,13 @@ static void send(fuzz_network *network, size_t from, const mad_action *action) {
  *
  * @param network The network.
  * @param at Which bridge asks.
- * @param count How many registers it reads, or 0 if it writes one.
+ * @param action What it asks for.
  */
-static void answer(fuzz_network *network, size_t at, size_t count) {
-    const bool answered = (take(&network->input) & 1U) != 0;
+static void answer(fuzz_network *network, size_t at, const mad_action *action) {
+    controller_card *card = &network->controllers[at];
+    const size_t count =
+        action->kind == MAD_ACTION_CARD_READ ? action->count : 0;
+    const bool answered = card->is_used || (take(&network->input) & 1U) != 0;
     uint16_t *values = nullptr;
     if (answered && count > 0) {
         values = malloc(count * sizeof *values);
@@ -377,11 +458,17 @@ static void answer(fuzz_network *network, size_t at, size_t count) {
             abort();
         }
         for (size_t i = 0; i < count; ++i) {
-            values[i] = take_u16(&network->input);
+            values[i] = card->is_used ? card->registers[action->address / 2 + i]
+                                      : take_u16(&network->input);
         }
+    } else if (card->is_used) {
+        write_controller(card, action);
     }
     mad_bridge_card_done(network->bridges[at], network->now, answered, values);
     free(values);
+    if (card->is_used) {
+        update_interrupt(network, at);
+    }
 }
 
 /**
@@ -402,13 +489,13 @@ static void run(fuzz_network *network, size_t at) {
             send(network, at, &action);
             break;
         case MAD_ACTION_CARD_READ:
-            answer(network, at, action.count);
-            break;
         case MAD_ACTION_CARD_WRITE:
-            answer(network, at, 0);
+            answer(network, at, &action);
             break;
         case MAD_ACTION_CARD_POWER:
         case MAD_ACTION_CARD_RESET:
+            reset_controller(&network->controllers[at]);
+            break;
         case MAD_ACTION_CARD_CLOCKS:
             break;
         }
@@ -542,7 +629,7 @@ static void deliver_message(fuzz_network *network, size_t to) {
         .result = (kind & 0x40U) != 0 ? take(input) : MAD_RESULT_SUCCESS,
         // Replies are only taken if they match what was asked.
         .request_id = message == MAD_MESSAGE_COMMAND
-                          ? coordination->command.id
+                          ? coordination->commands[0].id
                           : coordination->request.id};
     if ((kind & 0x20U) != 0) {
         header.request_id = take_u16(input);
@@ -683,6 +770,30 @@ static void deliver_strangers(fuzz_network *network, size_t to) {
 }
 
 /**
+ * Takes the address of a register, which is usually one that can be written.
+ *
+ * @param input What is left of the fuzzer's choices.
+ * @param is_host Whether it is a Host register, and not a card's.
+ * @return The address.
+ */
+static uint8_t take_address(fuzz_input *input, bool is_host) {
+    static const uint8_t host[] = {
+        MAD_HOST_REG_RATE_REQUEST, MAD_HOST_REG_POWER_OFF,
+        MAD_HOST_REG_CARD_INDEX,   MAD_HOST_REG_ROUTE_DEST,
+        MAD_HOST_REG_ROUTE_APPLY,  MAD_HOST_REG_SIZE_REQUEST,
+        MAD_HOST_REG_ALIGN_GROUP,  MAD_HOST_REG_POWER_ON};
+    static const uint8_t card[] = {MAD_REG_CONTROL,     MAD_REG_GAIN_L,
+                                   MAD_REG_MUTE,        MAD_REG_INPUT_ENABLE,
+                                   MAD_REG_INT_ENABLE,  MAD_REG_INPUT_GAIN_1,
+                                   MAD_REG_INPUT_PAN_1, 0x60};
+    const uint8_t choice = take(input);
+    if ((choice & 0x80U) != 0) {
+        return take(input);
+    }
+    return is_host ? host[choice % sizeof host] : card[choice % sizeof card];
+}
+
+/**
  * Delivers a proper command for the bridge's own card, from the other bridge.
  *
  * @param network The network.
@@ -695,11 +806,17 @@ static void deliver_command(fuzz_network *network, size_t to) {
     const mad_state_card *entry =
         mad_state_find_card(mad_store_held(&bridge->store), bridge->config.id);
     const uint8_t how = take(input);
-    mad_command command = {
-        .target = {entry != nullptr ? entry->handle.value : take_u16(input)},
-        .address = take(input),
-        .opcode = (how & 0x10U) != 0 ? MAD_OPCODE_READ : MAD_OPCODE_WRITE,
-        .count = (uint8_t)(1 + (how & 0x0FU))};
+    const uint16_t handle =
+        entry != nullptr ? entry->handle.value : take_u16(input);
+    const bool is_host = (how & 0x20U) != 0;
+    mad_command command = {.target = {is_host ? MAD_HOST_HANDLE : handle},
+                           .address = take_address(input, is_host),
+                           .opcode = (how & 0x10U) != 0 ? MAD_OPCODE_READ
+                                                        : MAD_OPCODE_WRITE,
+                           .count = (uint8_t)(1 + (how & 0x0FU)),
+                           .route_dest = is_host ? handle : 0,
+                           .route_input = is_host ? take(input) : 0,
+                           .route_source = is_host ? handle : 0};
     for (size_t i = 0; i < command.count; ++i) {
         command.values[i] = take_u16(input);
     }
@@ -707,6 +824,67 @@ static void deliver_command(fuzz_network *network, size_t to) {
     const size_t size = mad_write_command_frame(
         &command, other->config.id, bridge->config.id, take_u16(input), frame);
     deliver(network, to, frame, size);
+}
+
+/**
+ * Plugs in a card, or pulls it out.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ */
+static void swap_card(fuzz_network *network, size_t at) {
+    controller_card *card = &network->controllers[at];
+    network->has_card[at] = !network->has_card[at];
+    card->is_used =
+        network->has_card[at] && (take(&network->input) & 0x01U) != 0;
+    reset_controller(card);
+    mad_bridge_set_card_interrupt(network->bridges[at], network->now, false);
+    mad_bridge_set_card_present(network->bridges[at], network->now,
+                                network->has_card[at]);
+}
+
+/**
+ * Has a controller show a command, which may be nonsense, or raise other
+ * interrupts.
+ *
+ * @param network The network.
+ * @param at Which bridge has the controller.
+ */
+static void show_command(fuzz_network *network, size_t at) {
+    fuzz_input *input = &network->input;
+    const uint8_t how = take(input);
+    uint16_t *registers = network->controllers[at].registers;
+    if ((how & 0x80U) != 0) {
+        registers[MAD_REG_INT_FLAGS / 2] |= take_u16(input);
+        registers[MAD_REG_STATUS / 2] ^= take(input);
+        update_interrupt(network, at);
+        return;
+    }
+    const mad_state *held = mad_store_held(&network->bridges[at]->store);
+    uint16_t handle = MAD_HOST_HANDLE;
+    if ((how & 0x03U) == 1) {
+        handle = take_u16(input);
+    } else if ((how & 0x03U) > 1 && held->card_count > 0) {
+        handle = held->cards[take(input) % held->card_count].handle.value;
+    }
+    uint16_t *mailbox = &registers[MAD_REG_MBOX_STATUS / 2];
+    mailbox[0] = (how & 0x40U) != 0 ? take_u16(input) : MAD_MAILBOX_PENDING;
+    mailbox[1] = handle;
+    mailbox[2] = (how & 0x20U) != 0
+                     ? take_u16(input)
+                     : take_address(input, handle == MAD_HOST_HANDLE);
+    mailbox[3] = (how & 0x10U) != 0 ? take_u16(input) : 1 + take(input) % 16;
+    mailbox[4] = (how & 0x08U) != 0 ? take_u16(input) : take(input) & 0x01U;
+    for (size_t i = 0; i < 16; ++i) {
+        const uint8_t value = take(input);
+        // A handle is often what is needed, and hard to guess.
+        registers[MAD_REG_MBOX_DATA_1 / 2 + i] =
+            (value & 0x80U) != 0 && held->card_count > 0
+                ? held->cards[value % held->card_count].handle.value
+                : value;
+    }
+    registers[MAD_REG_INT_FLAGS / 2] |= MAD_INT_MAILBOX;
+    update_interrupt(network, at);
 }
 
 /**
@@ -802,6 +980,22 @@ static void check_agreement(const fuzz_network *network) {
 }
 
 /**
+ * Checks that no controller waits for a command to be completed. The contract
+ * has every command end, even if it makes no sense.
+ *
+ * @param network The network.
+ */
+static void check_mailboxes(const fuzz_network *network) {
+    for (size_t i = 0; i < BRIDGES; ++i) {
+        const controller_card *card = &network->controllers[i];
+        require(!card->is_used ||
+                network->bridges[i]->card.phase != MAD_CARD_RUNNING ||
+                card->registers[MAD_REG_MBOX_STATUS / 2] !=
+                    MAD_MAILBOX_PENDING);
+    }
+}
+
+/**
  * Has the next thing happen.
  *
  * @param network The network.
@@ -842,9 +1036,12 @@ static void happen(fuzz_network *network) {
         mad_bridge_set_link(bridge, network->now, !bridge->link_up);
         break;
     case EVENT_CARD:
-        network->has_card[at] = !network->has_card[at];
-        mad_bridge_set_card_present(bridge, network->now,
-                                    network->has_card[at]);
+        swap_card(network, at);
+        break;
+    case EVENT_MAILBOX:
+        if (network->controllers[at].is_used) {
+            show_command(network, at);
+        }
         break;
     case EVENT_CLOCK: {
         const uint8_t how = take(input);
@@ -881,6 +1078,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     network->input = (fuzz_input){data, size};
     network->now.ns = SECOND;
+    const uint8_t how = take(&network->input);
     for (size_t i = 0; i < BRIDGES; ++i) {
         // Not cleared, so that MemorySanitizer notices what is left unset.
         network->bridges[i] = malloc(sizeof *network->bridges[i]);
@@ -890,12 +1088,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         const mad_bridge_config config = {
             .id = {{0x02, 0, 0, 0, 0, (uint8_t)(i + 1)}},
             .seed = i,
-            .abilities = {.rates = MAD_RATE_48000, .inputs = 2}};
+            .abilities = {.rates = MAD_RATE_48000, .inputs = 2},
+            .is_power_on = ((how >> (3 + i)) & 0x01U) != 0};
         mad_bridge_start(network->bridges[i], network->now, &config);
         mad_bridge_set_link(network->bridges[i], network->now, true);
+        if (((how >> (5 + i)) & 0x01U) != 0) {
+            swap_card(network, i);
+        }
     }
 
-    const uint8_t how = take(&network->input);
     if ((how & 0x01U) != 0) {
         // They meet first, and choose a coordinator.
         work_normally(network, TIME_TO_MEET);
@@ -910,6 +1111,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         // Most of the time would go into this, so not every test does it.
         work_normally(network, TIME_TO_AGREE);
         check_agreement(network);
+        check_mailboxes(network);
     }
 
     for (size_t i = 0; i < BRIDGES; ++i) {

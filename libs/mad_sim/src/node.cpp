@@ -43,7 +43,7 @@ Node::Node(Scheduler &scheduler, Random &random, Switch &network,
                [this] {
                    return mad_clock_may_be_master(&bridge_.clock, local_now());
                }}) {
-    start();
+    start_bridge(true);
 }
 
 /**
@@ -88,10 +88,26 @@ void Node::power_off() {
  *
  */
 void Node::power_on(Duration link_time) {
-    if (powered_) {
-        return;
+    if (!powered_) {
+        start(true, link_time);
     }
-    start();
+}
+
+/**
+ *
+ */
+void Node::crash() {
+    if (powered_) {
+        power_off();
+        start(false, {});
+    }
+}
+
+/**
+ *
+ */
+void Node::start(bool is_power_on, Duration link_time) {
+    start_bridge(is_power_on);
     if (card_) {
         mad_bridge_set_card_present(&bridge_, local_now(), true);
     }
@@ -109,6 +125,17 @@ void Node::power_on(Duration link_time) {
 void Node::insert_card(const CardConfig &config) {
     remove_card();
     card_ = std::make_unique<Card>(scheduler_, config);
+    // The bridge is told afterwards, as this can happen while the node carries
+    // out what the bridge asked for.
+    card_->on_interrupt([this] {
+        if (powered_) {
+            later(Duration::zero(), [this] {
+                mad_bridge_set_card_interrupt(&bridge_, local_now(),
+                                              card_ && card_->interrupting());
+                run();
+            });
+        }
+    });
     if (powered_) {
         mad_bridge_set_card_present(&bridge_, local_now(), true);
         run();
@@ -121,6 +148,7 @@ void Node::insert_card(const CardConfig &config) {
 void Node::remove_card() {
     card_.reset();
     if (powered_) {
+        mad_bridge_set_card_interrupt(&bridge_, local_now(), false);
         mad_bridge_set_card_present(&bridge_, local_now(), false);
         run();
     }
@@ -163,13 +191,16 @@ mad_instant Node::local_now() const {
 /**
  *
  */
-void Node::start() {
+void Node::start_bridge(bool is_power_on) {
     powered_ = true;
     local_offset_ =
         static_cast<std::uint64_t>(random_.below(largest_local_offset).count());
     const mad_bridge_config bridge_config{.id = config_.id,
                                           .seed = random_.next(),
-                                          .abilities = config_.abilities};
+                                          .abilities = config_.abilities,
+                                          .firmware_version =
+                                              MAD_VERSION_CODE(0, 1, 0),
+                                          .is_power_on = is_power_on};
     mad_bridge_start(&bridge_, local_now(), &bridge_config);
     // Until it hears of another, a bridge's shared time is its own.
     clock_.start({local_now().ns});

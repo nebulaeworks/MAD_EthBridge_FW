@@ -146,24 +146,6 @@ static mad_state_card *add_entry(mad_state *state, mad_bridge_id bridge) {
 }
 
 /**
- * Forgets the routes to and from a card.
- *
- * @param state The state.
- * @param handle The card's handle.
- */
-static void drop_routes(mad_state *state, mad_handle handle) {
-    uint16_t kept = 0;
-    for (size_t i = 0; i < state->route_count; ++i) {
-        const mad_state_route route = state->routes[i];
-        if (route.dest.value != handle.value &&
-            route.source.value != handle.value) {
-            state->routes[kept++] = route;
-        }
-    }
-    state->route_count = kept;
-}
-
-/**
  * Marks a card as absent.
  *
  * @param entry The card's entry.
@@ -212,7 +194,7 @@ static bool update_card(mad_state *state, const mad_bridge_message *message,
     if (identified) {
         if (entry->card.contract == 0 || entry->card.id != message->card.id) {
             // If there was a card before, a different one has taken its place.
-            drop_routes(state, entry->handle);
+            mad_routes_drop_card(state, entry->handle);
             updated.size_request = 0;
             updated.size_in_use = 0;
             *is_newcomer = true;
@@ -405,9 +387,10 @@ static void forget_newcomers(mad_bridge *bridge) {
 void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
     const mad_state_version none = {};
     mad_exchange_cancel(bridge);
-    mad_commands_cancel(bridge);
+    mad_commands_cancel(bridge, MAD_USER_SETUP);
     bridge->coordination.follows = bridge->config.id;
     bridge->coordination.unfit = none;
+    mad_store_drop_draft(&bridge->store);
     mad_memory_begin_to_follow(bridge);
 
     mad_coordinator *coordinator = &bridge->coordination.coordinator;
@@ -426,9 +409,12 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
 void mad_coordinator_stop(mad_bridge *bridge) {
     const mad_bridge_id none = {};
     mad_exchange_cancel(bridge);
-    mad_commands_cancel(bridge);
+    mad_commands_cancel(bridge, MAD_USER_SETUP);
+    mad_store_drop_draft(&bridge->store);
     bridge->coordination.follows = none;
     bridge->coordination.coordinator.rounds = 0;
+    bridge->coordination.coordinator.queued = 0;
+    bridge->coordination.coordinator.sends_queued = false;
 }
 
 /**
@@ -487,6 +473,70 @@ void mad_coordinator_adopted(mad_bridge *bridge, mad_instant now,
 }
 
 /**
+ * Turns the system on, with nothing left of the setup from before.
+ *
+ * @internal
+ * Until the bridges say otherwise, their last messages are about the time
+ * before this. Startup therefore begins as if all of them had just arrived.
+ *
+ * @param bridge The coordinator.
+ * @param now The current time.
+ * @param state The state, which is off.
+ */
+static void turn_on(mad_bridge *bridge, mad_instant now, mad_state *state) {
+    mad_coordinator *coordinator = &bridge->coordination.coordinator;
+    coordinator->power_on_due = false;
+    coordinator->queued = 0;
+    coordinator->sends_queued = false;
+    coordinator->rate_requested = false;
+    coordinator->rate_applies = false;
+    coordinator->since = now;
+    bridge->coordination.last_arrival = now;
+    mad_commands_cancel(bridge, MAD_USER_SETUP);
+    forget_newcomers(bridge);
+
+    state->card_count = 0;
+    state->route_count = 0;
+    state->host_status = 0;
+    state->rate = FIRST_RATE;
+    state->rate_request = 0;
+    state->network_time_us = 0;
+    state->on = true;
+    state->defaults_apply = true;
+    state->is_new = false;
+    state->is_chosen = true;
+}
+
+/**
+ * Starts the system from nothing, if there is no state or it has to be turned
+ * on.
+ *
+ * @internal
+ * Every bridge has to apply the state that is off before the one that is on.
+ *
+ * @param bridge The coordinator.
+ * @param now The current time.
+ * @param state The draft.
+ * @return Whether it has.
+ */
+static bool begin_system(mad_bridge *bridge, mad_instant now,
+                         mad_state *state) {
+    const mad_store *store = &bridge->store;
+    if (mad_state_version_is_none(mad_store_held(store)->version)) {
+        state->rate = FIRST_RATE;
+        state->on = true;
+        state->defaults_apply = true;
+        state->is_new = true;
+        return true;
+    }
+    if (bridge->coordination.coordinator.power_on_due && !store->current.on) {
+        turn_on(bridge, now, state);
+        return true;
+    }
+    return false;
+}
+
+/**
  *
  */
 void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
@@ -507,25 +557,20 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     coordinator->adopting = false;
 
     const mad_state_version held = mad_store_held(store)->version;
-    const bool has_none = mad_state_version_is_none(held);
-    if (has_none || is_outranked(bridge, held)) {
+    if (mad_state_version_is_none(held) || is_outranked(bridge, held)) {
         coordinator->new_generation = true;
     }
     if (store->next_waiting && !coordinator->new_generation) {
         return;
     }
 
+    // If there is a draft already, a controller has changed something.
+    bool changed = store->has_draft || coordinator->new_generation;
     mad_state *state = mad_store_draft(store);
-    if (has_none) {
-        state->rate = FIRST_RATE;
-        state->on = true;
-        state->defaults_apply = true;
-        state->is_new = true;
-    }
-    bool changed =
-        update_cards(bridge, now, state) || coordinator->new_generation;
+    changed |= begin_system(bridge, now, state);
+    changed |= update_cards(bridge, now, state);
     const bool is_startup =
-        (state->host_status & MAD_HOST_STARTUP_COMPLETE) == 0 &&
+        state->on && (state->host_status & MAD_HOST_STARTUP_COMPLETE) == 0 &&
         startup_is_over(bridge, now, state);
     if (is_startup) {
         state->host_status |= MAD_HOST_STARTUP_COMPLETE;
@@ -539,6 +584,8 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     if (changed) {
         mad_routes_plan(state);
         publish(bridge, now, state);
+    } else {
+        mad_store_drop_draft(store);
     }
     mad_setup_write_cards(bridge, now);
 }

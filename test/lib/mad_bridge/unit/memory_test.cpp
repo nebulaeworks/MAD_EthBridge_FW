@@ -300,10 +300,10 @@ std::vector<mad_command> obey(Bench &bench) {
             REQUIRE(mad_read_command(frame.data() + 22, frame.size() - 22,
                                      &command));
             obeyed.push_back(command);
+            const mad_command_reply done{};
             Frame reply(MAD_CONTROL_FRAME_MAX);
             reply.resize(mad_write_command_reply_frame(
-                MAD_RESULT_SUCCESS, peer_id, own_id, request_id(frame),
-                reply.data()));
+                &done, peer_id, own_id, request_id(frame), reply.data()));
             bench.deliver(reply);
         }
         bench.run_for(1 * ms);

@@ -64,6 +64,8 @@ bool mad_store_finish(mad_store *store) {
     store->next.version = assembly->version;
     store->next.apply_at = assembly->apply_at;
     store->next_waiting = true;
+    // A draft was about the state that this one replaces.
+    store->has_draft = false;
     return true;
 }
 
@@ -76,16 +78,26 @@ void mad_store_abandon(mad_store *store) { store->assembly.active = false; }
  *
  */
 mad_state *mad_store_draft(mad_store *store) {
-    if (!store->next_waiting) {
-        store->next = store->current;
+    if (!store->has_draft) {
+        store->draft = *mad_store_held(store);
+        store->has_draft = true;
     }
-    return &store->next;
+    return &store->draft;
 }
 
 /**
  *
  */
-void mad_store_commit(mad_store *store) { store->next_waiting = true; }
+void mad_store_commit(mad_store *store) {
+    store->next = store->draft;
+    store->next_waiting = true;
+    store->has_draft = false;
+}
+
+/**
+ *
+ */
+void mad_store_drop_draft(mad_store *store) { store->has_draft = false; }
 
 /**
  *

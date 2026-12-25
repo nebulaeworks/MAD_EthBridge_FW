@@ -2,6 +2,7 @@
 
 #include "mad_sim/card.h"
 #include "mad_sim/checks.h"
+#include "mad_sim/mailbox.h"
 #include "mad_sim/node.h"
 #include "mad_sim/ptp.h"
 #include "mad_sim/random.h"

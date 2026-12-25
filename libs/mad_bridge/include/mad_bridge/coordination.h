@@ -67,9 +67,26 @@ typedef struct mad_state_reply {
     mad_instant due;
 } mad_state_reply;
 
-/** Commands that a bridge remembers having carried out. While they are all
- * recent, it takes no more, and the sender tries again. */
-constexpr size_t MAD_COMMANDS_MAX = 16;
+/** Requests that a bridge remembers having replied to. If there are more in a
+ * second, it forgets the oldest ones sooner. By then, nobody repeats those. */
+constexpr size_t MAD_RECORDS_MAX = 32;
+
+/**
+ * The parts of a bridge that send commands. Each has one at a time.
+ */
+typedef enum mad_command_user : uint8_t {
+    /** The coordinator, to set up cards. */
+    MAD_USER_SETUP,
+
+    /** The bridge's own controller. */
+    MAD_USER_CONTROLLER,
+
+    /** The bridge itself, to turn the system on. */
+    MAD_USER_POWER,
+
+    /** How many there are. */
+    MAD_USER_COUNT
+} mad_command_user;
 
 /**
  * A COMMAND request that this bridge has made.
@@ -77,6 +94,9 @@ constexpr size_t MAD_COMMANDS_MAX = 16;
 typedef struct mad_command_request {
     /** Whether it is still going on. */
     bool active;
+
+    /** Whether it has ended, and its user has not been told. */
+    bool ended;
 
     /** The bridge that is to carry it out. */
     mad_bridge_id target;
@@ -92,15 +112,21 @@ typedef struct mad_command_request {
 
     /** When to send it again, or give up. */
     mad_instant due;
+
+    /** What has come back, once it has ended. */
+    mad_command_reply reply;
 } mad_command_request;
 
 /**
- * A COMMAND request that this bridge has replied to, or is about to. It must
+ * A COMMAND or EVENT request that this bridge has replied to, or will. It must
  * not carry out the same one twice.
  */
-typedef struct mad_command_record {
+typedef struct mad_request_record {
     /** Whether this entry has ever been used. */
     bool in_use;
+
+    /** Whether it is an EVENT. */
+    bool is_event;
 
     /** Who made it. */
     mad_bridge_id source;
@@ -111,12 +137,15 @@ typedef struct mad_command_record {
     /** When it was last received. */
     mad_instant taken_at;
 
-    /** How it went. */
-    mad_result result;
+    /** Whether it is still being carried out. */
+    bool is_pending;
 
     /** Whether the reply is still to be sent. */
     bool reply_due;
-} mad_command_record;
+
+    /** What the reply says. */
+    mad_command_reply reply;
+} mad_request_record;
 
 /**
  * What the coordinator has decided about a bridge and its card.
@@ -136,11 +165,27 @@ typedef enum mad_place : uint8_t {
     MAD_PLACE_LEFT_OUT
 } mad_place;
 
+/** Commands to cards that a coordinator can have accepted and not sent yet. */
+constexpr size_t MAD_QUEUE_MAX = 16;
+
 /**
  * A bridge's work as coordinator. It only matters while the bridge follows
  * itself.
  */
 typedef struct mad_coordinator {
+    /** The commands from controllers that write CONTROL or INPUT_ENABLE, in
+     * the order in which it accepted them. */
+    mad_command queue[MAD_QUEUE_MAX];
+
+    /** How many there are. */
+    uint8_t queued;
+
+    /** Whether one of them is on its way, as the request of MAD_USER_SETUP. */
+    bool sends_queued;
+
+    /** The place of that one in the queue. */
+    uint8_t sent_at;
+
     /** Whether there is room for its own card. */
     mad_place own_place;
 
@@ -150,6 +195,13 @@ typedef struct mad_coordinator {
 
     /** The smallest CAPACITY in the system. */
     uint8_t capacity;
+
+    /** Whether it has been asked to turn the system on. That waits until every
+     * bridge has turned its card off. */
+    bool power_on_due;
+
+    /** Whether a user has asked for a sample rate since it was last chosen. */
+    bool rate_requested;
 
     /** Whether a rate change is in progress, and the new rate applies. */
     bool rate_applies;
@@ -267,11 +319,11 @@ typedef struct mad_coordination {
     /** The states it is sending to those who asked. */
     mad_state_reply replies[MAD_REPLIES_MAX];
 
-    /** The command it has sent. */
-    mad_command_request command;
+    /** The commands it has sent, one for each mad_command_user. */
+    mad_command_request commands[MAD_USER_COUNT];
 
-    /** The commands it has carried out. */
-    mad_command_record commands[MAD_COMMANDS_MAX];
+    /** The commands and events it has received. */
+    mad_request_record records[MAD_RECORDS_MAX];
 
     /** Its work as coordinator. */
     mad_coordinator coordinator;

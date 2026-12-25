@@ -4,14 +4,24 @@
  * only calls those further down this list:
  *
  * - bridge.c takes what happens and hands it to the others.
+ * - power.c turns the system on, and starts again when that has happened.
+ * - events.c tells controllers what has happened.
+ * - controller.c deals with the mailbox of the bridge's own controller.
+ * - written.c knows what that controller has written and what has not taken
+ *   effect yet.
+ * - host.c reads Host registers for controllers.
+ * - requests.c carries out commands from controllers.
+ * - changes.c makes the changes to the shared state that controllers ask for.
  * - own_card.c fits the bridge's own card into the system.
  * - follower.c decides which coordinator to follow, and when to take over.
  * - coordinator.c does the coordinator's work: the shared state and its
  *   announcements.
  * - setup.c applies the default setup: routes, and what is written to cards.
  * - rate.c picks the sample rate, and sees a change of rate through.
+ * - queue.c keeps the commands to cards that the coordinator has accepted.
  * - exchange.c moves the shared state between bridges.
- * - commands.c sends commands to other bridges, and carries out theirs.
+ * - commands.c exchanges commands with other bridges.
+ * - writes.c knows which registers of a card a command may write.
  * - memory.c remembers the settings of every card.
  * - choice.c decides which state a coordinator takes over from another bridge.
  * - capacity.c decides whether bridges are large enough for the system.
@@ -52,7 +62,322 @@ static inline bool mad_same_origin(mad_state_version a, mad_state_version b) {
            a.session == b.session;
 }
 
-/** @name self.c
+/** @name power.c
+ * @{ */
+
+/**
+ * Has the system turned on, if this bridge's own power has just been connected.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_power_poll(mad_bridge *bridge, mad_instant now);
+
+/**
+ * When the function above next has something to do, if nothing else happens.
+ *
+ * @param bridge The bridge.
+ * @return That time, which may be in the past, or MAD_NEVER.
+ */
+[[nodiscard]] mad_instant mad_power_next_poll(const mad_bridge *bridge);
+
+/**
+ * Applies the state that waits. If that turns the system on, everything that
+ * the bridge remembers about cards is forgotten, and its own starts again.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_power_apply_state(mad_bridge *bridge, mad_instant now);
+
+/** @}
+ * @name events.c
+ * @{ */
+
+/**
+ * Finds out what controllers have to be told, and tells the bridge's own.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_events_poll(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Finds the next EVENT message to send.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param action Where to put it.
+ * @return Whether there was one.
+ */
+[[nodiscard]] bool mad_events_send(mad_bridge *bridge, mad_instant now,
+                                   mad_action *action);
+
+/**
+ * When the functions above next have something to do, if nothing else happens.
+ *
+ * @param bridge The bridge.
+ * @return That time, which may be in the past, or MAD_NEVER.
+ */
+[[nodiscard]] mad_instant mad_events_next_poll(const mad_bridge *bridge);
+
+/**
+ * Forgets the messages for other bridges, because the link is down.
+ *
+ * @param bridge The bridge.
+ */
+void mad_events_lose_link(mad_bridge *bridge);
+
+/**
+ * Takes an EVENT message, or a reply to one.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param source Who sent it.
+ * @param header Its control header.
+ * @param body What follows that.
+ */
+void mad_events_take_message(mad_bridge *bridge, mad_instant now,
+                             mad_bridge_id source,
+                             const mad_control_header *header,
+                             const uint8_t *body);
+
+/** @}
+ * @name controller.c
+ * @{ */
+
+/**
+ * Goes on with the mailbox, if the bridge's own card is a controller.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_controller_poll(mad_bridge *bridge, mad_instant now);
+
+/**
+ * When the function above next has something to do, if nothing else happens.
+ *
+ * @param bridge The bridge.
+ * @return That time, which may be in the past, or MAD_NEVER.
+ */
+[[nodiscard]] mad_instant mad_controller_next_poll(const mad_bridge *bridge);
+
+/** @}
+ * @name written.c
+ * @{ */
+
+/**
+ * Notes what the bridge's controller has written, if that takes a while to
+ * take effect.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param command The command, which has been accepted.
+ */
+void mad_written_note(mad_bridge *bridge, mad_instant now,
+                      const mad_command *command);
+
+/**
+ * Forgets the values that have taken effect by now, or that never will.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_written_compare(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Whether there is room for everything that a command can write.
+ *
+ * @param bridge The bridge.
+ * @return Whether there is.
+ */
+[[nodiscard]] bool mad_written_has_room(const mad_bridge *bridge);
+
+/**
+ * When the next value is forgotten, whether or not it has taken effect.
+ *
+ * @param bridge The bridge.
+ * @return That time, or MAD_NEVER.
+ */
+[[nodiscard]] mad_instant mad_written_next_end(const mad_bridge *bridge);
+
+/**
+ * Reads a Host register for the bridge's controller, with what it has written.
+ *
+ * @param bridge The bridge.
+ * @param address The register.
+ * @return Its value.
+ */
+[[nodiscard]] uint16_t mad_written_read_host(const mad_bridge *bridge,
+                                             uint8_t address);
+
+/**
+ * Puts what the bridge's controller has written to a card into a reply.
+ *
+ * @param bridge The bridge.
+ * @param command The command, which reads registers of a card.
+ * @param reply The reply to change.
+ */
+void mad_written_show(const mad_bridge *bridge, const mad_command *command,
+                      mad_command_reply *reply);
+
+/** @}
+ * @name requests.c
+ * @{ */
+
+/**
+ * How a command went, if that is known already.
+ */
+typedef struct mad_progress {
+    /** Whether it is still being carried out. */
+    bool is_pending;
+
+    /** How it went, if not. */
+    mad_result result;
+} mad_progress;
+
+/**
+ * Carries out a command, or begins to. Whoever has sent it is told how it went.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param asker Who that is.
+ * @param source The bridge that it comes from, which can be this one.
+ * @param command The command.
+ */
+void mad_requests_carry_out(mad_bridge *bridge, mad_instant now,
+                            mad_asker asker, mad_bridge_id source,
+                            const mad_command *command);
+
+/**
+ * Notices that the card has carried out a command, or can't any more.
+ *
+ * @param bridge The bridge.
+ */
+void mad_requests_finish(mad_bridge *bridge);
+
+/**
+ * Finds out whether a command from the bridge's own controller has ended since
+ * this was last called.
+ *
+ * @param bridge The bridge.
+ * @param reply Where to put how it went.
+ * @return Whether one has.
+ */
+[[nodiscard]] bool mad_requests_take_own_reply(mad_bridge *bridge,
+                                               mad_command_reply *reply);
+
+/**
+ * Has the card carry out the next command that waits for it. The mailbox gets
+ * its turn between this and mad_requests_finish().
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_requests_begin(mad_bridge *bridge, mad_instant now);
+
+/** @}
+ * @name changes.c
+ * @{ */
+
+/**
+ * Whether a bridge can change the shared state now, as its coordinator.
+ *
+ * @param bridge The bridge.
+ * @return Whether it can.
+ */
+[[nodiscard]] bool mad_changes_are_possible(const mad_bridge *bridge);
+
+/**
+ * Carries out a command that writes Host registers, all of it or nothing. The
+ * changes go into the draft of the shared state, which is published as soon as
+ * no other change is waiting. Registers that only read are passed over.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param command The command.
+ * @return How it went. No answer means that this bridge is not the coordinator,
+ * or is not ready to be.
+ */
+[[nodiscard]] mad_result mad_changes_write_host(mad_bridge *bridge,
+                                                mad_instant now,
+                                                const mad_command *command);
+
+/**
+ * Accepts a command that writes CONTROL or INPUT_ENABLE, which is carried out
+ * once the shared state allows it.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param entry The card that it is for.
+ * @param command The command, which a controller may use.
+ * @return Whether it has been accepted. No answer means that this bridge is not
+ * the coordinator, that the card is not there, or that there is no room.
+ */
+[[nodiscard]] mad_result mad_changes_write_card(mad_bridge *bridge,
+                                                mad_instant now,
+                                                const mad_state_card *entry,
+                                                const mad_command *command);
+
+/**
+ * Notes that a user has decided on the setup, so that the default one no longer
+ * applies.
+ *
+ * @param state The state to change.
+ */
+void mad_changes_end_defaults(mad_state *state);
+
+/** @}
+ * @name writes.c
+ * @{ */
+
+/**
+ * What a command writes to a card.
+ */
+typedef struct mad_write_use {
+    /** Whether no controller may write it. */
+    bool is_refused;
+
+    /** Whether only the coordinator may have it written. */
+    bool needs_coordinator;
+
+    /** Whether the card's setup can't write it all by itself, or not in one
+     * transfer. */
+    bool needs_transfer;
+} mad_write_use;
+
+/**
+ * Whether there are registers at the addresses that a command is for.
+ *
+ * @param command The command.
+ * @return Whether there are.
+ */
+[[nodiscard]] bool mad_write_is_in_range(const mad_command *command);
+
+/**
+ * Finds what a command writes to a register.
+ *
+ * @param command The command, which writes.
+ * @param address The register.
+ * @param value Where to put it. Left alone if the command does not write it.
+ * @return Whether the command writes that register.
+ */
+bool mad_write_find(const mad_command *command, uint8_t address,
+                    uint16_t *value);
+
+/**
+ * Finds out what a command writes to a card.
+ *
+ * @param command The command. One that reads writes nothing, but is refused if
+ * there are no such registers.
+ * @param caps The CAPS of the card.
+ * @return What it writes.
+ */
+[[nodiscard]] mad_write_use mad_write_examine(const mad_command *command,
+                                              uint16_t caps);
+
+/** @}
+ * @name self.c
  * @{ */
 
 /**
@@ -286,58 +611,69 @@ typedef enum mad_state_kind : uint8_t {
  * @{ */
 
 /**
- * How a command went that this bridge has sent.
- */
-typedef enum mad_command_outcome {
-    /** It has not ended just now, or there was none. */
-    MAD_COMMAND_NOT_ENDED,
-
-    /** It has been carried out. */
-    MAD_COMMAND_DONE,
-
-    /** It has been refused, or there was no answer. */
-    MAD_COMMAND_FAILED
-} mad_command_outcome;
-
-/**
- * Sends a command to another bridge, in place of any that has not ended.
+ * Sends a command to another bridge, in place of any that the same user has
+ * sent and that has not ended. Without a link, it fails at once.
  *
  * @param bridge The bridge.
  * @param now The current time.
+ * @param user Which part of the bridge sends it.
  * @param target The other bridge.
  * @param command The command.
  */
-void mad_commands_ask(mad_bridge *bridge, mad_instant now, mad_bridge_id target,
+void mad_commands_ask(mad_bridge *bridge, mad_instant now,
+                      mad_command_user user, mad_bridge_id target,
                       const mad_command *command);
 
 /**
- * Forgets the command that this bridge has sent.
+ * Finds out whether a user's command has ended since this was last called.
  *
  * @param bridge The bridge.
+ * @param user Which part of the bridge has sent it.
+ * @return The command and its reply, or nullptr if it has not.
  */
-void mad_commands_cancel(mad_bridge *bridge);
+[[nodiscard]] const mad_command_request *
+mad_commands_take_ended(mad_bridge *bridge, mad_command_user user);
 
 /**
- * Forgets that command, and any replies still to be sent, because the link is
- * down.
+ * Forgets the command that a user has sent.
+ *
+ * @param bridge The bridge.
+ * @param user Which part of the bridge has sent it.
+ */
+void mad_commands_cancel(mad_bridge *bridge, mad_command_user user);
+
+/**
+ * Ends every command, and forgets any replies still to be sent, because the
+ * link is down.
  *
  * @param bridge The bridge.
  */
 void mad_commands_lose_link(mad_bridge *bridge);
 
 /**
- * Takes a COMMAND request, and carries it out if it is a new one.
+ * Notes that a COMMAND or EVENT request has arrived. If it is a repeated one,
+ * the same reply is sent again.
  *
  * @param bridge The bridge.
  * @param now The current time.
  * @param source Who sent it.
  * @param header Its control header.
- * @param body What follows the header.
+ * @return Its record if it is new and has to be carried out, or nullptr.
  */
-void mad_commands_take_request(mad_bridge *bridge, mad_instant now,
-                               mad_bridge_id source,
-                               const mad_control_header *header,
-                               const uint8_t *body);
+[[nodiscard]] mad_request_record *
+mad_commands_take_request(mad_bridge *bridge, mad_instant now,
+                          mad_bridge_id source,
+                          const mad_control_header *header);
+
+/**
+ * Replies to a request that has been carried out, or has failed.
+ *
+ * @param bridge The bridge.
+ * @param record The request's record.
+ * @param reply What to say.
+ */
+void mad_commands_reply(const mad_bridge *bridge, mad_request_record *record,
+                        const mad_command_reply *reply);
 
 /**
  * Takes a reply to a COMMAND request.
@@ -345,21 +681,19 @@ void mad_commands_take_request(mad_bridge *bridge, mad_instant now,
  * @param bridge The bridge.
  * @param source Who replies.
  * @param header Its control header.
- * @return Whether that ended this bridge's own command, and how.
+ * @param body What follows the header.
  */
-[[nodiscard]] mad_command_outcome
-mad_commands_take_reply(mad_bridge *bridge, mad_bridge_id source,
-                        const mad_control_header *header);
+void mad_commands_take_reply(mad_bridge *bridge, mad_bridge_id source,
+                             const mad_control_header *header,
+                             const uint8_t *body);
 
 /**
- * Notices a command that has had no reply.
+ * Notices commands that have had no reply.
  *
  * @param bridge The bridge.
  * @param now The current time.
- * @return Whether that ended it, and how.
  */
-[[nodiscard]] mad_command_outcome mad_commands_poll(mad_bridge *bridge,
-                                                    mad_instant now);
+void mad_commands_poll(mad_bridge *bridge, mad_instant now);
 
 /**
  * Finds the next command or reply to send.
@@ -728,14 +1062,12 @@ void mad_setup_add_routes(mad_bridge *bridge, mad_state *state);
 void mad_setup_write_cards(mad_bridge *bridge, mad_instant now);
 
 /**
- * Takes the outcome of a command from mad_setup_write_cards().
+ * Notices that a command from mad_setup_write_cards() has ended.
  *
- * @param bridge The coordinator.
+ * @param bridge The bridge.
  * @param now The current time.
- * @param outcome How it went, if it has ended.
  */
-void mad_setup_written(mad_bridge *bridge, mad_instant now,
-                       mad_command_outcome outcome);
+void mad_setup_poll(mad_bridge *bridge, mad_instant now);
 
 /**
  * Gives every remembered card the ENABLE and INPUT_ENABLE that the default
@@ -762,6 +1094,40 @@ void mad_setup_match_memory(mad_bridge *bridge);
  */
 [[nodiscard]] bool mad_rate_review(mad_bridge *bridge, mad_instant now,
                                    mad_state *state, bool is_startup);
+
+/** @}
+ * @name queue.c
+ * @{ */
+
+/**
+ * Adds a command to those that the coordinator has accepted.
+ *
+ * @param bridge The coordinator.
+ * @param command The command.
+ * @return Whether there was room for it.
+ */
+[[nodiscard]] bool mad_queue_add(mad_bridge *bridge,
+                                 const mad_command *command);
+
+/**
+ * Removes one of them.
+ *
+ * @param bridge The coordinator.
+ * @param at Its place, from 0.
+ */
+void mad_queue_remove(mad_bridge *bridge, uint8_t at);
+
+/**
+ * Finds what they write to a register in the end.
+ *
+ * @param bridge The coordinator.
+ * @param handle The card.
+ * @param address The register.
+ * @param value Where to put it. Left alone if none of them writes it.
+ * @return Whether any of them does.
+ */
+bool mad_queue_find(const mad_bridge *bridge, mad_handle handle,
+                    uint8_t address, uint16_t *value);
 
 /** @}
  * @name own_card.c

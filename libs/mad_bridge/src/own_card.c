@@ -37,6 +37,18 @@ static bool has_looked_up(const mad_bridge *bridge) {
 }
 
 /**
+ * Whether the card has to be off, as the system is.
+ *
+ * @param bridge The bridge.
+ * @return Whether it has. Not if the bridge is about to turn the system on.
+ */
+static bool is_off(const mad_bridge *bridge) {
+    const mad_state *current = &bridge->store.current;
+    return !mad_state_version_is_none(current->version) && !current->on &&
+           !bridge->turns_on;
+}
+
+/**
  *
  */
 void mad_own_card_poll(mad_bridge *bridge) {
@@ -62,6 +74,7 @@ void mad_own_card_give_orders(mad_bridge *bridge) {
         .audible = current->on && !bridge->coordination.yields &&
                    is_listed(bridge, current) &&
                    (current->host_status & MAD_HOST_RATE_CHANGING) == 0 &&
-                   !mad_bridge_is_too_small(bridge)};
+                   !mad_bridge_is_too_small(bridge),
+        .shut_down = is_off(bridge)};
     mad_card_set_orders(&bridge->card, &orders);
 }

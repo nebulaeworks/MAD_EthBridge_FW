@@ -102,6 +102,7 @@ bool Card::write(std::uint8_t address, std::span<const std::uint16_t> values) {
         write_one(address, value);
         address = static_cast<std::uint8_t>(address + 2);
     }
+    update_interrupt();
     return true;
 }
 
@@ -127,6 +128,15 @@ bool Card::interrupting() const {
 /**
  *
  */
+void Card::give_command(MailboxCommand command) {
+    mailbox_.add(std::move(command));
+    show_command();
+    update_interrupt();
+}
+
+/**
+ *
+ */
 void Card::restart() { begin(); }
 
 /**
@@ -135,6 +145,7 @@ void Card::restart() { begin(); }
 void Card::hang() {
     ++*run_;
     answering_ = false;
+    update_interrupt();
 }
 
 /**
@@ -152,6 +163,8 @@ void Card::begin() {
     ++*run_;
     answering_ = false;
     registers_.fill(0);
+    mailbox_.clear();
+    update_interrupt();
     if (!powered_ || held_in_reset_ || broken_) {
         return;
     }
@@ -172,7 +185,10 @@ void Card::begin() {
         }
     }
 
-    later(config_.boot_time, [this] { answering_ = true; });
+    later(config_.boot_time, [this] {
+        answering_ = true;
+        show_command();
+    });
     later(config_.ready_time,
           [this] { set_status(MAD_STATUS_READY, true, MAD_INT_READY); });
 }
@@ -181,12 +197,34 @@ void Card::begin() {
  *
  */
 void Card::later(Duration delay, std::function<void()> action) {
-    scheduler_.after(
-        delay, [run = run_, started_in = *run_, action = std::move(action)] {
-            if (*run == started_in) {
-                action();
-            }
-        });
+    scheduler_.after(delay, [this, run = run_, started_in = *run_,
+                             action = std::move(action)] {
+        if (*run == started_in) {
+            action();
+            update_interrupt();
+        }
+    });
+}
+
+/**
+ *
+ */
+void Card::show_command() {
+    if (answering_ && mailbox_.show_next(registers_)) {
+        reg(MAD_REG_INT_FLAGS) |= MAD_INT_MAILBOX;
+    }
+}
+
+/**
+ *
+ */
+void Card::update_interrupt() {
+    if (was_interrupting_ != interrupting()) {
+        was_interrupting_ = interrupting();
+        if (on_interrupt_) {
+            on_interrupt_();
+        }
+    }
 }
 
 /**
@@ -229,6 +267,7 @@ void Card::relock() {
 void Card::write_one(std::uint8_t address, std::uint16_t value) {
     constexpr std::uint8_t last_gain = MAD_REG_INPUT_GAIN_1 + 2 * 14;
     constexpr std::uint8_t last_pan = MAD_REG_INPUT_PAN_1 + 2 * 14;
+    constexpr std::uint8_t last_data = MAD_REG_MBOX_DATA_1 + 2 * 15;
     const bool mixer = (config_.caps & MAD_CAP_MIXER) != 0;
 
     switch (address) {
@@ -251,14 +290,31 @@ void Card::write_one(std::uint8_t address, std::uint16_t value) {
     case MAD_REG_INT_FLAGS:
         reg(address) = static_cast<std::uint16_t>(reg(address) & ~value);
         break;
+    case MAD_REG_MBOX_STATUS:
+        reg(address) = value;
+        later(config_.mailbox_time, [this] {
+            mailbox_.take_result(registers_, scheduler_.now());
+            show_command();
+        });
+        break;
+    case MAD_REG_EVENT_TYPE + 4: // EVENT_FLAGS, which is written last
+        reg(address) = value;
+        mailbox_.take_event(registers_, scheduler_.now());
+        break;
     case MAD_REG_GAIN_L:
     case MAD_REG_GAIN_R:
     case MAD_REG_MUTE:
     case MAD_REG_INPUT_ENABLE:
     case MAD_REG_INT_ENABLE:
+    case MAD_REG_MBOX_RESULT:
+    case MAD_REG_EVENT_TYPE:
+    case MAD_REG_EVENT_TYPE + 2:
         reg(address) = value;
         break;
     default:
+        if (address >= MAD_REG_MBOX_DATA_1 && address <= last_data) {
+            reg(address) = value;
+        }
         if (mixer &&
             ((address >= MAD_REG_INPUT_GAIN_1 && address <= last_gain) ||
              (address >= MAD_REG_INPUT_PAN_1 && address <= last_pan))) {

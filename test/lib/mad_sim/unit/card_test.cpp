@@ -265,6 +265,90 @@ TEST_CASE("Card ignores writes to registers it does not have") {
     }
 }
 
+/**
+ * @START_SCENARIO
+ * @GIVEN{A controller card with two commands}
+ * @WHEN{The Host carries them out}
+ * @THEN{It shows one at a time, and raises an interrupt for each}
+ * @END_SCENARIO
+ */
+TEST_CASE("Card shows the commands in its mailbox one at a time") {
+    GIVEN("a controller card with a read and a write") {
+        Scheduler scheduler;
+        Card card(scheduler, {.id = 7, .caps = MAD_CAP_HID});
+        std::vector<bool> levels;
+        card.on_interrupt([&] { levels.push_back(card.interrupting()); });
+        card.set_power(true);
+        card.set_reset(false);
+        scheduler.run_for(1s);
+        write_one(card, MAD_REG_INT_FLAGS, 0xFFFF);
+        levels.clear();
+        card.give_command({.target = 0x0701,
+                           .address = MAD_REG_GAIN_L,
+                           .is_read = true,
+                           .count = 2,
+                           .values = {}});
+        card.give_command({.target = 0x0008,
+                           .address = MAD_REG_INT_FLAGS,
+                           .values = {0x0123}});
+
+        THEN("it shows the first") {
+            REQUIRE(levels == std::vector{true});
+            REQUIRE(card.mailbox().waiting() == 2);
+            REQUIRE(read_one(card, MAD_REG_INT_FLAGS) == MAD_INT_MAILBOX);
+            const std::vector<std::uint16_t> shown{MAD_MAILBOX_PENDING, 0x0701,
+                                                   MAD_REG_GAIN_L, 2,
+                                                   MAD_OPCODE_READ};
+            REQUIRE(card.read(MAD_REG_MBOX_STATUS, 5) == shown);
+        }
+
+        WHEN("the Host has completed the first") {
+            write_one(card, MAD_REG_INT_FLAGS, MAD_INT_MAILBOX);
+            REQUIRE(card.write(MAD_REG_MBOX_DATA_1,
+                               std::array<std::uint16_t, 2>{0x1111, 0x2222}));
+            write_one(card, MAD_REG_MBOX_RESULT, 0);
+            write_one(card, MAD_REG_MBOX_STATUS, MAD_MAILBOX_COMPLETE);
+            scheduler.run_for(1ms);
+
+            THEN("it has the result, and shows the second") {
+                REQUIRE(levels == std::vector{true, false, true});
+                REQUIRE(card.mailbox().waiting() == 1);
+                REQUIRE(card.mailbox().replies().size() == 1);
+                REQUIRE(card.mailbox().replies()[0].values ==
+                        std::vector<std::uint16_t>{0x1111, 0x2222});
+                REQUIRE(read_one(card, MAD_REG_MBOX_STATUS) ==
+                        MAD_MAILBOX_PENDING);
+                REQUIRE(read_one(card, MAD_REG_MBOX_DATA_1) == 0x0123);
+            }
+        }
+
+        WHEN("it restarts") {
+            card.restart();
+            scheduler.run_for(1s);
+
+            THEN("its commands are gone") {
+                REQUIRE(card.mailbox().waiting() == 0);
+                REQUIRE(read_one(card, MAD_REG_MBOX_STATUS) ==
+                        MAD_MAILBOX_EMPTY);
+            }
+        }
+
+        WHEN("the Host writes an event") {
+            REQUIRE(card.write(MAD_REG_EVENT_TYPE,
+                               std::array<std::uint16_t, 3>{
+                                   MAD_EVENT_CARD_INTERRUPT, 0x0701, 0x0010}));
+
+            THEN("it is on record") {
+                REQUIRE(card.mailbox().events().size() == 1);
+                const MailboxEvent &event = card.mailbox().events()[0];
+                REQUIRE(event.type == MAD_EVENT_CARD_INTERRUPT);
+                REQUIRE(event.card == 0x0701);
+                REQUIRE(event.flags == 0x0010);
+            }
+        }
+    }
+}
+
 /** @} */
 
 } // namespace mad::sim::test::unit

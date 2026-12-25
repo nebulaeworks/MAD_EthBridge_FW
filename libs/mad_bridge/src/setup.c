@@ -123,7 +123,8 @@ static bool find_difference(mad_card_settings *settings,
 }
 
 /**
- * Notes what a command has written.
+ * Notes what a command has written. Registers that hold no setting don't
+ * matter.
  *
  * @param settings The settings to change.
  * @param command The command.
@@ -131,7 +132,12 @@ static bool find_difference(mad_card_settings *settings,
 static void apply(mad_card_settings *settings, const mad_command *command) {
     for (uint8_t i = 0; i < command->count; ++i) {
         const uint8_t address = (uint8_t)(command->address + 2 * i);
-        *mad_setting_at(settings, address) = command->values[i];
+        uint16_t *setting = mad_setting_at(settings, address);
+        if (setting != nullptr) {
+            *setting = address == MAD_REG_CONTROL
+                           ? command->values[i] & MAD_CONTROL_ENABLE
+                           : command->values[i];
+        }
     }
 }
 
@@ -147,6 +153,21 @@ static bool can_compare(const mad_bridge_message *message,
                         const mad_state_card *entry) {
     return entry != nullptr && message->sender.has_card &&
            !message->settings_lost && message->card.id == entry->card.id;
+}
+
+/**
+ * Whether a peer's card can be written to now.
+ *
+ * @param peer The peer, or nullptr.
+ * @param entry Its card's entry, or nullptr.
+ * @param now The current time.
+ * @return Whether it can.
+ */
+static bool is_reachable(const mad_peer *peer, const mad_state_card *entry,
+                         mad_instant now) {
+    return peer != nullptr && mad_peer_counts(peer) && peer->described &&
+           peer->place == MAD_PLACE_IN && can_compare(&peer->message, entry) &&
+           mad_instant_reached(peer->write_from, now);
 }
 
 /**
@@ -187,16 +208,14 @@ static bool set_card(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
     const mad_state *state = &bridge->store.current;
     const mad_state_card *entry = mad_state_find_card(state, peer->id);
     mad_bridge_message *message = &peer->message;
-    if (!mad_peer_counts(peer) || !peer->described ||
-        peer->place != MAD_PLACE_IN || !can_compare(message, entry) ||
-        !mad_instant_reached(peer->write_from, now)) {
+    if (!is_reachable(peer, entry, now)) {
         return false;
     }
     mad_card_settings wanted =
         settle(bridge, entry, &message->settings, peer->is_newcomer);
     mad_command command = {.target = entry->handle};
     if (find_difference(&message->settings, &wanted, &command)) {
-        mad_commands_ask(bridge, now, peer->id, &command);
+        mad_commands_ask(bridge, now, MAD_USER_SETUP, peer->id, &command);
         return true;
     }
     mad_memory_given(bridge, peer->id);
@@ -224,10 +243,50 @@ void mad_setup_add_routes(mad_bridge *bridge, mad_state *state) {
 }
 
 /**
+ * Carries out the next command that a controller has sent and that can be
+ * carried out now.
+ *
+ * @internal
+ * A card that can't be reached doesn't hold up the others. Its commands stay in
+ * order, because none of them can be sent. If it is removed, they are dropped.
+ *
+ * @param bridge The coordinator.
+ * @param now The current time.
+ */
+static void send_queued(mad_bridge *bridge, mad_instant now) {
+    mad_coordinator *coordinator = &bridge->coordination.coordinator;
+    uint8_t at = 0;
+    while (at < coordinator->queued) {
+        const mad_command *command = &coordinator->queue[at];
+        const mad_state_card *entry =
+            mad_state_find_handle(&bridge->store.current, command->target);
+        const bool is_there = entry != nullptr && entry->present;
+        if (is_there && !mad_same_bridge(entry->bridge, bridge->config.id)) {
+            const mad_peer *peer = mad_bridge_find_peer(bridge, entry->bridge);
+            if (is_reachable(peer, entry, now)) {
+                coordinator->sends_queued = true;
+                coordinator->sent_at = at;
+                mad_commands_ask(bridge, now, MAD_USER_SETUP, peer->id,
+                                 command);
+                return;
+            }
+            ++at;
+            continue;
+        }
+        if (is_there) {
+            mad_card_write(&bridge->card, command->address, command->values,
+                           command->count);
+        }
+        mad_queue_remove(bridge, at);
+    }
+}
+
+/**
  *
  */
 void mad_setup_write_cards(mad_bridge *bridge, mad_instant now) {
-    if (bridge->store.next_waiting || bridge->coordination.command.active) {
+    if (bridge->store.next_waiting ||
+        bridge->coordination.commands[MAD_USER_SETUP].active) {
         return;
     }
     set_own_card(bridge);
@@ -236,26 +295,38 @@ void mad_setup_write_cards(mad_bridge *bridge, mad_instant now) {
             return;
         }
     }
+    send_queued(bridge, now);
 }
 
 /**
  *
  */
-void mad_setup_written(mad_bridge *bridge, mad_instant now,
-                       mad_command_outcome outcome) {
-    const mad_command_request *request = &bridge->coordination.command;
-    mad_peer *peer = mad_peers_find(bridge, request->target);
-    if (outcome == MAD_COMMAND_NOT_ENDED || peer == nullptr) {
+void mad_setup_poll(mad_bridge *bridge, mad_instant now) {
+    const mad_command_request *request =
+        mad_commands_take_ended(bridge, MAD_USER_SETUP);
+    if (request == nullptr) {
         return;
     }
-    if (outcome == MAD_COMMAND_FAILED) {
+    mad_coordinator *coordinator = &bridge->coordination.coordinator;
+    if (coordinator->sends_queued) {
+        // Without an answer, it stays in the queue and is sent again.
+        coordinator->sends_queued = false;
+        if (request->reply.result != MAD_RESULT_NO_ANSWER) {
+            mad_queue_remove(bridge, coordinator->sent_at);
+        }
+    }
+    mad_peer *peer = mad_peers_find(bridge, request->target);
+    if (peer == nullptr) {
+        return;
+    }
+    if (request->reply.result != MAD_RESULT_SUCCESS) {
         peer->write_from = mad_instant_after(now, RETRY_DELAY);
         return;
     }
     // The peer says so itself a little later. Until then, this is known.
     apply(&peer->message.settings, &request->command);
     mad_memory_hear(bridge, peer);
-    bridge->coordination.coordinator.review_due = now;
+    coordinator->review_due = now;
 }
 
 /**

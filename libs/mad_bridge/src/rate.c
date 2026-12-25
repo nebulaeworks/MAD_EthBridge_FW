@@ -78,7 +78,10 @@ static card_use examine_card(const mad_bridge *bridge, const mad_state *state,
     const bool was_enabled = settings != nullptr && settings->enable != 0;
     const mad_remembered *gift =
         mad_memory_find_gift(bridge, entry->bridge, entry->card.id);
-    if (mad_defaults_are_used(state)) {
+    uint16_t control = 0;
+    if (mad_queue_find(bridge, entry->handle, MAD_REG_CONTROL, &control)) {
+        use.is_wanted = (control & MAD_CONTROL_ENABLE) != 0;
+    } else if (mad_defaults_are_used(state)) {
         use.is_wanted = mad_defaults_for(state, entry).enable != 0;
     } else if (gift != nullptr) {
         use.is_wanted = gift->settings.enable != 0;
@@ -135,15 +138,16 @@ static audio_cards examine_cards(const mad_bridge *bridge,
  *
  * @param state The state.
  * @param cards How the cards are used.
- * @param is_startup Whether startup has just been completed.
+ * @param is_asked_for Whether startup has just been completed, or a user has
+ * asked for a rate.
  * @return The rate, in units of 100 Hz.
  */
 static uint16_t choose(const mad_state *state, const audio_cards *cards,
-                       bool is_startup) {
+                       bool is_asked_for) {
     const bool is_possible =
         !cards->any || mad_rates_include(cards->common_rates, state->rate);
     const bool is_first = cards->any_new && !cards->any_enabled;
-    if (is_possible && !is_first && !is_startup) {
+    if (is_possible && !is_first && !is_asked_for) {
         return state->rate;
     }
     return mad_rates_include(cards->common_rates, state->rate_request)
@@ -183,8 +187,10 @@ bool mad_rate_review(mad_bridge *bridge, mad_instant now, mad_state *state,
     if (!state->on || (state->host_status & MAD_HOST_STARTUP_COMPLETE) == 0) {
         return false;
     }
+    bool *is_requested = &bridge->coordination.coordinator.rate_requested;
     const audio_cards cards = examine_cards(bridge, state);
-    const uint16_t rate = choose(state, &cards, is_startup);
+    const uint16_t rate = choose(state, &cards, is_startup || *is_requested);
+    *is_requested = false;
     unsigned status = state->host_status;
     if (rate != state->rate) {
         bridge->coordination.coordinator.rate_applies = false;

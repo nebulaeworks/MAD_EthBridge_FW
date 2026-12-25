@@ -1,8 +1,8 @@
 /**
  * @file
  * @test
- * The sample rate that a user has asked for. Nothing can ask for one yet, so
- * the bridge takes over a state in which that has happened.
+ * The sample rate that a user has asked for. The bridge takes over a state in
+ * which that has already happened.
  */
 
 #include <cstdint>

@@ -379,6 +379,27 @@ size_t mad_write_no_state_frame(const mad_state_envelope *envelope,
                                                         mad_bridge_id bridge);
 
 /**
+ * Looks up a card by its handle.
+ *
+ * @param state The state.
+ * @param handle The handle.
+ * @return The card's entry, or nullptr if no card has it.
+ */
+[[nodiscard]] const mad_state_card *
+mad_state_find_handle(const mad_state *state, mad_handle handle);
+
+/**
+ * Looks up an input.
+ *
+ * @param state The state.
+ * @param dest The card that receives.
+ * @param input Its input.
+ * @return The input's entry, or nullptr if it has no route and no align group.
+ */
+[[nodiscard]] const mad_state_route *
+mad_state_find_route(const mad_state *state, mad_handle dest, uint16_t input);
+
+/**
  * Whether two card entries say the same.
  *
  * @param a The first entry.
