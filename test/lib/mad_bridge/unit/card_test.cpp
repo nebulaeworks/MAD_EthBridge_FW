@@ -183,8 +183,10 @@ struct Bench {
             lock();
             mad_card_done(&card, {now}, answers, nullptr);
             return;
+        case MAD_ACTION_AUDIO_PLAN:
+        case MAD_ACTION_AUDIO_REPORT:
         case MAD_ACTION_SEND_FRAME:
-            FAIL("a card sends no frames");
+            FAIL("that is not up to a card");
         }
         lock();
     }
@@ -356,6 +358,32 @@ TEST_CASE("A card is unmuted once it has locked to its clocks") {
             }
         }
 
+        WHEN("shared time jumps while it plays") {
+            bench.set(MAD_REG_CONTROL, MAD_CONTROL_ENABLE);
+            bench.run_for(1 * second);
+            REQUIRE(bench.is_heard());
+            bench.steps.clear();
+            const std::uint64_t jump = bench.now;
+            mad_card_realign(&bench.card);
+            bench.run_for(1 * second);
+
+            THEN("it is muted, then its clocks restart, then it is heard") {
+                REQUIRE(bench.steps.size() == 4);
+                const Step &mute = bench.steps[0];
+                REQUIRE(mute.at == jump);
+                REQUIRE(mute.action.values[0] ==
+                        (MAD_CONTROL_ENABLE | MAD_CONTROL_MUTE));
+                const Step &stopped = bench.steps[1];
+                REQUIRE(stopped.action.kind == MAD_ACTION_CARD_CLOCKS);
+                REQUIRE_FALSE(stopped.action.on);
+                REQUIRE(stopped.at == jump + 20 * ms);
+                REQUIRE(bench.steps[2].action.kind == MAD_ACTION_CARD_CLOCKS);
+                REQUIRE(bench.steps[2].action.on);
+                REQUIRE(bench.steps[3].action.values[0] == MAD_CONTROL_ENABLE);
+                REQUIRE(bench.is_heard());
+            }
+        }
+
         WHEN("the rest of the system does not want it to be heard") {
             bench.orders.audible = false;
             mad_card_set_orders(&bench.card, &bench.orders);
@@ -366,6 +394,30 @@ TEST_CASE("A card is unmuted once it has locked to its clocks") {
                 REQUIRE(bench.reg(MAD_REG_CONTROL) ==
                         (MAD_CONTROL_ENABLE | MAD_CONTROL_MUTE));
                 REQUIRE(bench.card.faults == 0);
+            }
+        }
+    }
+
+    GIVEN("a card whose clocks may not start yet") {
+        Bench bench;
+        bench.orders.may_start_clocks = false;
+        mad_card_set_orders(&bench.card, &bench.orders);
+        bench.plug_in();
+        mad_card_restore(&bench.card, nullptr);
+
+        WHEN("shared time jumps before they do") {
+            mad_card_realign(&bench.card);
+            bench.orders.may_start_clocks = true;
+            mad_card_set_orders(&bench.card, &bench.orders);
+            bench.run_for(1 * second);
+
+            THEN("they are started once, and never stopped") {
+                const auto count =
+                    std::ranges::count_if(bench.steps, [](const Step &step) {
+                        return step.action.kind == MAD_ACTION_CARD_CLOCKS;
+                    });
+                REQUIRE(count == 1);
+                REQUIRE(bench.clocks);
             }
         }
     }

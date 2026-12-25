@@ -202,7 +202,10 @@ static bool update_card(mad_state *state, const mad_bridge_message *message,
         updated.card = message->card;
     }
     updated.abilities = message->abilities;
-    updated.faults = message->faults;
+    // This one is not up to the card's bridge, see show_stream_faults().
+    const unsigned no_stream = 1U << (unsigned)MAD_FAULT_NO_STREAM;
+    updated.faults = (uint16_t)((message->faults & ~no_stream) |
+                                (updated.faults & no_stream));
     if (place == MAD_PLACE_TOO_SMALL) {
         updated.faults |= (uint16_t)(1U << (unsigned)MAD_FAULT_VERSION);
     }
@@ -271,6 +274,27 @@ static bool update_cards(mad_bridge *bridge, mad_instant now,
             (peer == nullptr || !peer->present)) {
             changed |= mark_absent(entry);
         }
+    }
+    return changed;
+}
+
+/**
+ * Shows which cards have an input that does not receive its stream.
+ *
+ * @param bridge The coordinator.
+ * @param state The state to change, whose card list is up to date.
+ * @return Whether anything changed.
+ */
+static bool show_stream_faults(mad_bridge *bridge, mad_state *state) {
+    const unsigned no_stream = 1U << (unsigned)MAD_FAULT_NO_STREAM;
+    bool changed = false;
+    for (size_t i = 0; i < state->card_count; ++i) {
+        mad_state_card *entry = &state->cards[i];
+        const uint16_t before = entry->faults;
+        const bool has_fault = mad_reports_has_fault(bridge, state, entry);
+        entry->faults =
+            (uint16_t)((before & ~no_stream) | (has_fault ? no_stream : 0U));
+        changed |= entry->faults != before;
     }
     return changed;
 }
@@ -569,6 +593,7 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     mad_state *state = mad_store_draft(store);
     changed |= begin_system(bridge, now, state);
     changed |= update_cards(bridge, now, state);
+    changed |= show_stream_faults(bridge, state);
     const bool is_startup =
         state->on && (state->host_status & MAD_HOST_STARTUP_COMPLETE) == 0 &&
         startup_is_over(bridge, now, state);

@@ -25,6 +25,9 @@ Node::Node(Scheduler &scheduler, Random &random, Switch &network,
       config_(config), port_(network.add_port(
                            [this](const Frame &frame) {
                                clock_.receive(frame);
+                               if (audio_) {
+                                   audio_->receive(frame);
+                               }
                                mad_bridge_receive(&bridge_, local_now(),
                                                   frame.data(), frame.size());
                                run();
@@ -43,6 +46,21 @@ Node::Node(Scheduler &scheduler, Random &random, Switch &network,
                [this] {
                    return mad_clock_may_be_master(&bridge_.clock, local_now());
                }}) {
+    if (config.has_audio) {
+        audio_ = std::make_unique<AudioPort>(
+            scheduler, random,
+            AudioPortConfig{.id = config.id,
+                            .abilities = config.abilities,
+                            .speed = config.link.speed},
+            AudioPort::Hooks{.send =
+                                 [this](Frame frame) {
+                                     if (!is_audio_broken_) {
+                                         network_.send(port_, std::move(frame));
+                                     }
+                                 },
+                             .shared_time = [this] { return clock_.now(); },
+                             .card = [this] { return card_.get(); }});
+    }
     start_bridge(true);
 }
 
@@ -77,6 +95,9 @@ void Node::power_off() {
     ++power_cuts_;
     wake_at_.reset();
     clock_.stop();
+    if (audio_) {
+        audio_->reset();
+    }
     network_.set_plugged_in(port_, false);
     if (card_) {
         card_->set_power(false);
@@ -260,6 +281,9 @@ void Node::carry_out(const mad_action &action) {
             card_->set_clocks(false);
             card_->set_power(action.on);
         }
+        if (audio_) {
+            audio_->set_clocks(false, 0);
+        }
         break;
     case MAD_ACTION_CARD_RESET:
         if (card_) {
@@ -270,12 +294,26 @@ void Node::carry_out(const mad_action &action) {
         if (card_) {
             card_->set_clocks(action.on);
         }
+        if (audio_) {
+            audio_->set_clocks(action.on, action.rate);
+        }
         break;
     case MAD_ACTION_CARD_READ:
         read_card(action.address, action.count);
         break;
     case MAD_ACTION_CARD_WRITE:
         write_card(action.address, std::span(action.values, action.count));
+        break;
+    case MAD_ACTION_AUDIO_PLAN:
+        if (audio_) {
+            audio_->set_plan(action.plan);
+        }
+        break;
+    case MAD_ACTION_AUDIO_REPORT:
+        if (audio_) {
+            const mad_audio_report report = audio_->take_report();
+            mad_bridge_audio_report(&bridge_, local_now(), &report);
+        }
         break;
     }
 }

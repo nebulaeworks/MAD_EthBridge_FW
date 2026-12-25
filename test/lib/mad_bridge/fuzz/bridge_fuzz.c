@@ -53,6 +53,16 @@ static constexpr size_t PART_HEADER_SIZE = 28;
 /** Registers that a card has room for. */
 static constexpr size_t REGISTERS = 128;
 
+/** Inputs that each bridge provides. */
+static constexpr uint8_t INPUTS = 2;
+
+/** Slots for each of them. That is less than the longest delay needs, so that
+ * samples also arrive that there is no room for. */
+static constexpr size_t SLOTS = 256;
+
+/** The most samples that are played at a time. */
+static constexpr size_t BLOCK_MAX = 48;
+
 /** Frames that can be on their way at once. Any more are lost. */
 static constexpr size_t QUEUE_SIZE = 32;
 
@@ -117,6 +127,12 @@ enum event {
     /** A controller shows a command, or raises other interrupts. */
     EVENT_MAILBOX,
 
+    /** An audio frame arrives that mostly makes sense. */
+    EVENT_AUDIO,
+
+    /** A card plays and sends some samples. */
+    EVENT_PLAY,
+
     /** How many kinds there are. */
     EVENT_COUNT
 };
@@ -159,6 +175,29 @@ typedef struct controller_card {
 } controller_card;
 
 /**
+ * The audio of a bridge, and the clocks that it runs on.
+ */
+typedef struct audio_side {
+    /** The audio. */
+    mad_audio audio;
+
+    /** Its slots. */
+    mad_audio_slot *slots;
+
+    /** How far shared time is ahead of the bridge's own clock. */
+    uint64_t shared_offset;
+
+    /** How far the audio clocks are. Only starting them changes that. */
+    uint64_t clock_offset;
+
+    /** The rate of the audio clocks, or 0 if they are stopped. */
+    uint16_t rate;
+
+    /** The next LRCLK period to play. */
+    uint64_t period;
+} audio_side;
+
+/**
  * The bridges and what is between them.
  */
 typedef struct fuzz_network {
@@ -170,6 +209,9 @@ typedef struct fuzz_network {
 
     /** Those cards, if they are controllers. */
     controller_card controllers[BRIDGES];
+
+    /** The audio of each bridge. */
+    audio_side *audio[BRIDGES];
 
     /** The time, which both bridges' own clocks agree on. */
     mad_instant now;
@@ -255,6 +297,9 @@ static void check_readable(const uint8_t *bytes, size_t size) {
         require(header.type == MAD_FRAME_REPLY
                     ? header.length == 0
                     : mad_read_event(body, header.length, &event));
+    } else if (header.message == MAD_MESSAGE_REPORT) {
+        mad_card_report report;
+        require(mad_read_report(body, header.length, &report));
     } else if (header.length > 0) {
         mad_state_part part;
         require(mad_read_state_part(body, header.length, &part));
@@ -393,8 +438,10 @@ static void reset_controller(controller_card *card) {
     memset(card->registers, 0, sizeof card->registers);
     card->registers[MAD_REG_ID / 2] = 0x0C01;
     card->registers[MAD_REG_CONTRACT / 2] = MAD_VERSION_CODE(2, 0, 0);
-    card->registers[MAD_REG_CAPS / 2] = MAD_CAP_HID | MAD_CAP_AUDIO_SINK;
-    card->registers[MAD_REG_RATES / 2] = MAD_RATE_48000;
+    card->registers[MAD_REG_CAPS / 2] =
+        MAD_CAP_HID | MAD_CAP_AUDIO_SOURCE | MAD_CAP_AUDIO_SINK;
+    card->registers[MAD_REG_RATES / 2] = MAD_RATE_48000 | MAD_RATE_96000;
+    card->registers[MAD_REG_INPUT_COUNT / 2] = 0x0202;
     card->registers[MAD_REG_STATUS / 2] =
         MAD_STATUS_READY | MAD_STATUS_CLOCK_LOCK;
     card->registers[MAD_REG_INT_ENABLE / 2] = MAD_INT_READY | MAD_INT_MAILBOX;
@@ -472,6 +519,53 @@ static void answer(fuzz_network *network, size_t at, const mad_action *action) {
 }
 
 /**
+ * The time of a bridge's audio clocks.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ * @return The time.
+ */
+static mad_shared_time audio_time(const fuzz_network *network, size_t at) {
+    const mad_shared_time time = {network->now.ns +
+                                  network->audio[at]->clock_offset};
+    return time;
+}
+
+/**
+ * Starts or stops a bridge's audio clocks.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ * @param action What it asks for.
+ */
+static void switch_clocks(fuzz_network *network, size_t at,
+                          const mad_action *action) {
+    audio_side *side = network->audio[at];
+    side->rate = action->on ? action->rate : 0;
+    if (action->on) {
+        require(action->rate != 0);
+        side->clock_offset = side->shared_offset;
+        side->period = 0;
+        mad_audio_restart(&side->audio, audio_time(network, at));
+    }
+}
+
+/**
+ * Asks a bridge's audio how its inputs have been doing, and tells the bridge.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ */
+static void report_audio(fuzz_network *network, size_t at) {
+    // Not cleared, so that MemorySanitizer notices what is left unset.
+    mad_audio_report report;
+    mad_audio_take_report(&network->audio[at]->audio, audio_time(network, at),
+                          &report);
+    require(report.count <= INPUTS);
+    mad_bridge_audio_report(network->bridges[at], network->now, &report);
+}
+
+/**
  * Has a bridge do everything that it wants to do now.
  *
  * @param network The network.
@@ -497,6 +591,14 @@ static void run(fuzz_network *network, size_t at) {
             reset_controller(&network->controllers[at]);
             break;
         case MAD_ACTION_CARD_CLOCKS:
+            switch_clocks(network, at, &action);
+            break;
+        case MAD_ACTION_AUDIO_PLAN:
+            mad_audio_set_plan(&network->audio[at]->audio,
+                               audio_time(network, at), &action.plan);
+            break;
+        case MAD_ACTION_AUDIO_REPORT:
+            report_audio(network, at);
             break;
         }
     }
@@ -525,6 +627,8 @@ static void deliver(fuzz_network *network, size_t to, const uint8_t *bytes,
         memcpy(copy, bytes, size);
     }
     mad_bridge_receive(network->bridges[to], network->now, copy, size);
+    mad_audio_receive(&network->audio[to]->audio, audio_time(network, to), copy,
+                      size);
     free(copy);
     run(network, to);
 }
@@ -827,6 +931,108 @@ static void deliver_command(fuzz_network *network, size_t to) {
 }
 
 /**
+ * Delivers an audio frame from the other bridge, for one of the inputs.
+ *
+ * @param network The network.
+ * @param to Which bridge receives it.
+ */
+static void deliver_audio(fuzz_network *network, size_t to) {
+    fuzz_input *input = &network->input;
+    const mad_audio_plan *plan = &network->audio[to]->audio.plan;
+    const uint8_t how = take(input);
+    const uint64_t current = mad_sample_at(audio_time(network, to), plan->rate);
+    const uint8_t samples = (uint8_t)(6 * mad_rate_multiple(plan->rate));
+    const mad_audio_header header = {
+        .rate = (how & 0x01U) != 0 ? take_u16(input) : plan->rate,
+        .format = (how & 0x02U) != 0 ? take(input) : MAD_AUDIO_FORMAT,
+        .samples = (how & 0x04U) != 0 ? take(input) : samples,
+        .source = plan->inputs[(how >> 7U) % INPUTS].source,
+        // Around the current sample, or anywhere at all.
+        .first_sample = (how & 0x08U) != 0
+                            ? (uint64_t)take_u16(input) << (take(input) % 64U)
+                            : current + take_u16(input) % 1024U - 512U};
+    uint8_t frame[MAD_ETHERNET_HEADER_SIZE + MAD_AUDIO_HEADER_SIZE +
+                  UINT8_MAX * MAD_STEREO_SIZE];
+    memset(frame, take(input), sizeof frame);
+    size_t size = mad_write_audio_header(
+        &header, network->bridges[(to + 1) % BRIDGES]->config.id, frame);
+    require(size <= sizeof frame);
+    if ((how & 0x10U) != 0) {
+        size = take_u16(input) % (size + 1);
+    }
+    deliver(network, to, frame, size);
+}
+
+/**
+ * Checks that samples have been written.
+ *
+ * @param samples The samples.
+ * @param count How many there are.
+ */
+static void check_written(const mad_stereo *samples, size_t count) {
+#ifdef CHECKS_INITIALIZED
+    __msan_check_mem_is_initialized(samples, count * sizeof *samples);
+#else
+    (void)samples;
+    (void)count;
+#endif
+}
+
+/**
+ * Has a card play and send one block of samples.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ * @param count Samples in the block.
+ */
+static void play_block(fuzz_network *network, size_t at, size_t count) {
+    audio_side *side = network->audio[at];
+    const mad_shared_time time = audio_time(network, at);
+    const uint64_t first = side->period;
+    // Also an input that the bridge does not have.
+    for (uint8_t input = 0; input <= INPUTS + 1; ++input) {
+        mad_stereo samples[BLOCK_MAX];
+        mad_audio_play(&side->audio, input, first, samples, count);
+        check_written(samples, count);
+    }
+    mad_audio_played(&side->audio, time, first, count);
+    side->period += count;
+    network->now.ns += count * SECOND / (side->rate * UINT64_C(100));
+
+    for (size_t i = 0; i < count; ++i) {
+        const mad_stereo sample = {(int32_t)i, -1};
+        const size_t size = mad_audio_capture(&side->audio, first + i, sample);
+        require(size <= sizeof side->audio.frame);
+        if (size > 0) {
+#ifdef CHECKS_INITIALIZED
+            __msan_check_mem_is_initialized(side->audio.frame, size);
+#endif
+            deliver(network, (at + 1) % BRIDGES, side->audio.frame, size);
+        }
+    }
+}
+
+/**
+ * Has a card play and send for a while, if its clocks run.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ */
+static void play(fuzz_network *network, size_t at) {
+    const audio_side *side = network->audio[at];
+    const uint8_t how = take(&network->input);
+    const size_t count = 1 + take(&network->input) % BLOCK_MAX;
+    for (unsigned i = 0; i <= (how & 0x0FU) && side->rate != 0; ++i) {
+        const uint64_t current =
+            mad_sample_at(audio_time(network, at), side->rate);
+        if (side->period <= current) {
+            network->audio[at]->period = current + 1 + (how >> 4U);
+        }
+        play_block(network, at, count);
+    }
+}
+
+/**
  * Plugs in a card, or pulls it out.
  *
  * @param network The network.
@@ -910,6 +1116,21 @@ static void deliver_damaged(fuzz_network *network, size_t to) {
 }
 
 /**
+ * Tells a bridge what shared time is.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ * @param offset How far it is ahead of the bridge's own clock.
+ * @param is_synced Whether it can be relied on.
+ */
+static void set_clock(fuzz_network *network, size_t at, uint64_t offset,
+                      bool is_synced) {
+    const mad_shared_time shared = {network->now.ns + offset};
+    network->audio[at]->shared_offset = offset;
+    mad_bridge_set_clock(network->bridges[at], network->now, shared, is_synced);
+}
+
+/**
  * Moves time on to when a bridge next has something to do.
  *
  * @param network The network.
@@ -956,9 +1177,7 @@ static void work_normally(fuzz_network *network, uint64_t duration) {
     }
     while (network->now.ns < end) {
         for (size_t i = 0; i < BRIDGES; ++i) {
-            const mad_shared_time shared = {network->now.ns};
-            mad_bridge_set_clock(network->bridges[i], network->now, shared,
-                                 true);
+            set_clock(network, i, 0, true);
         }
         take_step(network);
     }
@@ -1043,12 +1262,17 @@ static void happen(fuzz_network *network) {
             show_command(network, at);
         }
         break;
+    case EVENT_AUDIO:
+        deliver_audio(network, at);
+        break;
+    case EVENT_PLAY:
+        play(network, at);
+        break;
     case EVENT_CLOCK: {
         const uint8_t how = take(input);
         // Usually close to the bridge's own clock, and sometimes far off.
         const uint64_t offset = (uint64_t)take_u16(input) << (how & 0x3FU);
-        const mad_shared_time shared = {network->now.ns + offset};
-        mad_bridge_set_clock(bridge, network->now, shared, (how & 0x40U) != 0);
+        set_clock(network, at, offset, (how & 0x40U) != 0);
         break;
     }
     case EVENT_COUNT:
@@ -1057,6 +1281,55 @@ static void happen(fuzz_network *network) {
     for (size_t i = 0; i < BRIDGES; ++i) {
         run(network, i);
     }
+}
+
+/**
+ * Starts one bridge, with its audio.
+ *
+ * @internal
+ * Their memory is not cleared, so that MemorySanitizer notices what is left
+ * unset.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ * @param is_power_on Whether it starts because the power came on.
+ */
+static void start_bridge(fuzz_network *network, size_t at, bool is_power_on) {
+    network->bridges[at] = malloc(sizeof *network->bridges[at]);
+    network->audio[at] = malloc(sizeof *network->audio[at]);
+    if (network->bridges[at] == nullptr || network->audio[at] == nullptr) {
+        abort();
+    }
+    const mad_bridge_config config = {
+        .id = {{0x02, 0, 0, 0, 0, (uint8_t)(at + 1)}},
+        .seed = at,
+        .abilities = {.rates = MAD_RATE_48000 | MAD_RATE_96000,
+                      .inputs = INPUTS,
+                      .safe_size = 6,
+                      .min_size = 1,
+                      .receive_frames = 1,
+                      .send_time_us = 50,
+                      .receive_time_us = 50,
+                      .max_delay_us = 5000,
+                      .hot_plug = true,
+                      .capacity = MAD_CAPACITY},
+        .is_power_on = is_power_on};
+    mad_bridge_start(network->bridges[at], network->now, &config);
+
+    audio_side *side = network->audio[at];
+    side->slots = malloc(INPUTS * SLOTS * sizeof *side->slots);
+    if (side->slots == nullptr) {
+        abort();
+    }
+    side->shared_offset = 0;
+    side->clock_offset = 0;
+    side->rate = 0;
+    side->period = 0;
+    const mad_audio_config audio = {.id = config.id,
+                                    .input_count = INPUTS,
+                                    .slots_per_input = SLOTS,
+                                    .slots = side->slots};
+    mad_audio_start(&side->audio, &audio);
 }
 
 /**
@@ -1080,17 +1353,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     network->now.ns = SECOND;
     const uint8_t how = take(&network->input);
     for (size_t i = 0; i < BRIDGES; ++i) {
-        // Not cleared, so that MemorySanitizer notices what is left unset.
-        network->bridges[i] = malloc(sizeof *network->bridges[i]);
-        if (network->bridges[i] == nullptr) {
-            abort();
-        }
-        const mad_bridge_config config = {
-            .id = {{0x02, 0, 0, 0, 0, (uint8_t)(i + 1)}},
-            .seed = i,
-            .abilities = {.rates = MAD_RATE_48000, .inputs = 2},
-            .is_power_on = ((how >> (3 + i)) & 0x01U) != 0};
-        mad_bridge_start(network->bridges[i], network->now, &config);
+        start_bridge(network, i, ((how >> (3 + i)) & 0x01U) != 0);
         mad_bridge_set_link(network->bridges[i], network->now, true);
         if (((how >> (5 + i)) & 0x01U) != 0) {
             swap_card(network, i);
@@ -1115,6 +1378,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
 
     for (size_t i = 0; i < BRIDGES; ++i) {
+        free(network->audio[i]->slots);
+        free(network->audio[i]);
         free(network->bridges[i]);
     }
     free(network);

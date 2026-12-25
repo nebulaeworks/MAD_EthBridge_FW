@@ -21,6 +21,7 @@
 #include "mad_bridge/events.h"
 #include "mad_bridge/memory.h"
 #include "mad_bridge/random.h"
+#include "mad_bridge/reports.h"
 #include "mad_bridge/requests.h"
 #include "mad_bridge/store.h"
 #include "mad_bridge/types.h"
@@ -140,6 +141,12 @@ typedef struct mad_bridge {
     /** What that controller has been told. */
     mad_events events;
 
+    /** What it knows about the inputs of every card. */
+    mad_reports reports;
+
+    /** What its audio has been told to do. */
+    mad_audio_plan plan;
+
     /** Whether it has to turn the system on, if that is off. Until then, its
      * card stays on. */
     bool turns_on;
@@ -233,7 +240,18 @@ void mad_bridge_card_done(mad_bridge *bridge, mad_instant now, bool answered,
                           const uint16_t *values);
 
 /**
- * Takes a frame that has arrived.
+ * Takes the result of a MAD_ACTION_AUDIO_REPORT.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param report How the inputs of its card have been doing.
+ */
+void mad_bridge_audio_report(mad_bridge *bridge, mad_instant now,
+                             const mad_audio_report *report);
+
+/**
+ * Takes a frame that has arrived. Audio frames only show that their sender is
+ * there. Their samples are for mad_audio_receive().
  *
  * @param bridge The bridge.
  * @param now The current time.

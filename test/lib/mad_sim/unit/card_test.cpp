@@ -10,6 +10,7 @@
 #include <optional>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "mad_sim/mad_sim.h"
 
@@ -344,6 +345,67 @@ TEST_CASE("Card shows the commands in its mailbox one at a time") {
                 REQUIRE(event.type == MAD_EVENT_CARD_INTERRUPT);
                 REQUIRE(event.card == 0x0701);
                 REQUIRE(event.flags == 0x0010);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A card that is a source and a sink}
+ * @WHEN{It is playing, muted, disabled or without clocks}
+ * @THEN{It only sends samples while it is playing, and records whether it was}
+ * @END_SCENARIO
+ */
+TEST_CASE("Card only sends samples while it is playing") {
+    GIVEN("a source that has been set up and enabled") {
+        constexpr std::uint16_t id = 0x0701;
+        Scheduler scheduler;
+        Card card(scheduler, {.id = id,
+                              .caps = MAD_CAP_AUDIO_SOURCE | MAD_CAP_AUDIO_SINK,
+                              .input_count = 0x0202});
+        switch_on(card);
+        scheduler.run_for(1s);
+        write_one(card, MAD_REG_RATE, 480);
+        card.set_clocks(true);
+        scheduler.run_for(1s);
+        write_one(card, MAD_REG_MUTE, 0);
+        write_one(card, MAD_REG_CONTROL, MAD_CONTROL_ENABLE);
+        REQUIRE(card.is_heard());
+
+        WHEN("nothing changes") {
+            const mad_stereo sample = card.data_out(100);
+            card.data_in(2, 119, sample);
+
+            THEN("it sends numbered samples, and records what it receives") {
+                REQUIRE(sample.left == numbered_sample(id, 100).left);
+                REQUIRE(sample.right == numbered_sample(id, 100).right);
+                REQUIRE(card.recording(1).runs().empty());
+                REQUIRE(card.recording(2).runs().size() == 1);
+                const Run &run = card.recording(2).runs()[0];
+                REQUIRE(run.delay == 19);
+                REQUIRE(run.is_heard);
+                REQUIRE(run.from == scheduler.now());
+            }
+        }
+
+        WHEN("it is muted, disabled, or its clocks stop") {
+            const auto how = GENERATE(0, 1, 2);
+            if (how == 0) {
+                write_one(card, MAD_REG_MUTE, 3);
+            } else if (how == 1) {
+                write_one(card, MAD_REG_CONTROL, 0);
+            } else {
+                card.set_clocks(false);
+                scheduler.run_for(1s);
+            }
+            card.data_in(1, 119, numbered_sample(id, 100));
+
+            THEN("it sends silence, and what it receives is not heard") {
+                REQUIRE_FALSE(card.is_heard());
+                REQUIRE(card.data_out(100).left == 0);
+                REQUIRE(card.data_out(100).right == 0);
+                REQUIRE_FALSE(card.recording(1).runs()[0].is_heard);
             }
         }
     }

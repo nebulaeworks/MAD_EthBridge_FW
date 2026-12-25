@@ -13,6 +13,7 @@
 
 #include "mad_bridge/bridge.h"
 
+#include "mad_sim/audio_port.h"
 #include "mad_sim/card.h"
 #include "mad_sim/ptp.h"
 #include "mad_sim/random.h"
@@ -45,6 +46,9 @@ struct NodeConfig {
 
     /** How its cable behaves. */
     LinkConfig link{};
+
+    /** Whether audio is simulated. Leaving it out is much faster. */
+    bool has_audio{};
 };
 
 /**
@@ -112,6 +116,14 @@ class Node {
      * @param value What to write.
      */
     void change_setting(std::uint8_t address, std::uint16_t value);
+
+    /**
+     * Breaks or repairs the part of the bridge that sends audio. The rest of it
+     * works on.
+     *
+     * @param is_broken Whether its audio frames are lost from now on.
+     */
+    void break_audio(bool is_broken) { is_audio_broken_ = is_broken; }
 
     /**
      * The bridge logic, to look at but not to change.
@@ -273,6 +285,12 @@ class Node {
 
     /** The card, if there is one. */
     std::unique_ptr<Card> card_;
+
+    /** The audio hardware, unless it is left out. */
+    std::unique_ptr<AudioPort> audio_;
+
+    /** Whether the audio frames that it sends are lost. */
+    bool is_audio_broken_{};
 
     /** When the bridge will next be woken, if at all. */
     std::optional<Time> wake_at_;

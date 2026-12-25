@@ -121,6 +121,38 @@ TEST_CASE("A bridge stops being synchronised when it is alone") {
     }
 }
 
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge that follows shared time}
+ * @WHEN{That time moves on in step with its own, drifts, or jumps}
+ * @THEN{Only a jump is too much for the audio clocks to follow}
+ * @END_SCENARIO
+ */
+TEST_CASE("A jump in shared time is noticed") {
+    GIVEN("a bridge that follows shared time") {
+        constexpr std::uint64_t limit = 100'000;
+        mad_clock clock{};
+        mad_clock_set(&clock, {second}, {5 * second}, true);
+
+        THEN("a small difference is no jump, in either direction") {
+            REQUIRE_FALSE(
+                mad_clock_set(&clock, {2 * second}, {6 * second}, true));
+            REQUIRE_FALSE(mad_clock_set(&clock, {2 * second},
+                                        {6 * second + limit}, true));
+            REQUIRE_FALSE(
+                mad_clock_set(&clock, {2 * second}, {6 * second}, true));
+        }
+
+        THEN("a large one is, in either direction") {
+            REQUIRE(mad_clock_set(&clock, {second}, {5 * second + limit + 1},
+                                  true));
+            REQUIRE(mad_clock_set(&clock, {second}, {5 * second}, true));
+            REQUIRE(mad_clock_set(&clock, {second}, {0}, true));
+            REQUIRE_FALSE(mad_clock_set(&clock, {second}, {0}, true));
+        }
+    }
+}
+
 /** @} */
 
 } // namespace mad::bridge::test::unit

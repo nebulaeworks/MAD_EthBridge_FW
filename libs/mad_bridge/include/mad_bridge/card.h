@@ -271,6 +271,10 @@ typedef struct mad_card {
     /** Whether its clocks are running. */
     bool clocks_on;
 
+    /** Whether they are far out of line with shared time, and have to be
+     * stopped and started again. */
+    bool is_misaligned;
+
     /** Whether it has been told to mute, and has not confirmed that. */
     bool muting;
 
@@ -306,6 +310,14 @@ void mad_card_set_present(mad_card *card, mad_instant now, bool present);
  * @param now The current time.
  */
 void mad_card_start_again(mad_card *card, mad_instant now);
+
+/**
+ * Says that shared time has jumped. If the card's clocks are running, it is
+ * muted, and they are stopped and started again in line with the new time.
+ *
+ * @param card The card.
+ */
+void mad_card_realign(mad_card *card);
 
 /**
  * Finds the next thing to do for the card.

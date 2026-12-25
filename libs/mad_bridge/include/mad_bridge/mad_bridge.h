@@ -9,6 +9,8 @@
 #pragma once
 
 #include "mad_bridge/action.h"
+#include "mad_bridge/audio.h"
+#include "mad_bridge/audio_frame.h"
 #include "mad_bridge/bridge.h"
 #include "mad_bridge/card.h"
 #include "mad_bridge/clock.h"
@@ -22,6 +24,7 @@
 #include "mad_bridge/random.h"
 #include "mad_bridge/rates.h"
 #include "mad_bridge/registers.h"
+#include "mad_bridge/reports.h"
 #include "mad_bridge/requests.h"
 #include "mad_bridge/routes.h"
 #include "mad_bridge/settings.h"

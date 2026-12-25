@@ -94,7 +94,16 @@ typedef enum mad_host_register : uint8_t {
     /** Align group of the input, 0 = none. */
     MAD_HOST_REG_ALIGN_GROUP = 0x48,
 
-    /** Why the input is not receiving. */
+    /** Running count of the input's late frames. */
+    MAD_HOST_REG_LATE_COUNT = 0x4A,
+
+    /** Running count of its missing frames. */
+    MAD_HOST_REG_LOST_COUNT = 0x4C,
+
+    /** Its smallest margin in the last report, in microseconds. */
+    MAD_HOST_REG_MARGIN = 0x4E,
+
+    /** Why the input is not receiving, see mad_input_status. */
     MAD_HOST_REG_INPUT_STATUS = 0x50,
 
     /** Write 1 to turn the system on. */
@@ -134,9 +143,6 @@ typedef enum mad_route_progress : uint8_t {
     /** It has been refused, or took too long. */
     MAD_ROUTE_REFUSED = 2
 } mad_route_progress;
-
-/** What INPUT_STATUS reads if the route has been refused. */
-constexpr uint16_t MAD_INPUT_REFUSED = 7;
 
 /**
  * What EVENT_TYPE can hold.

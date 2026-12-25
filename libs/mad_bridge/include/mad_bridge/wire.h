@@ -67,8 +67,7 @@ typedef enum mad_frame_type : uint8_t {
 } mad_frame_type;
 
 /**
- * The MESSAGE field of a control frame. Only the messages in use so far
- * are listed.
+ * The MESSAGE field of a control frame.
  */
 typedef enum mad_message : uint8_t {
     /** What each bridge says about itself and its card. */
@@ -87,7 +86,10 @@ typedef enum mad_message : uint8_t {
     MAD_MESSAGE_COMMAND = 5,
 
     /** Something that a card wants controllers to know, and its reply. */
-    MAD_MESSAGE_EVENT = 6
+    MAD_MESSAGE_EVENT = 6,
+
+    /** How the inputs of a card are doing. */
+    MAD_MESSAGE_REPORT = 7
 } mad_message;
 
 /**

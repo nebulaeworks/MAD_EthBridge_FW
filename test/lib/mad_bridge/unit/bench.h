@@ -117,6 +117,12 @@ struct Bench {
      * about, and the flags. */
     std::vector<std::array<std::uint16_t, 3>> events;
 
+    /** Everything it has told its audio to do. */
+    std::vector<mad_audio_plan> plans;
+
+    /** How the inputs of its card are doing, for when it asks. */
+    mad_audio_report audio_report{};
+
     /** Whether plug_in() has been called. Otherwise nothing answers for the
      * card, and a test can play its part. */
     bool has_card{};
@@ -172,6 +178,10 @@ struct Bench {
         const std::size_t first = action.address / 2;
         if (action.kind == MAD_ACTION_SEND_FRAME) {
             sent.emplace_back(action.frame, action.frame + action.frame_size);
+        } else if (action.kind == MAD_ACTION_AUDIO_PLAN) {
+            plans.push_back(action.plan);
+        } else if (action.kind == MAD_ACTION_AUDIO_REPORT) {
+            mad_bridge_audio_report(bridge.get(), {now}, &audio_report);
         } else if (!has_card) {
             return;
         } else if (action.kind == MAD_ACTION_CARD_POWER ||
@@ -293,6 +303,62 @@ struct Bench {
         message.status = MAD_STATUS_READY;
         Frame frame(MAD_BRIDGE_FRAME_SIZE);
         mad_write_bridge_frame(&message, frame.data());
+        deliver(frame);
+    }
+
+    /**
+     * Delivers a BRIDGE message from a bridge whose card runs, and can both
+     * send and receive audio at 48 kHz.
+     *
+     * @param from Who sends it.
+     * @param follows Which coordinator it follows.
+     * @param is_enabled Whether its card is enabled.
+     * @param faults The faults that it says the card has.
+     */
+    void hear_audio_card(mad_bridge_id from, mad_bridge_id follows,
+                         bool is_enabled = true, std::uint16_t faults = 0) {
+        mad_bridge_message message{};
+        message.faults = faults;
+        message.sender = {from, true, false, false, false};
+        message.follows = follows;
+        message.card.id = 0x0042;
+        message.card.contract = MAD_VERSION_CODE(2, 0, 0);
+        message.card.caps = MAD_CAP_AUDIO_SINK | MAD_CAP_AUDIO_SOURCE;
+        message.card.rates = MAD_RATE_48000;
+        message.status = MAD_STATUS_READY | MAD_STATUS_CLOCK_LOCK;
+        message.card.input_count = 8;
+        message.abilities = {.rates = MAD_RATE_48000,
+                             .inputs = 8,
+                             .safe_size = 6,
+                             .min_size = 1,
+                             .receive_frames = 1,
+                             .send_time_us = 50,
+                             .receive_time_us = 50,
+                             .max_delay_us = 2000,
+                             .hot_plug = true,
+                             .aux_power = false,
+                             .capacity = MAD_CAPACITY};
+        message.settings.enable = is_enabled ? 1 : 0;
+        Frame frame(MAD_BRIDGE_FRAME_SIZE);
+        mad_write_bridge_frame(&message, frame.data());
+        deliver(frame);
+    }
+
+    /**
+     * Delivers a REPORT message about one input.
+     *
+     * @param from Who sends it.
+     * @param card The handle of the card that receives.
+     * @param entry How the input is doing.
+     */
+    void hear_report(mad_bridge_id from, std::uint16_t card,
+                     const mad_input_report &entry) {
+        mad_card_report report{};
+        report.card.value = card;
+        report.audio.count = 1;
+        report.audio.inputs[0] = entry;
+        Frame frame(MAD_CONTROL_FRAME_MAX);
+        frame.resize(mad_write_report_frame(&report, from, frame.data()));
         deliver(frame);
     }
 

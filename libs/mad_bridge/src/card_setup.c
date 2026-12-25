@@ -107,13 +107,14 @@ static bool rate_differs(const mad_card *card) {
 
 /**
  * Whether the clocks are running and have to stop. RATE may only change while
- * they are stopped.
+ * they are stopped, and only starting them puts them in line with shared time.
  *
  * @param card The card.
  * @return Whether they do.
  */
 static bool has_to_stop(const mad_card *card) {
-    return card->clocks_on && (rate_differs(card) || !can_use_rate(card));
+    return card->clocks_on &&
+           (rate_differs(card) || !can_use_rate(card) || card->is_misaligned);
 }
 
 /**
@@ -292,6 +293,11 @@ uint16_t mad_card_status(const mad_card *card) {
 /**
  *
  */
+void mad_card_realign(mad_card *card) { card->is_misaligned = card->clocks_on; }
+
+/**
+ *
+ */
 bool mad_card_awaits_lock(const mad_card *card) {
     return handles_audio(card) && card->clocks_on &&
            (card->registers.control & MAD_CONTROL_ENABLE) != 0 &&
@@ -408,6 +414,7 @@ void mad_card_begin_task(mad_card *card, mad_instant now, mad_card_work work,
     case MAD_WORK_START_CLOCKS:
         card->doing = MAD_WORK_NONE;
         card->clocks_on = work == MAD_WORK_START_CLOCKS;
+        card->is_misaligned = false;
         card->status = (uint16_t)(card->status & ~MAD_STATUS_CLOCK_LOCK);
         card->lock_from = now;
         action->kind = MAD_ACTION_CARD_CLOCKS;

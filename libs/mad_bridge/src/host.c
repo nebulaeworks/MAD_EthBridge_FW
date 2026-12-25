@@ -1,6 +1,7 @@
 #include "mad_bridge/host.h"
 
 #include "internal.h"
+#include "mad_bridge/audio.h"
 #include "mad_bridge/defaults.h"
 #include "mad_bridge/host_registers.h"
 #include "mad_bridge/registers.h"
@@ -227,6 +228,38 @@ static uint16_t read_card(const mad_bridge *bridge,
 }
 
 /**
+ * Reads a register that says how an input has been doing.
+ *
+ * @param bridge The bridge.
+ * @param route The input's route.
+ * @param address The register.
+ * @return Its value, or 0 if it is not one of those, or nothing has been
+ * reported about this route.
+ */
+static uint16_t read_report(const mad_bridge *bridge,
+                            const mad_state_route *route, uint8_t address) {
+    if (route->refused && address == MAD_HOST_REG_INPUT_STATUS) {
+        return MAD_INPUT_REFUSED;
+    }
+    const mad_input_report *report = mad_reports_find(bridge, route);
+    if (report == nullptr) {
+        return 0;
+    }
+    switch (address) {
+    case MAD_HOST_REG_LATE_COUNT:
+        return report->late_count;
+    case MAD_HOST_REG_LOST_COUNT:
+        return report->lost_count;
+    case MAD_HOST_REG_MARGIN:
+        return report->margin_us;
+    case MAD_HOST_REG_INPUT_STATUS:
+        return report->status;
+    default:
+        return 0;
+    }
+}
+
+/**
  * Reads a register that is about the selected input.
  *
  * @param bridge The bridge.
@@ -261,10 +294,8 @@ static uint16_t read_input(const mad_bridge *bridge,
         return time_of(route->delay, state->rate);
     case MAD_HOST_REG_ALIGN_GROUP:
         return route->align_group;
-    case MAD_HOST_REG_INPUT_STATUS:
-        return route->refused ? MAD_INPUT_REFUSED : 0;
     default:
-        return 0;
+        return read_report(bridge, route, address);
     }
 }
 

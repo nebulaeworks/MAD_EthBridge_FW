@@ -63,8 +63,10 @@ void mad_clock_lose_link(mad_clock *clock);
  * @param shared The shared time at that moment.
  * @param locked Whether the bridge follows a clock master closely enough,
  * or is the clock master itself.
+ * @return Whether shared time has jumped, so that audio clocks that are running
+ * cannot be steered to the new time gradually.
  */
-void mad_clock_set(mad_clock *clock, mad_instant now, mad_shared_time shared,
+bool mad_clock_set(mad_clock *clock, mad_instant now, mad_shared_time shared,
                    bool locked);
 
 /**

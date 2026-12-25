@@ -120,6 +120,23 @@ bool Card::is_heard() const {
 /**
  *
  */
+mad_stereo Card::data_out(std::uint64_t period) const {
+    return (config_.caps & MAD_CAP_AUDIO_SOURCE) != 0 && is_heard()
+               ? numbered_sample(config_.id, period)
+               : mad_stereo{};
+}
+
+/**
+ *
+ */
+void Card::data_in(std::uint8_t input, std::uint64_t period,
+                   mad_stereo sample) {
+    recording(input).add(scheduler_.now(), period, sample, is_heard());
+}
+
+/**
+ *
+ */
 bool Card::interrupting() const {
     return answering_ &&
            (reg(MAD_REG_INT_FLAGS) & reg(MAD_REG_INT_ENABLE)) != 0;

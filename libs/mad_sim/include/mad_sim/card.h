@@ -16,9 +16,11 @@
 #include <utility>
 #include <vector>
 
+#include "mad_bridge/audio_frame.h"
 #include "mad_bridge/registers.h"
 
 #include "mad_sim/mailbox.h"
+#include "mad_sim/recording.h"
 #include "mad_sim/scheduler.h"
 #include "mad_sim/time.h"
 
@@ -63,8 +65,8 @@ struct CardConfig {
 };
 
 /**
- * A card as the Host sees it: its power and reset pins, its clocks and its
- * registers. It has no audio yet.
+ * A card as the Host sees it: its power and reset pins, its clocks, its audio
+ * data and its registers.
  */
 class Card {
   public:
@@ -143,12 +145,40 @@ class Card {
     }
 
     /**
-     * Whether the card would be heard if it had audio: it is READY, enabled
-     * and not muted in any way, and is locked to its clocks if it needs them.
+     * Whether the card can be heard: it is READY, enabled and not muted in any
+     * way, and is locked to its clocks if it needs them.
      *
-     * @return Whether it would.
+     * @return Whether it can.
      */
     [[nodiscard]] bool is_heard() const;
+
+    /**
+     * The sample on DATA_OUT.
+     *
+     * @param period The number of the LRCLK period.
+     * @return The numbered sample for that period, or silence if the card is
+     * not a source or can't be heard.
+     */
+    [[nodiscard]] mad_stereo data_out(std::uint64_t period) const;
+
+    /**
+     * Puts a sample on a DATA_IN pin.
+     *
+     * @param input Which input, 1-15.
+     * @param period The number of the LRCLK period.
+     * @param sample The sample.
+     */
+    void data_in(std::uint8_t input, std::uint64_t period, mad_stereo sample);
+
+    /**
+     * What an input has received.
+     *
+     * @param input Which input, 1-15.
+     * @return The recording. It goes on even if the card restarts.
+     */
+    [[nodiscard]] Recording &recording(std::uint8_t input) {
+        return recordings_.at(input - std::size_t{1});
+    }
 
     /**
      * Whether the card holds INT_N low.
@@ -271,6 +301,9 @@ class Card {
 
     /** The registers, by address divided by 2. */
     std::array<std::uint16_t, register_count> registers_{};
+
+    /** What its inputs have received. */
+    std::array<Recording, 15> recordings_;
 
     /** Its mailbox. */
     Mailbox mailbox_;

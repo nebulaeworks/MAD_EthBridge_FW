@@ -33,10 +33,19 @@ class Desk {
      *
      * @param system The bridges. Must outlive the desk.
      * @param node The bridge. Must outlive the desk.
+     * @param audio_caps What the card can do besides, if it sends or receives
+     * audio itself.
      */
-    Desk(System &system, Node &node) : system_(system), node_(node) {
+    Desk(System &system, Node &node, std::uint16_t audio_caps = 0)
+        : system_(system), node_(node) {
+        const bool has_audio = audio_caps != 0;
         node.insert_card(
-            {.id = 0x0C01, .caps = MAD_CAP_HID, .rates = 0, .input_count = 0});
+            {.id = 0x0C01,
+             .caps = static_cast<std::uint16_t>(MAD_CAP_HID | audio_caps),
+             .rates =
+                 has_audio ? std::uint16_t{MAD_RATE_48000} : std::uint16_t{0},
+             .input_count =
+                 has_audio ? std::uint16_t{0x0202} : std::uint16_t{0}});
     }
 
     /**

@@ -69,7 +69,7 @@ struct Bench {
     /** The last BRIDGE frame sent. */
     std::vector<std::uint8_t> last_frame;
 
-    /** Everything else it asked for, in order. */
+    /** Everything it asked for that concerns its card, in order. */
     std::vector<mad_action> card_actions;
 
     /**
@@ -89,6 +89,10 @@ struct Bench {
         mad_action action;
         while (mad_bridge_poll(&bridge, {now}, &action)) {
             constexpr std::size_t message = 16;
+            if (action.kind == MAD_ACTION_AUDIO_PLAN ||
+                action.kind == MAD_ACTION_AUDIO_REPORT) {
+                continue;
+            }
             if (action.kind != MAD_ACTION_SEND_FRAME) {
                 card_actions.push_back(action);
             } else if (action.frame[message] == MAD_MESSAGE_BRIDGE) {

@@ -37,6 +37,9 @@ struct System {
     /** The bridges, in order of bridge ID. */
     std::vector<Node *> nodes;
 
+    /** Whether audio is simulated in bridges that are added from now on. */
+    bool has_audio{};
+
     /**
      * Adds the bridges and their cards.
      *
@@ -64,7 +67,9 @@ struct System {
      */
     Node &add(std::uint16_t number, Switch &where, LinkConfig link = {},
               std::uint8_t capacity = 4, std::uint16_t rates = every_rate) {
-        NodeConfig config{.id = numbered_bridge_id(number), .link = link};
+        NodeConfig config{.id = numbered_bridge_id(number),
+                          .link = link,
+                          .has_audio = has_audio};
         config.abilities.capacity = capacity;
         config.abilities.rates = rates;
         Node &node = simulation.add_bridge(config, where);

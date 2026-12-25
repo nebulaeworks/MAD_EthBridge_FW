@@ -37,6 +37,18 @@ mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
 /**
  *
  */
+const mad_state_card *mad_own_entry(const mad_bridge *bridge,
+                                    const mad_state *state) {
+    const mad_state_card *entry = mad_state_find_card(state, bridge->config.id);
+    const mad_card_identity *own = &bridge->card.identity;
+    return own->contract != 0 && entry != nullptr && entry->card.id == own->id
+               ? entry
+               : nullptr;
+}
+
+/**
+ *
+ */
 mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
     return mad_instant_after(now,
                              mad_random_below(&bridge->random, EVENT_SPREAD));

@@ -1,19 +1,6 @@
 #include "internal.h"
 
 /**
- * Whether a state lists the bridge's own card, as it is now.
- *
- * @param bridge The bridge.
- * @param state The state.
- * @return Whether it does.
- */
-static bool is_listed(const mad_bridge *bridge, const mad_state *state) {
-    const mad_state_card *entry = mad_state_find_card(state, bridge->config.id);
-    const mad_card_identity *own = &bridge->card.identity;
-    return own->contract != 0 && entry != nullptr && entry->card.id == own->id;
-}
-
-/**
  * Whether everything that could be known about the card's settings is now
  * remembered, so that a card without any must be new.
  *
@@ -55,8 +42,8 @@ void mad_own_card_poll(mad_bridge *bridge) {
     const mad_bridge_id id = bridge->config.id;
     const mad_state *held = mad_store_held(&bridge->store);
     mad_card *card = &bridge->card;
-    if (is_listed(bridge, held) && mad_card_needs_settings(card) &&
-        has_looked_up(bridge)) {
+    if (mad_own_entry(bridge, held) != nullptr &&
+        mad_card_needs_settings(card) && has_looked_up(bridge)) {
         mad_setup_match_memory(bridge);
         mad_card_restore(card, mad_memory_find(bridge, id, card->identity.id));
     }
@@ -72,7 +59,7 @@ void mad_own_card_give_orders(mad_bridge *bridge) {
         .bridge_rates = bridge->config.abilities.rates,
         .may_start_clocks = bridge->clock.synchronised,
         .audible = current->on && !bridge->coordination.yields &&
-                   is_listed(bridge, current) &&
+                   mad_own_entry(bridge, current) != nullptr &&
                    (current->host_status & MAD_HOST_RATE_CHANGING) == 0 &&
                    !mad_bridge_is_too_small(bridge),
         .shut_down = is_off(bridge)};
