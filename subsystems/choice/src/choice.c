@@ -1,4 +1,4 @@
-#include "internal.h"
+#include "choice/choice.h"
 
 /** How often a bridge tells its new coordinator what it holds before it takes
  * a better state. Nobody replies to that, and a message can be lost. */
@@ -8,19 +8,20 @@ static constexpr uint8_t INTRODUCTIONS = 3;
  * Finds the peer with the newest state of one kind, if it is newer than
  * another state.
  *
- * @param bridge The bridge.
+ * @param store The bridge's store.
+ * @param peers The peers.
  * @param kind The kind.
  * @param than The version of the other state, or none.
  * @return The peer, or nullptr.
  */
-static const mad_peer *find_newer(const mad_bridge *bridge, mad_state_kind kind,
+static const mad_peer *find_newer(const mad_store *store,
+                                  const mad_peers *peers, mad_state_kind kind,
                                   mad_state_version than) {
     const mad_peer *newest = nullptr;
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        const mad_peer *peer = &bridge->peers.list[i];
+    for (size_t i = 0; i < peers->count; ++i) {
+        const mad_peer *peer = &peers->list[i];
         if (mad_peer_counts(peer) &&
-            !mad_peer_is_too_small(&bridge->peers,
-                                   mad_store_held(&bridge->store), peer) &&
+            !mad_peer_is_too_small(peers, mad_store_held(store), peer) &&
             mad_sender_kind(&peer->message.sender) == kind &&
             mad_state_version_newer(peer->message.held, than)) {
             newest = peer;
@@ -33,14 +34,17 @@ static const mad_peer *find_newer(const mad_bridge *bridge, mad_state_kind kind,
 /**
  * Finds the peer with the newest established state, chosen or not.
  *
- * @param bridge The bridge.
+ * @param store The bridge's store.
+ * @param peers The peers.
  * @return The peer, or nullptr if none holds one.
  */
-static const mad_peer *find_established(const mad_bridge *bridge) {
+static const mad_peer *find_established(const mad_store *store,
+                                        const mad_peers *peers) {
     const mad_state_version none = {};
-    const mad_peer *untouched = find_newer(bridge, MAD_KIND_UNTOUCHED, none);
+    const mad_peer *untouched =
+        find_newer(store, peers, MAD_KIND_UNTOUCHED, none);
     const mad_peer *chosen =
-        find_newer(bridge, MAD_KIND_CHOSEN,
+        find_newer(store, peers, MAD_KIND_CHOSEN,
                    untouched != nullptr ? untouched->message.held : none);
     return chosen != nullptr ? chosen : untouched;
 }
@@ -113,16 +117,16 @@ static bool lists_all(const card_list *chosen, const card_list *other) {
  * Whether every bridge in the system has room for the state that has
  * arrived.
  *
- * @param bridge The coordinator, which has.
+ * @param store The coordinator's store, which has.
+ * @param peers The peers.
  * @return Whether they all do.
  */
-static bool fits_everyone(const mad_bridge *bridge) {
-    const mad_assembly *arrived = &bridge->store.assembly;
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        const mad_peer *peer = &bridge->peers.list[i];
+static bool fits_everyone(const mad_store *store, const mad_peers *peers) {
+    const mad_assembly *arrived = &store->assembly;
+    for (size_t i = 0; i < peers->count; ++i) {
+        const mad_peer *peer = &peers->list[i];
         if (mad_peer_counts(peer) && peer->described &&
-            !mad_peer_is_too_small(&bridge->peers,
-                                   mad_store_held(&bridge->store), peer) &&
+            !mad_peer_is_too_small(peers, mad_store_held(store), peer) &&
             !mad_state_data_fits(arrived->bytes, arrived->size,
                                  peer->message.abilities.capacity)) {
             return false;
@@ -135,34 +139,37 @@ static bool fits_everyone(const mad_bridge *bridge) {
  * Finds a peer whose state has to be compared with the coordinator's own,
  * because only one of the two is chosen.
  *
- * @param bridge The coordinator, whose state is established.
+ * @param choice What the coordinator has decided.
+ * @param store Its store, whose state is established.
+ * @param peers The peers.
  * @return The peer, or nullptr if there is none.
  */
-static const mad_peer *find_rival(const mad_bridge *bridge) {
+static const mad_peer *find_rival(const mad_choice *choice,
+                                  const mad_store *store,
+                                  const mad_peers *peers) {
     const mad_state_version none = {};
-    const mad_state *held = mad_store_held(&bridge->store);
-    const mad_coordinator *coordinator = &bridge->coordination.coordinator;
+    const mad_state *held = mad_store_held(store);
     const mad_peer *rival = nullptr;
     if (!held->is_chosen) {
-        rival = find_newer(bridge, MAD_KIND_CHOSEN, none);
-    } else if (coordinator->adopting) {
-        rival = find_newer(bridge, MAD_KIND_UNTOUCHED, held->version);
+        rival = find_newer(store, peers, MAD_KIND_CHOSEN, none);
+    } else if (choice->adopting) {
+        rival = find_newer(store, peers, MAD_KIND_UNTOUCHED, held->version);
     }
     const bool has_lost =
         rival != nullptr &&
-        mad_state_version_equal(rival->message.held, coordinator->turned_down);
+        mad_state_version_equal(rival->message.held, choice->turned_down);
     return has_lost ? nullptr : rival;
 }
 
 /**
  *
  */
-mad_state_kind mad_choice_own_kind(const mad_bridge *bridge) {
-    if (!mad_store_is_established(&bridge->store)) {
+mad_state_kind mad_choice_own_kind(const mad_store *store) {
+    if (!mad_store_is_established(store)) {
         return MAD_KIND_NEW;
     }
-    return mad_store_held(&bridge->store)->is_chosen ? MAD_KIND_CHOSEN
-                                                     : MAD_KIND_UNTOUCHED;
+    return mad_store_held(store)->is_chosen ? MAD_KIND_CHOSEN
+                                            : MAD_KIND_UNTOUCHED;
 }
 
 /**
@@ -172,16 +179,40 @@ mad_state_kind mad_choice_own_kind(const mad_bridge *bridge) {
  * new coordinator takes over the same system, the two states are of the same
  * kind, and nothing has to wait.
  */
-bool mad_choice_introduces_itself(const mad_bridge *bridge) {
-    const mad_coordination *coordination = &bridge->coordination;
-    const mad_peer *coordinator =
-        mad_peers_get(&bridge->peers, coordination->follows);
-    return coordinator != nullptr &&
-           coordination->introductions < INTRODUCTIONS &&
-           !mad_state_version_is_none(
-               mad_store_held(&bridge->store)->version) &&
-           mad_choice_own_kind(bridge) <
+bool mad_choice_introduces_itself(const mad_choice *choice,
+                                  const mad_store *store,
+                                  const mad_peers *peers,
+                                  mad_bridge_id follows) {
+    const mad_peer *coordinator = mad_peers_get(peers, follows);
+    return coordinator != nullptr && choice->introductions < INTRODUCTIONS &&
+           !mad_state_version_is_none(mad_store_held(store)->version) &&
+           mad_choice_own_kind(store) <
                mad_sender_kind(&coordinator->announcement.sender);
+}
+
+/**
+ *
+ */
+void mad_choice_introduced(mad_choice *choice) {
+    if (choice->introductions < UINT8_MAX) {
+        ++choice->introductions;
+    }
+}
+
+/**
+ *
+ */
+void mad_choice_begin_following(mad_choice *choice) {
+    choice->introductions = 0;
+}
+
+/**
+ *
+ */
+void mad_choice_begin_coordinating(mad_choice *choice) {
+    const mad_state_version none = {};
+    choice->adopting = true;
+    choice->turned_down = none;
 }
 
 /**
@@ -191,25 +222,29 @@ bool mad_choice_introduces_itself(const mad_bridge *bridge) {
  * Any established state replaces one that is not. Apart from that, a new
  * coordinator first looks for a newer state of the same kind as its own.
  *
- * @param bridge The coordinator.
+ * @param choice What the coordinator has decided.
+ * @param store Its store.
+ * @param peers The peers.
  * @return The peer, or nullptr if there is none.
  */
-static const mad_peer *find_better(const mad_bridge *bridge) {
-    const mad_state *held = mad_store_held(&bridge->store);
-    const mad_state_kind own = mad_choice_own_kind(bridge);
+static const mad_peer *find_better(const mad_choice *choice,
+                                   const mad_store *store,
+                                   const mad_peers *peers) {
+    const mad_state *held = mad_store_held(store);
+    const mad_state_kind own = mad_choice_own_kind(store);
     if (own == MAD_KIND_NEW) {
-        const mad_peer *established = find_established(bridge);
+        const mad_peer *established = find_established(store, peers);
         if (established != nullptr) {
             return established;
         }
     }
-    if (bridge->coordination.coordinator.adopting) {
-        const mad_peer *newer = find_newer(bridge, own, held->version);
+    if (choice->adopting) {
+        const mad_peer *newer = find_newer(store, peers, own, held->version);
         if (newer != nullptr) {
             return newer;
         }
     }
-    return own == MAD_KIND_NEW ? nullptr : find_rival(bridge);
+    return own == MAD_KIND_NEW ? nullptr : find_rival(choice, store, peers);
 }
 
 /**
@@ -220,21 +255,25 @@ static const mad_peer *find_better(const mad_bridge *bridge) {
  * given back their settings. If the other one has already gone, the peer will
  * soon say so.
  */
-const mad_peer *mad_choice_find_state(const mad_bridge *bridge) {
-    const mad_peer *holder = bridge->link_up ? find_better(bridge) : nullptr;
+const mad_peer *mad_choice_find_state(const mad_choice *choice,
+                                      const mad_store *store,
+                                      const mad_peers *peers, mad_bridge_id own,
+                                      bool link_up) {
+    const mad_peer *holder =
+        link_up ? find_better(choice, store, peers) : nullptr;
     const bool has_to_wait =
-        holder != nullptr && mad_peer_is_elsewhere(holder, bridge->config.id) &&
-        mad_sender_kind(&holder->message.sender) > mad_choice_own_kind(bridge);
+        holder != nullptr && mad_peer_is_elsewhere(holder, own) &&
+        mad_sender_kind(&holder->message.sender) > mad_choice_own_kind(store);
     return has_to_wait ? nullptr : holder;
 }
 
 /**
  *
  */
-bool mad_choice_takes_over(const mad_bridge *bridge) {
-    const mad_state *held = mad_store_held(&bridge->store);
-    const mad_assembly *arrived = &bridge->store.assembly;
-    if (!mad_store_is_established(&bridge->store)) {
+bool mad_choice_takes_over(const mad_store *store, const mad_peers *peers) {
+    const mad_state *held = mad_store_held(store);
+    const mad_assembly *arrived = &store->assembly;
+    if (!mad_store_is_established(store)) {
         return true;
     }
     const card_list own_cards = {.state = held};
@@ -242,8 +281,27 @@ bool mad_choice_takes_over(const mad_bridge *bridge) {
     const bool is_chosen =
         mad_state_data_is_chosen(arrived->bytes, arrived->size);
     if (is_chosen && !held->is_chosen) {
-        return lists_all(&its_cards, &own_cards) && fits_everyone(bridge);
+        return lists_all(&its_cards, &own_cards) && fits_everyone(store, peers);
     }
     return mad_state_version_newer(arrived->version, held->version) &&
            (is_chosen == held->is_chosen || !lists_all(&own_cards, &its_cards));
 }
+
+/**
+ *
+ */
+void mad_choice_turn_down(mad_choice *choice, mad_state_version version) {
+    choice->turned_down = version;
+}
+
+/**
+ *
+ */
+bool mad_choice_is_adopting(const mad_choice *choice) {
+    return choice->adopting;
+}
+
+/**
+ *
+ */
+void mad_choice_stop_adopting(mad_choice *choice) { choice->adopting = false; }

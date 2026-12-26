@@ -112,7 +112,7 @@ static bool misses_settings(const mad_bridge *bridge) {
 static bool has_to_ask(const mad_bridge *bridge) {
     const mad_peer *coordinator =
         mad_peers_get(&bridge->peers, bridge->coordination.follows);
-    if (coordinator == nullptr || mad_choice_introduces_itself(bridge)) {
+    if (coordinator == nullptr || mad_bridge_introduces_itself(bridge)) {
         return false;
     }
     const mad_assembly *assembly = &bridge->store.assembly;
@@ -158,9 +158,11 @@ static bool keeps_own(mad_bridge *bridge, mad_instant now) {
         return keeps_until(bridge, now).ns != now.ns &&
                !mad_state_data_is_chosen(arrived->bytes, arrived->size);
     }
-    const bool takes_over = mad_choice_takes_over(bridge);
-    bridge->coordination.coordinator.turned_down =
-        takes_over ? mad_store_held(&bridge->store)->version : arrived->version;
+    const bool takes_over =
+        mad_choice_takes_over(&bridge->store, &bridge->peers);
+    mad_choice_turn_down(&bridge->coordination.choice,
+                         takes_over ? mad_store_held(&bridge->store)->version
+                                    : arrived->version);
     return !takes_over;
 }
 
@@ -225,7 +227,7 @@ static bool take_whole_reply(mad_bridge *bridge, mad_instant now) {
     const bool follows = !mad_bridge_is_coordinator(bridge);
     const mad_state_version none = {};
     const bool had_state = !is_held(bridge, none);
-    const mad_state_kind before = mad_choice_own_kind(bridge);
+    const mad_state_kind before = mad_choice_own_kind(&bridge->store);
     if (!(follows && is_held(bridge, bridge->store.assembly.version)) &&
         !hold(bridge, now)) {
         return false;
@@ -414,7 +416,7 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
         if (can_do_without(bridge)) {
             const mad_state_version none = {};
             bridge->coordination.unfit = none;
-            bridge->coordination.coordinator.turned_down = part.version;
+            mad_choice_turn_down(&bridge->coordination.choice, part.version);
             return finish(bridge, false);
         }
         mad_exchange_cancel(bridge);
@@ -450,7 +452,7 @@ void mad_exchange_take_state(mad_bridge *bridge, mad_instant now,
     if (mad_bridge_is_coordinator(bridge) ||
         bridge->coordination.request.active ||
         !mad_same_bridge(source, bridge->coordination.follows) ||
-        mad_choice_introduces_itself(bridge) ||
+        mad_bridge_introduces_itself(bridge) ||
         !mad_read_state_part(body, header->length, &part) ||
         !is_wanted(bridge, part.version)) {
         return;

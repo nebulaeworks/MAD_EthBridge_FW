@@ -415,12 +415,9 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
  * @param now The current time.
  */
 static void count_introduction(mad_bridge *bridge, mad_instant now) {
-    uint8_t *introductions = &bridge->coordination.introductions;
-    if (*introductions < UINT8_MAX) {
-        ++*introductions;
-    }
+    mad_choice_introduced(&bridge->coordination.choice);
     bridge->change_due.ns = MAD_NEVER;
-    if (mad_choice_introduces_itself(bridge)) {
+    if (mad_bridge_introduces_itself(bridge)) {
         bridge->change_due = mad_bridge_soon(bridge, now);
     }
 }

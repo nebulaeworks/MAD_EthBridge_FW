@@ -390,49 +390,17 @@ void mad_changes_end_defaults(mad_state *state);
 void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
 
 /** @}
- * @name choice.c
+ * @name memory.c
  * @{ */
 
 /**
- * What kind of state a bridge holds itself.
- *
- * @param bridge The bridge.
- * @return The kind.
- */
-[[nodiscard]] mad_state_kind mad_choice_own_kind(const mad_bridge *bridge);
-
-/**
  * Whether a bridge first has to tell its new coordinator what it holds, before
- * it takes that one's state, because that is of a better kind. The coordinator
- * may have to give back settings to its card.
+ * it takes that one's state, because that is of a better kind.
  *
  * @param bridge The bridge.
  * @return Whether it does.
  */
-[[nodiscard]] bool mad_choice_introduces_itself(const mad_bridge *bridge);
-
-/**
- * Finds a peer whose state the coordinator has to fetch, because it may have
- * to replace its own.
- *
- * @param bridge The coordinator.
- * @return The peer, or nullptr if there is none.
- */
-[[nodiscard]] const mad_peer *mad_choice_find_state(const mad_bridge *bridge);
-
-/**
- * Whether the state that has just arrived is to replace the coordinator's
- * own. A chosen state wins over one that is not, but only if it lists every
- * card that is there.
- *
- * @param bridge The coordinator, which has every part of the state.
- * @return Whether it is.
- */
-[[nodiscard]] bool mad_choice_takes_over(const mad_bridge *bridge);
-
-/** @}
- * @name memory.c
- * @{ */
+[[nodiscard]] bool mad_bridge_introduces_itself(const mad_bridge *bridge);
 
 /**
  * Puts together what the memory has to know about a bridge.

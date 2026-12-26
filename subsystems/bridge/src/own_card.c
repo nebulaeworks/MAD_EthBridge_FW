@@ -16,7 +16,7 @@ static bool has_looked_up(const mad_bridge *bridge) {
     const mad_coordination *coordination = &bridge->coordination;
     if (mad_bridge_is_coordinator(bridge)) {
         return mad_store_is_established(&bridge->store) &&
-               !coordination->coordinator.adopting &&
+               !mad_choice_is_adopting(&coordination->choice) &&
                !coordination->request.active;
     }
     return coordination->looked_up &&

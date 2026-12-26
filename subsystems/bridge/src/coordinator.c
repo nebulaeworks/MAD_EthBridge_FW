@@ -421,7 +421,7 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
     memset(coordinator, 0, sizeof *coordinator);
     forget_newcomers(bridge);
     coordinator->since = now;
-    coordinator->adopting = true;
+    mad_choice_begin_coordinating(&bridge->coordination.choice);
     coordinator->new_generation = true;
     coordinator->review_due = now;
     mad_coordinator_change_link(bridge, now);
@@ -561,6 +561,18 @@ static bool begin_system(mad_bridge *bridge, mad_instant now,
 }
 
 /**
+ * Finds a peer whose state this coordinator has to fetch.
+ *
+ * @param bridge The coordinator.
+ * @return The peer, or nullptr if there is none.
+ */
+static const mad_peer *find_holder(const mad_bridge *bridge) {
+    return mad_choice_find_state(&bridge->coordination.choice, &bridge->store,
+                                 &bridge->peers, bridge->config.id,
+                                 bridge->link_up);
+}
+
+/**
  *
  */
 void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
@@ -573,12 +585,12 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     }
     coordinator->review_due = mad_instant_after(now, REVIEW_INTERVAL);
 
-    const mad_peer *holder = mad_choice_find_state(bridge);
+    const mad_peer *holder = find_holder(bridge);
     if (holder != nullptr) {
         mad_exchange_ask(bridge, now, holder->id);
         return;
     }
-    coordinator->adopting = false;
+    mad_choice_stop_adopting(&coordination->choice);
 
     const mad_state_version held = mad_store_held(store)->version;
     if (mad_state_version_is_none(held) || is_outranked(bridge, held)) {

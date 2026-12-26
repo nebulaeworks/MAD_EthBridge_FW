@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "base/types.h"
+#include "choice/choice.h"
 #include "peers/peers.h"
 #include "state/state.h"
 #include "wire/wire.h"
@@ -110,14 +111,6 @@ typedef struct mad_coordinator {
     /** When it became coordinator, or last took over a state. */
     mad_instant since;
 
-    /** Whether it still has to look for the newest state that any bridge
-     * holds. */
-    bool adopting;
-
-    /** The last state that lost to another, because only one of them was
-     * chosen, or none. It is not fetched again. */
-    mad_state_version turned_down;
-
     /** Whether its next change has to start a new generation. */
     bool new_generation;
 
@@ -200,10 +193,6 @@ typedef struct mad_coordination {
      * once for the settings of all cards, which STATE messages do not hold. */
     bool has_asked;
 
-    /** How many BRIDGE messages it has sent since it began to follow its
-     * coordinator. It stops counting at the largest number. */
-    uint8_t introductions;
-
     /** Whether its coordinator has replied since it listed the bridge's own
      * card, so that any settings for that are now remembered. */
     bool looked_up;
@@ -213,6 +202,9 @@ typedef struct mad_coordination {
 
     /** The states it is sending to those who asked. */
     mad_state_reply replies[MAD_REPLIES_MAX];
+
+    /** What it has decided about the states that it has seen. */
+    mad_choice choice;
 
     /** Its work as coordinator. */
     mad_coordinator coordinator;

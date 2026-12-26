@@ -260,7 +260,7 @@ void mad_changes_end_defaults(mad_state *state) {
 bool mad_changes_are_possible(const mad_bridge *bridge) {
     const mad_coordination *coordination = &bridge->coordination;
     return mad_bridge_is_coordinator(bridge) && !coordination->request.active &&
-           !coordination->coordinator.adopting &&
+           !mad_choice_is_adopting(&coordination->choice) &&
            !mad_state_version_is_none(mad_store_held(&bridge->store)->version);
 }
 
