@@ -7,31 +7,127 @@ endif()
 project(
     mad_ethbridge_fw
     VERSION 0.0.1
-    DESCRIPTION "MAD Ethernet bridge firmware and simulator"
-    LANGUAGES C CXX
+    DESCRIPTION "The logic of a MAD Ethernet bridge, as a portable C library"
+    LANGUAGES C
 )
 
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
-set(CMAKE_CXX_STANDARD 26)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
-if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE Debug)
+# How this repository is built on its own.
+if(PROJECT_IS_TOP_LEVEL)
+    enable_language(CXX)
+    set(CMAKE_CXX_STANDARD 26)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+    set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+    set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+    if(NOT CMAKE_BUILD_TYPE)
+        set(CMAKE_BUILD_TYPE Debug)
+    endif()
+
+    include(sanitizers)
+    add_sanitized_build_type()
 endif()
 
-include(sanitizers)
-add_sanitized_build_type()
+# C checks types less strictly than C++, so the warnings make up for some of
+# it. Applied per target, to leave fetched dependencies alone.
+set(STRICT_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion
+    -Wsign-conversion -Wcast-align -Wswitch-enum
+    $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes>
+    $<$<COMPILE_LANGUAGE:C>:-Wmissing-prototypes>)
+
+include(architecture)
+include(architecture_policies.cmake)
+
+# The subsystems that mad_bridge is made of, from the lowest up. Each only uses
+# those above it in this list, and the build checks that.
+#
+# Each has a directory of its own in subsystems: include/<name> is for the
+# others, and src is private. New files there are found by themselves. The
+# header in include is the one that users of the library include.
+foreach(NAME base wire audio card state rules bridge)
+    file(GLOB_RECURSE ${NAME}_SOURCES CONFIGURE_DEPENDS subsystems/${NAME}/src/*.c)
+    file(GLOB_RECURSE ${NAME}_HEADERS CONFIGURE_DEPENDS subsystems/${NAME}/include/*.h)
+endforeach()
+
+add_subsystem(base
+    LIBRARY mad_bridge
+    PURPOSE "Defines what every other part shares, such as IDs, times and registers"
+    SOURCES ${base_SOURCES}
+    PUBLIC_HEADERS ${base_HEADERS}
+)
+
+add_subsystem(wire
+    LIBRARY mad_bridge
+    PURPOSE "Reads and writes the messages between bridges"
+    SOURCES ${wire_SOURCES}
+    PUBLIC_HEADERS ${wire_HEADERS}
+    DEPENDS base
+)
+
+add_subsystem(audio
+    LIBRARY mad_bridge
+    PURPOSE "Turns samples into frames, and frames back into samples"
+    SOURCES ${audio_SOURCES}
+    PUBLIC_HEADERS ${audio_HEADERS}
+    DEPENDS base wire
+)
+
+add_subsystem(card
+    LIBRARY mad_bridge
+    PURPOSE "Sets up the bridge's own card, and follows how it is doing"
+    SOURCES ${card_SOURCES}
+    PUBLIC_HEADERS ${card_HEADERS}
+    DEPENDS audio base wire
+)
+
+add_subsystem(state
+    LIBRARY mad_bridge
+    PURPOSE "Holds the shared state"
+    SOURCES ${state_SOURCES}
+    PUBLIC_HEADERS ${state_HEADERS}
+    DEPENDS base wire
+)
+
+add_subsystem(rules
+    LIBRARY mad_bridge
+    PURPOSE "Works out the default setup, and what each route needs"
+    SOURCES ${rules_SOURCES}
+    PUBLIC_HEADERS ${rules_HEADERS}
+    DEPENDS state
+    PRIVATE_DEPENDS base
+)
+
+# Most of its parts belong in subsystems of their own, but they all work on the
+# one mad_bridge struct, so they can't be told apart yet.
+add_subsystem(bridge
+    LIBRARY mad_bridge
+    PURPOSE "Makes a card part of a system of bridges"
+    SOURCES ${bridge_SOURCES}
+    PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
+    DEPENDS audio base card rules state wire
+)
+
+target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})
+
+# It sets the size of the structs in the public headers, so everything that
+# uses the library has to be built with the same value.
+set(MAD_CAPACITY 4 CACHE STRING "The largest CAPACITY a bridge can declare, 1-45")
+target_compile_definitions(mad_bridge PUBLIC MAD_CAPACITY=${MAD_CAPACITY})
+
+# Projects that use the library don't need the rest: the simulator, the tests
+# and the tools.
+if(NOT PROJECT_IS_TOP_LEVEL)
+    return()
+endif()
 
 include(FetchContent)
 include(findOrFetch)
-include(listSubdirectories)
 include(doxyTarget)
 include(findCatch2)
 include(coverage)
@@ -41,37 +137,22 @@ include(styleEnforce)
 include(staticAnalysis)
 include(gitHooks)
 
-# C checks types less strictly than C++, so the warnings make up for some of
-# it. Applied per target, to leave fetched dependencies alone.
-set(STRICT_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion
-    -Wsign-conversion -Wcast-align -Wswitch-enum
-    $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes>
-    $<$<COMPILE_LANGUAGE:C>:-Wmissing-prototypes>)
-
-# mad_bridge is the portable C library that firmware reuses. mad_sim is the
-# C++ simulator that runs it on a computer.
-subdirlist(LIBS ${CMAKE_CURRENT_SOURCE_DIR}/libs)
-foreach(LIB ${LIBS})
-    file(GLOB_RECURSE LIB_SOURCES CONFIGURE_DEPENDS
-         libs/${LIB}/src/*.c libs/${LIB}/src/*.cpp)
-    add_library(${LIB} ${LIB_SOURCES})
-    target_include_directories(${LIB} PUBLIC libs/${LIB}/include)
-    target_include_directories(${LIB} PRIVATE libs/${LIB}/src)
-    target_compile_options(${LIB} PRIVATE ${STRICT_WARNINGS})
-endforeach()
-
-# It sets the size of the structs in the public headers, so everything that
-# uses the library has to be built with the same value.
-set(MAD_CAPACITY 4 CACHE STRING "The largest CAPACITY a bridge can declare, 1-45")
-target_compile_definitions(mad_bridge PUBLIC MAD_CAPACITY=${MAD_CAPACITY})
-
+# mad_sim is the C++ simulator, which runs the library on a computer.
+file(GLOB_RECURSE SIM_SOURCES CONFIGURE_DEPENDS test/mad_sim/src/*.cpp)
+add_library(mad_sim ${SIM_SOURCES})
+target_include_directories(mad_sim PUBLIC test/mad_sim/include)
+target_include_directories(mad_sim PRIVATE test/mad_sim/src)
 target_link_libraries(mad_sim PUBLIC mad_bridge)
+target_compile_options(mad_sim PRIVATE ${STRICT_WARNINGS})
 
-file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS app/*.cpp)
-add_executable(mad-sim-cli ${APP_SOURCES})
-set_target_properties(mad-sim-cli PROPERTIES OUTPUT_NAME mad-sim)
-target_link_libraries(mad-sim-cli PRIVATE ${LIBS})
-target_compile_options(mad-sim-cli PRIVATE ${STRICT_WARNINGS})
+file(GLOB EXAMPLE_SOURCES CONFIGURE_DEPENDS examples/*.cpp)
+foreach(SOURCE ${EXAMPLE_SOURCES})
+    get_filename_component(EXAMPLE ${SOURCE} NAME_WE)
+    add_executable(${EXAMPLE} ${SOURCE})
+    target_link_libraries(${EXAMPLE} PRIVATE mad_sim)
+    target_compile_options(${EXAMPLE} PRIVATE ${STRICT_WARNINGS})
+    list(APPEND EXAMPLES ${EXAMPLE})
+endforeach()
 
 enable_testing()
 
@@ -79,13 +160,12 @@ discover_catch2_tests(
     ROOT test
     OUTPUT_ROOT ${CMAKE_BINARY_DIR}/Testing
     KINDS unit integration
-    LINK_MATCH "^lib/([^/]+)/"
-    LINK_DEFAULT ${LIBS}
+    LINK_MATCH "^([^/]+)/"
     OUT_TARGETS TEST_TARGETS
 )
 
 add_fuzz_test(bridge-fuzz
-    SOURCES test/lib/mad_bridge/fuzz/bridge_fuzz.c
+    SOURCES test/mad_bridge/fuzz/bridge_fuzz.c
     LIBRARIES mad_bridge
     MEMORY
 )
@@ -95,8 +175,7 @@ discover_benchmarks(
     ROOT test
     OUTPUT_ROOT ${CMAKE_BINARY_DIR}/Testing
     KINDS bench
-    LINK_MATCH "^lib/([^/]+)/"
-    LINK_DEFAULT ${LIBS}
+    LINK_MATCH "^([^/]+)/"
     OUT_TARGETS BENCHMARK_TARGETS
 )
 
@@ -106,8 +185,8 @@ discover_benchmarks(
 # coverage is never reported (SOURCE_DIRS below has no entry under test).
 add_coverage_target(
     TESTS ${TEST_TARGETS}
-    TARGETS ${LIBS} mad-sim-cli ${TEST_TARGETS} ${BENCHMARK_TARGETS}
-    SOURCE_DIRS libs app
+    TARGETS mad_bridge mad_sim ${EXAMPLES} ${TEST_TARGETS} ${BENCHMARK_TARGETS}
+    SOURCE_DIRS include subsystems examples test/mad_sim/include test/mad_sim/src
     OUTPUT_DIR ${DOXYGEN_OUTPUT_DIR}/${DOXYGEN_HTML_OUTPUT}/coverage
     DEFAULT_ON_BUILD_TYPES Debug
 )
@@ -121,7 +200,7 @@ add_benchmark_target(
     DOCS_DIR ${CMAKE_BINARY_DIR}/docs-generated
 )
 
-ENFORCE_STYLE(libs app test)
+ENFORCE_STYLE(include subsystems examples test)
 
 # check-quick is for between edits and check-full for longer intervals. Their
 # settings and exceptions are in conf. The sanitized build uses Clang, so that
@@ -131,9 +210,9 @@ ENFORCE_STYLE(libs app test)
 # the size of containers, so Catch2 has to be built with it too, and an
 # installed one can't be used.
 add_static_analysis(
-    SOURCE_DIRS libs app
+    SOURCE_DIRS include subsystems examples test/mad_sim/include test/mad_sim/src
     FULL_SOURCE_DIRS test
-    FLAWFINDER_DIRS libs/mad_bridge
+    FLAWFINDER_DIRS include subsystems
     CONFIG_DIR conf
     SANITIZED_ARGS -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
                    -DBUILD_DOCUMENTATION=OFF

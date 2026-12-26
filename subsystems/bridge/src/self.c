@@ -1,0 +1,81 @@
+#include "base/time_units.h"
+#include "internal.h"
+
+/** Messages caused by the same event are spread over this long. */
+static constexpr uint64_t EVENT_SPREAD = 10 * MAD_MS;
+
+/**
+ *
+ */
+mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
+    const mad_state *held = mad_store_held(&bridge->store);
+    mad_bridge_message message = {};
+    message.sender.id = bridge->config.id;
+    message.sender.has_card = bridge->card.phase != MAD_CARD_ABSENT;
+    message.sender.startup_complete =
+        (held->host_status & MAD_HOST_STARTUP_COMPLETE) != 0;
+    message.sender.state_is_new = held->is_new;
+    message.sender.state_is_chosen = held->is_chosen;
+    message.follows = bridge->coordination.follows;
+    message.synchronised = bridge->clock.synchronised;
+    if (mad_card_knows_settings(&bridge->card)) {
+        message.settings = bridge->card.own.values;
+        message.settings_untouched = bridge->card.own.untouched;
+    } else {
+        // Reset values must not be reported in their place.
+        message.settings_lost = message.sender.has_card;
+    }
+    message.held = held->version;
+    message.card = bridge->card.identity;
+    message.abilities = bridge->config.abilities;
+    message.status = mad_card_status(&bridge->card);
+    message.faults = bridge->card.faults;
+    message.restarts = bridge->card.restarts;
+    return message;
+}
+
+/**
+ *
+ */
+const mad_state_card *mad_own_entry(const mad_bridge *bridge,
+                                    const mad_state *state) {
+    const mad_state_card *entry = mad_state_find_card(state, bridge->config.id);
+    const mad_card_identity *own = &bridge->card.identity;
+    return own->contract != 0 && entry != nullptr && entry->card.id == own->id
+               ? entry
+               : nullptr;
+}
+
+/**
+ *
+ */
+mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
+    return mad_instant_after(now,
+                             mad_random_below(&bridge->random, EVENT_SPREAD));
+}
+
+/**
+ *
+ */
+uint16_t mad_bridge_next_request_id(mad_bridge *bridge) {
+    uint16_t *next = &bridge->coordination.next_request_id;
+    if (++*next == 0) {
+        ++*next;
+    }
+    return *next;
+}
+
+/**
+ *
+ */
+bool mad_bridge_is_coordinator(const mad_bridge *bridge) {
+    return mad_same_bridge(bridge->coordination.follows, bridge->config.id);
+}
+
+/**
+ *
+ */
+uint16_t mad_bridge_host_status(const mad_bridge *bridge) {
+    return (uint16_t)(bridge->store.current.host_status |
+                      (bridge->coordination.cut_off ? MAD_HOST_CUT_OFF : 0));
+}
