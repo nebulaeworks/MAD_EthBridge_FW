@@ -11,27 +11,11 @@
 #include "peers/peers.h"
 #include "state/state.h"
 #include "state/store.h"
+#include "sync/sync.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * What a bridge has decided about the states that it has seen.
- */
-typedef struct mad_choice {
-    /** How many BRIDGE messages it has sent to its new coordinator, to say what
-     * it holds before it takes a better state. */
-    uint8_t introductions;
-
-    /** Whether it is a coordinator that is still looking for a better state
-     * than its own. */
-    bool adopting;
-
-    /** The version of a state that it did not take, which is not worth asking
-     * for again. */
-    mad_state_version turned_down;
-} mad_choice;
 
 /**
  * What kind of state a bridge holds itself.

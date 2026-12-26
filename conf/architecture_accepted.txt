@@ -7,11 +7,9 @@ new-subsystem | writes |  | What a command writes to a card, and the commands th
 new-dependency | bridge | writes | The bridge looks at what commands write, and keeps the coordinator's queue in this subsystem's type.
 new-subsystem | peers |  | What a bridge knows about the other bridges it hears is needed by the choice of a coordinator, the exchange of state and the card setup alike, so it has to sit below them.
 new-dependency | bridge | peers | The bridge keeps its list of peers in this subsystem's type, and tells it what it hears.
-new-subsystem | memory |  | Remembering the settings of cards, and what is to be given back to them, is a job of its own that the exchange of state and the card setup both need, so it has to sit below them.
-new-dependency | bridge | memory | The bridge keeps the memory in its own struct, and asks it when a card or a peer is heard.
-new-subsystem | choice |  | Deciding which state a bridge holds, and when another is worth fetching, is a job of its own that the exchange of state and the coordinator both need, so it has to sit below them.
-new-dependency | bridge | choice | The bridge keeps what it has decided in its own struct, and asks it when it follows or coordinates.
 new-subsystem | sync |  | Asking other bridges for the shared state, and sending it to those who ask, is a job of its own that sits between the choice of a state and the bridge.
 new-dependency | bridge | sync | The bridge keeps what it has asked for in its own struct, and hands every STATE and GET_STATE message to this subsystem.
 new-subsystem | follower |  | Which coordinator a bridge follows, and when it takes over, is decided on its own, and the coordinator and the bridge both depend on the answer.
 new-dependency | bridge | follower | The bridge keeps what the follower remembers in its own struct, and does what the follower decides.
+new-subsystem | coordinator |  | Everything a bridge does while it leads the system works on the shared state and the cards in it, and has nothing to do with how the bridge receives or sends frames, so the bridge only has to call it.
+new-dependency | bridge | coordinator | The bridge keeps the coordinator's work in its own struct, and hands it what it needs in one world struct for each call.

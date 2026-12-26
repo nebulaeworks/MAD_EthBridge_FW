@@ -1,8 +1,10 @@
+#include "changes.h"
+
+#include "base/host_registers.h"
 #include "base/registers.h"
-#include "host_registers.h"
-#include "internal.h"
 #include "rules/defaults.h"
 #include "rules/routes.h"
+#include "writes/writes.h"
 
 /** The largest frame size, in base samples. */
 static constexpr uint16_t LARGEST_SIZE = 6;
@@ -255,15 +257,18 @@ void mad_changes_end_defaults(mad_state *state) {
 }
 
 /**
- *
+ * What is known about a card's registers before a command.
  */
-bool mad_changes_are_possible(const mad_bridge *bridge) {
-    const mad_coordination *coordination = &bridge->coordination;
-    return mad_bridge_is_coordinator(bridge) &&
-           !mad_sync_is_asking(&coordination->sync) &&
-           !mad_choice_is_adopting(&coordination->choice) &&
-           !mad_state_version_is_none(mad_store_held(&bridge->store)->version);
-}
+typedef struct card_before {
+    /** The commands that wait to be written to cards. */
+    const mad_command_queue *queue;
+
+    /** The card. */
+    mad_handle handle;
+
+    /** What is remembered about the card's settings, or nullptr. */
+    const mad_card_settings *settings;
+} card_before;
 
 /**
  * Whether a command changes one of a card's registers.
@@ -271,15 +276,13 @@ bool mad_changes_are_possible(const mad_bridge *bridge) {
  * @internal
  * If the card's settings are not known, any value may be a change.
  *
- * @param bridge The coordinator.
- * @param entry The card.
+ * @param known What is known about the card's registers.
  * @param command The command.
  * @param address The register, which is CONTROL or INPUT_ENABLE.
  * @param mask The bits that matter.
  * @return Whether it does.
  */
-static bool changes_register(const mad_bridge *bridge,
-                             const mad_state_card *entry,
+static bool changes_register(const card_before *known,
                              const mad_command *command, mad_register address,
                              uint16_t mask) {
     uint16_t value = 0;
@@ -287,15 +290,12 @@ static bool changes_register(const mad_bridge *bridge,
         return false;
     }
     uint16_t before = 0;
-    if (!mad_queue_find(&bridge->coordination.coordinator.queue, entry->handle,
-                        address, &before)) {
-        const mad_card_settings *settings =
-            mad_bridge_find_settings(bridge, entry->bridge, entry->card.id);
-        if (settings == nullptr) {
+    if (!mad_queue_find(known->queue, known->handle, address, &before)) {
+        if (known->settings == nullptr) {
             return true;
         }
-        before = address == MAD_REG_CONTROL ? settings->enable
-                                            : settings->input_enable;
+        before = address == MAD_REG_CONTROL ? known->settings->enable
+                                            : known->settings->input_enable;
     }
     return ((value ^ before) & mask) != 0;
 }
@@ -303,62 +303,54 @@ static bool changes_register(const mad_bridge *bridge,
 /**
  *
  */
-mad_result mad_changes_write_card(mad_bridge *bridge, mad_instant now,
-                                  const mad_state_card *entry,
-                                  const mad_command *command) {
-    if (!mad_changes_are_possible(bridge) || !entry->present) {
-        return MAD_RESULT_NO_ANSWER;
-    }
+mad_card_change mad_changes_for_card(mad_command_queue *queue,
+                                     const mad_state *held,
+                                     const mad_card_settings *settings,
+                                     const mad_state_card *entry,
+                                     const mad_command *command) {
     uint16_t control = 0;
     mad_write_find(command, MAD_REG_CONTROL, &control);
-    const mad_state *held = mad_store_held(&bridge->store);
     const bool is_startup =
         (held->host_status & MAD_HOST_STARTUP_COMPLETE) == 0;
+    const card_before known = {
+        .queue = queue, .handle = entry->handle, .settings = settings};
     const bool is_changed =
-        changes_register(bridge, entry, command, MAD_REG_CONTROL,
+        changes_register(&known, command, MAD_REG_CONTROL,
                          MAD_CONTROL_ENABLE) ||
-        changes_register(bridge, entry, command, MAD_REG_INPUT_ENABLE,
-                         UINT16_MAX);
+        changes_register(&known, command, MAD_REG_INPUT_ENABLE, UINT16_MAX);
     if ((is_changed && is_startup) || ((control & MAD_CONTROL_ENABLE) != 0 &&
                                        !mad_card_is_compatible(entry))) {
-        return MAD_RESULT_REFUSED;
+        return (mad_card_change){.result = MAD_RESULT_REFUSED};
     }
-    if (!mad_queue_add(&bridge->coordination.coordinator.queue, command)) {
-        return MAD_RESULT_NO_ANSWER;
+    if (!mad_queue_add(queue, command)) {
+        return (mad_card_change){.result = MAD_RESULT_NO_ANSWER};
     }
-    if (is_changed && held->defaults_apply) {
-        mad_changes_end_defaults(mad_store_draft(&bridge->store));
-    }
-    bridge->coordination.coordinator.review_due = now;
-    return MAD_RESULT_SUCCESS;
+    return (mad_card_change){.result = MAD_RESULT_SUCCESS,
+                             .is_changed = is_changed};
 }
 
 /**
  * Carries out what a command asks for about the system's power.
  *
- * @param coordinator The coordinator's work.
  * @param state The state to change.
  * @param command The command.
- * @return Whether the state has changed.
+ * @param change What is known about the write, to add to.
  */
-static bool write_power(mad_coordinator *coordinator, mad_state *state,
-                        const mad_command *command) {
+static void write_power(mad_state *state, const mad_command *command,
+                        mad_host_change *change) {
     uint16_t on = 0;
     uint16_t off = 0;
     mad_write_find(command, MAD_HOST_REG_POWER_ON, &on);
     mad_write_find(command, MAD_HOST_REG_POWER_OFF, &off);
-    if (on == 1 && !state->on) {
-        coordinator->power_on_due = true;
-    }
+    change->asks_power_on = on == 1 && !state->on;
+    change->asks_power_off = off == 1;
     if (off != 1) {
-        return false;
+        return;
     }
-    const bool was_on = state->on;
-    coordinator->power_on_due = false;
+    change->is_changed |= state->on;
     state->on = false;
     state->host_status =
         (uint16_t)(state->host_status & ~(unsigned)MAD_HOST_RATE_CHANGING);
-    return was_on;
 }
 
 /**
@@ -366,40 +358,23 @@ static bool write_power(mad_coordinator *coordinator, mad_state *state,
  * NETWORK_TIME is written first, because the delay of every route depends on
  * it. It is put back if any route would no longer be possible.
  */
-mad_result mad_changes_write_host(mad_bridge *bridge, mad_instant now,
-                                  const mad_command *command) {
-    if (!mad_changes_are_possible(bridge)) {
-        return MAD_RESULT_NO_ANSWER;
-    }
-    mad_coordinator *coordinator = &bridge->coordination.coordinator;
-    mad_store *store = &bridge->store;
-    const bool had_draft = store->has_draft;
-    mad_state *state = mad_store_draft(store);
-
+mad_host_change mad_changes_for_host(mad_state *state, uint8_t capacity,
+                                     const mad_command *command) {
     const uint16_t time_before = state->network_time_us;
     mad_write_find(command, MAD_HOST_REG_NETWORK_TIME, &state->network_time_us);
     const bool has_new_time = state->network_time_us != time_before;
-    change_result result =
-        has_new_time && !mad_routes_are_possible(state)
-            ? CHANGE_REFUSED
-            : write_input(state, coordinator->capacity, command);
-    bool is_changed = has_new_time || result == CHANGE_MADE;
+    const change_result result = has_new_time && !mad_routes_are_possible(state)
+                                     ? CHANGE_REFUSED
+                                     : write_input(state, capacity, command);
     if (result == CHANGE_REFUSED) {
         state->network_time_us = time_before;
-        is_changed = false;
-    } else {
-        const bool has_rate = mad_write_find(command, MAD_HOST_REG_RATE_REQUEST,
-                                             &state->rate_request);
-        coordinator->rate_requested |= has_rate;
-        is_changed |= has_rate;
-        is_changed |= write_power(coordinator, state, command);
+        return (mad_host_change){.is_refused = true};
     }
-
-    if (is_changed || coordinator->power_on_due) {
-        coordinator->review_due = now;
-    }
-    if (!is_changed && !had_draft) {
-        mad_store_drop_draft(store);
-    }
-    return result == CHANGE_REFUSED ? MAD_RESULT_REFUSED : MAD_RESULT_SUCCESS;
+    mad_host_change change = {.is_changed =
+                                  has_new_time || result == CHANGE_MADE};
+    change.has_rate = mad_write_find(command, MAD_HOST_REG_RATE_REQUEST,
+                                     &state->rate_request);
+    change.is_changed |= change.has_rate;
+    write_power(state, command, &change);
+    return change;
 }

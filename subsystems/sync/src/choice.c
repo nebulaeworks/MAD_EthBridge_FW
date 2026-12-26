@@ -1,4 +1,4 @@
-#include "choice/choice.h"
+#include "choice.h"
 
 /** How often a bridge tells its new coordinator what it holds before it takes
  * a better state. Nobody replies to that, and a message can be lost. */

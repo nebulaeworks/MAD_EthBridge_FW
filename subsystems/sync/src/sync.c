@@ -1,4 +1,4 @@
-#include "sync/sync.h"
+#include "choice.h"
 
 #include <string.h>
 
@@ -140,7 +140,7 @@ static bool misses_settings(const mad_sync_context *ctx) {
 static bool has_to_ask(const mad_sync_context *ctx) {
     const mad_peer *coordinator = mad_peers_get(ctx->peers, ctx->follows);
     if (coordinator == nullptr ||
-        mad_choice_introduces_itself(ctx->choice, ctx->store, ctx->peers,
+        mad_choice_introduces_itself(&ctx->sync->choice, ctx->store, ctx->peers,
                                      ctx->follows)) {
         return false;
     }
@@ -188,9 +188,9 @@ static bool keeps_own(const mad_sync_context *ctx, mad_instant now) {
                !mad_state_data_is_chosen(arrived->bytes, arrived->size);
     }
     const bool takes_over = mad_choice_takes_over(ctx->store, ctx->peers);
-    mad_choice_turn_down(ctx->choice, takes_over
-                                          ? mad_store_held(ctx->store)->version
-                                          : arrived->version);
+    mad_choice_turn_down(&ctx->sync->choice,
+                         takes_over ? mad_store_held(ctx->store)->version
+                                    : arrived->version);
     return !takes_over;
 }
 
@@ -376,10 +376,14 @@ static mad_sync_result ongoing(void) {
 }
 
 /**
+ * Asks a peer for its shared state.
  *
+ * @param ctx The parts of the bridge.
+ * @param now The current time.
+ * @param target The peer.
  */
-void mad_sync_ask(const mad_sync_context *ctx, mad_instant now,
-                  mad_bridge_id target) {
+static void ask(const mad_sync_context *ctx, mad_instant now,
+                mad_bridge_id target) {
     mad_sync_cancel(ctx);
     mad_state_request *request = &ctx->sync->request;
     request->active = true;
@@ -414,6 +418,7 @@ void mad_sync_begin_as_coordinator(const mad_sync_context *ctx) {
     const mad_state_version none = {};
     mad_sync_cancel(ctx);
     ctx->sync->unfit = none;
+    mad_choice_begin_coordinating(&ctx->sync->choice);
 }
 
 /**
@@ -422,13 +427,19 @@ void mad_sync_begin_as_coordinator(const mad_sync_context *ctx) {
 void mad_sync_begin_following(const mad_sync_context *ctx) {
     mad_sync_cancel(ctx);
     ctx->sync->looked_up = false;
+    mad_choice_begin_following(&ctx->sync->choice);
 }
 
 /**
+ * Takes a GET_STATE request, and plans the reply.
  *
+ * @param ctx The parts of the bridge.
+ * @param now The current time.
+ * @param source The bridge that asked.
+ * @param request_id Its REQUEST_ID.
  */
-void mad_sync_take_request(const mad_sync_context *ctx, mad_instant now,
-                           mad_bridge_id source, uint16_t request_id) {
+static void take_request(const mad_sync_context *ctx, mad_instant now,
+                         mad_bridge_id source, uint16_t request_id) {
     // A repeated request replaces the first, so that each bridge is sent one
     // reply at a time.
     mad_state_reply *slot = nullptr;
@@ -455,12 +466,19 @@ void mad_sync_take_request(const mad_sync_context *ctx, mad_instant now,
 }
 
 /**
+ * Takes a reply to this bridge's own GET_STATE request.
  *
+ * @param ctx The parts of the bridge.
+ * @param now The current time.
+ * @param source The bridge that replied.
+ * @param header The control header.
+ * @param body What follows the header.
+ * @return How the request ended, if it did.
  */
-mad_sync_result mad_sync_take_reply(const mad_sync_context *ctx,
-                                    mad_instant now, mad_bridge_id source,
-                                    const mad_control_header *header,
-                                    const uint8_t *body) {
+static mad_sync_result take_reply(const mad_sync_context *ctx, mad_instant now,
+                                  mad_bridge_id source,
+                                  const mad_control_header *header,
+                                  const uint8_t *body) {
     mad_state_request *request = &ctx->sync->request;
     if (!request->active || !mad_same_bridge(source, request->target) ||
         header->request_id != request->id) {
@@ -481,7 +499,7 @@ mad_sync_result mad_sync_take_reply(const mad_sync_context *ctx,
         if (can_do_without(ctx)) {
             const mad_state_version none = {};
             ctx->sync->unfit = none;
-            mad_choice_turn_down(ctx->choice, part.version);
+            mad_choice_turn_down(&ctx->sync->choice, part.version);
             return finish(ctx, false);
         }
         return end(ctx, MAD_SYNC_TOO_LARGE);
@@ -503,17 +521,25 @@ bool mad_sync_keeps_state(const mad_sync_context *ctx, mad_instant now) {
 }
 
 /**
+ * Takes a STATE message from the coordinator.
+ *
  * @internal
  * While a reply is arriving, STATE messages are left alone. Only one state
  * can be put together at a time, and mixing the two would finish neither.
+ *
+ * @param ctx The parts of the bridge.
+ * @param now The current time.
+ * @param source The bridge that sent it.
+ * @param header The control header.
+ * @param body What follows the header.
  */
-void mad_sync_take_state(const mad_sync_context *ctx, mad_instant now,
-                         mad_bridge_id source, const mad_control_header *header,
-                         const uint8_t *body) {
+static void take_state(const mad_sync_context *ctx, mad_instant now,
+                       mad_bridge_id source, const mad_control_header *header,
+                       const uint8_t *body) {
     mad_state_part part;
     if (ctx->is_coordinator || ctx->sync->request.active ||
         !mad_same_bridge(source, ctx->follows) ||
-        mad_choice_introduces_itself(ctx->choice, ctx->store, ctx->peers,
+        mad_choice_introduces_itself(&ctx->sync->choice, ctx->store, ctx->peers,
                                      ctx->follows) ||
         !mad_read_state_part(body, header->length, &part) ||
         !is_wanted(ctx, part.version)) {
@@ -545,7 +571,7 @@ mad_sync_result mad_sync_poll(const mad_sync_context *ctx, mad_instant now) {
         const mad_instant from = keeps_until(ctx, now);
         sync->fetch_due = mad_instant_after(soon(ctx, from), PARTS_TIMEOUT);
     } else if (mad_instant_reached(sync->fetch_due, now)) {
-        mad_sync_ask(ctx, now, ctx->follows);
+        ask(ctx, now, ctx->follows);
     }
     return ongoing();
 }
@@ -596,16 +622,66 @@ mad_instant mad_sync_next_poll(const mad_sync *sync) {
 /**
  *
  */
-bool mad_sync_is_asking(const mad_sync *sync) { return sync->request.active; }
+mad_sync_status mad_sync_get_status(const mad_sync *sync,
+                                    const mad_store *store) {
+    return (mad_sync_status){.is_asking = sync->request.active,
+                             .is_adopting = sync->choice.adopting,
+                             .unfit = sync->unfit,
+                             .kind = mad_choice_own_kind(store),
+                             .has_looked_up = sync->looked_up,
+                             .looked_up_card = sync->looked_up_card};
+}
 
 /**
  *
  */
-mad_state_version mad_sync_unfit(const mad_sync *sync) { return sync->unfit; }
+bool mad_sync_introduces_itself(const mad_sync *sync, const mad_store *store,
+                                const mad_peers *peers, mad_bridge_id follows) {
+    return mad_choice_introduces_itself(&sync->choice, store, peers, follows);
+}
 
 /**
  *
  */
-bool mad_sync_looked_up(const mad_sync *sync, uint16_t card_id) {
-    return sync->looked_up && sync->looked_up_card == card_id;
+void mad_sync_introduced(mad_sync *sync) {
+    mad_choice_introduced(&sync->choice);
+}
+
+/**
+ * @internal
+ * A coordinator only asks for a state if that is the only way to learn which
+ * one is better. If it finds none, it is done looking.
+ */
+bool mad_sync_review(const mad_sync_context *ctx, mad_instant now) {
+    const mad_peer *holder = mad_choice_find_state(
+        &ctx->sync->choice, ctx->store, ctx->peers, ctx->own, ctx->link_up);
+    if (holder == nullptr) {
+        mad_choice_stop_adopting(&ctx->sync->choice);
+        return false;
+    }
+    ask(ctx, now, holder->id);
+    return true;
+}
+
+/**
+ * @internal
+ * The defaults that the memory holds are matched to the state before a request
+ * is answered, so that what is sent is up to date.
+ */
+mad_sync_result mad_sync_take(const mad_sync_context *ctx, mad_instant now,
+                              mad_bridge_id source,
+                              const mad_control_header *header,
+                              const uint8_t *body) {
+    const bool request = header->type == MAD_FRAME_REQUEST;
+    if (request && header->message == MAD_MESSAGE_STATE) {
+        take_state(ctx, now, source, header, body);
+    } else if (header->message != MAD_MESSAGE_GET_STATE) {
+        return ongoing();
+    } else if (header->type == MAD_FRAME_REPLY) {
+        return take_reply(ctx, now, source, header, body);
+    } else if (request && header->length == 0) {
+        mad_memory_match_defaults(ctx->memory, mad_store_held(ctx->store));
+        take_request(ctx, now, source, header->request_id);
+    }
+    return ongoing();
 }

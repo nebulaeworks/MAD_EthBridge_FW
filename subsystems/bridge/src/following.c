@@ -25,7 +25,6 @@ static mad_follower_view make_view(const mad_bridge *bridge) {
 static void began_following(mad_bridge *bridge) {
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     mad_sync_begin_following(&sync);
-    mad_choice_begin_following(&bridge->coordination.choice);
     mad_memory_begin_to_follow(&bridge->memory, &bridge->peers);
 }
 
@@ -39,7 +38,7 @@ static void began_following(mad_bridge *bridge) {
 static void apply(mad_bridge *bridge, mad_instant now,
                   mad_follower_effects effects) {
     if (effects.stops_coordinator) {
-        mad_coordinator_stop(bridge);
+        mad_bridge_coordinator_stop(bridge);
     }
     if (effects.cancels_request) {
         mad_bridge_cancel_sync(bridge);
@@ -48,7 +47,7 @@ static void apply(mad_bridge *bridge, mad_instant now,
         began_following(bridge);
     }
     if (effects.begins_coordinating) {
-        mad_coordinator_begin(bridge, now);
+        mad_bridge_coordinator_begin(bridge, now);
     }
 }
 
@@ -74,17 +73,16 @@ void mad_following_take_announcement(mad_bridge *bridge, mad_instant now,
     if (!mad_bridge_is_coordinator(bridge)) {
         return;
     }
-    mad_coordinator *own = &bridge->coordination.coordinator;
     const mad_coordinator_message announced =
-        own->has_announced ? own->announced : mad_coordinator_describe(bridge);
+        mad_bridge_coordinator_announcement(bridge);
     if (!mad_follower_stays(&announced, &peer->announcement)) {
-        mad_coordinator_stop(bridge);
+        mad_bridge_coordinator_stop(bridge);
         mad_follower_follow(&bridge->coordination.follower, now, peer->id);
         began_following(bridge);
     } else if (!mad_generation_higher(
                    mad_store_held(&bridge->store)->version.generation,
                    peer->announcement.held.generation)) {
-        own->new_generation = true;
+        mad_coordinator_ask_new_generation(&bridge->coordination.coordinator);
     }
 }
 
