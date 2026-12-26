@@ -123,6 +123,20 @@ typedef struct mad_peers {
 } mad_peers;
 
 /**
+ * How much a state is worth keeping, the least first.
+ */
+typedef enum mad_state_kind : uint8_t {
+    /** It is new, or there is none. */
+    MAD_KIND_NEW,
+
+    /** It is established, but nobody has decided on it. */
+    MAD_KIND_UNTOUCHED,
+
+    /** It is chosen. */
+    MAD_KIND_CHOSEN
+} mad_state_kind;
+
+/**
  * Whether two bridge IDs are the same.
  *
  * @param a The first ID.
@@ -227,6 +241,51 @@ void mad_peers_poll(mad_peers *peers, mad_instant now);
  */
 [[nodiscard]] bool mad_peer_is_elsewhere(const mad_peer *peer,
                                          mad_bridge_id own);
+
+/**
+ * What kind of state a bridge holds.
+ *
+ * @param sender What the bridge says about itself.
+ * @return The kind, if it holds one.
+ */
+[[nodiscard]] mad_state_kind mad_sender_kind(const mad_sender *sender);
+
+/**
+ * Whether the coordinator has listed a card with a fault because its bridge
+ * is too small. The card's own bridge does not report that fault, unless the
+ * card has it as well.
+ *
+ * @param entry The card's entry.
+ * @param message What its bridge says.
+ * @return Whether that is so.
+ */
+[[nodiscard]] bool
+mad_message_is_listed_too_small(const mad_state_card *entry,
+                                const mad_bridge_message *message);
+
+/**
+ * Whether a bridge is too small, going by the state that another one holds.
+ *
+ * @param peers The peers of the bridge that holds the state.
+ * @param held The state that it holds.
+ * @param message What the bridge in question says.
+ * @return Whether it is.
+ */
+[[nodiscard]] bool mad_message_is_too_small(const mad_peers *peers,
+                                            const mad_state *held,
+                                            const mad_bridge_message *message);
+
+/**
+ * Whether a peer is too small for the system that a bridge is part of.
+ *
+ * @param peers The peers of the bridge.
+ * @param held The state that it holds.
+ * @param peer The peer.
+ * @return Whether it is, as far as that bridge can tell.
+ */
+[[nodiscard]] bool mad_peer_is_too_small(const mad_peers *peers,
+                                         const mad_state *held,
+                                         const mad_peer *peer);
 
 #ifdef __cplusplus
 }

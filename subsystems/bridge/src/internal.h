@@ -372,17 +372,6 @@ void mad_changes_end_defaults(mad_state *state);
  * @{ */
 
 /**
- * Whether a peer is too small for the system that this bridge is part of.
- * mad_bridge_is_too_small() says the same about the bridge itself.
- *
- * @param bridge The bridge.
- * @param peer The peer.
- * @return Whether it is, as far as this bridge can tell.
- */
-[[nodiscard]] bool mad_peer_is_too_small(const mad_bridge *bridge,
-                                         const mad_peer *peer);
-
-/**
  * Whether enough is known about a card to list it: what it is, or that it
  * has a fault.
  *
@@ -403,20 +392,6 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
 /** @}
  * @name choice.c
  * @{ */
-
-/**
- * How much a state is worth keeping, the least first.
- */
-typedef enum mad_state_kind : uint8_t {
-    /** It is new, or there is none. */
-    MAD_KIND_NEW,
-
-    /** It is established, but nobody has decided on it. */
-    MAD_KIND_UNTOUCHED,
-
-    /** It is chosen. */
-    MAD_KIND_CHOSEN
-} mad_state_kind;
 
 /**
  * What kind of state a bridge holds itself.

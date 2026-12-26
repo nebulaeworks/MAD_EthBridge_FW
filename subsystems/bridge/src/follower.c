@@ -149,7 +149,8 @@ static mad_instant own_turn(const mad_bridge *bridge) {
         const mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_counts(peer) &&
             !mad_same_bridge(peer->id, coordination->lost) &&
-            !mad_peer_is_too_small(bridge, peer) &&
+            !mad_peer_is_too_small(&bridge->peers,
+                                   mad_store_held(&bridge->store), peer) &&
             mad_bridge_id_compare(peer->id, bridge->config.id) < 0) {
             ++earlier_turns;
         }

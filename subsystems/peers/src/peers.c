@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "base/registers.h"
 #include "base/time_units.h"
 #include "peers/peers.h"
 
@@ -219,4 +220,65 @@ const mad_peer *mad_peers_get(const mad_peers *peers, mad_bridge_id id) {
         }
     }
     return nullptr;
+}
+
+/**
+ *
+ */
+mad_state_kind mad_sender_kind(const mad_sender *sender) {
+    if (sender->state_is_new) {
+        return MAD_KIND_NEW;
+    }
+    return sender->state_is_chosen ? MAD_KIND_CHOSEN : MAD_KIND_UNTOUCHED;
+}
+
+/**
+ *
+ */
+bool mad_message_is_listed_too_small(const mad_state_card *entry,
+                                     const mad_bridge_message *message) {
+    const unsigned fault = 1U << (unsigned)MAD_FAULT_VERSION;
+    return (entry->faults & fault) != 0 && (message->faults & fault) == 0;
+}
+
+/**
+ * How many bridges can be heard, including the one that is listening.
+ *
+ * @param peers The peers of the bridge that is listening.
+ * @return The number of bridges.
+ */
+static size_t count_bridges(const mad_peers *peers) {
+    size_t count = 1;
+    for (size_t i = 0; i < peers->count; ++i) {
+        count += mad_peer_counts(&peers->list[i]) ? 1 : 0;
+    }
+    return count;
+}
+
+/**
+ * @internal
+ * If the state fits, what the coordinator has said about the bridge only
+ * holds for as long as there are too many bridges. Otherwise, bridges that
+ * are left behind on their own might never have a coordinator again.
+ */
+bool mad_message_is_too_small(const mad_peers *peers, const mad_state *held,
+                              const mad_bridge_message *message) {
+    const uint8_t capacity = message->abilities.capacity;
+    if (!mad_capacity_allows(capacity, 0, held->card_count,
+                             held->route_count)) {
+        return true;
+    }
+    const mad_state_card *entry = mad_state_find_card(held, message->sender.id);
+    return entry != nullptr &&
+           mad_message_is_listed_too_small(entry, message) &&
+           !mad_capacity_allows(capacity, count_bridges(peers), 0, 0);
+}
+
+/**
+ *
+ */
+bool mad_peer_is_too_small(const mad_peers *peers, const mad_state *held,
+                           const mad_peer *peer) {
+    return peer->described &&
+           mad_message_is_too_small(peers, held, &peer->message);
 }
