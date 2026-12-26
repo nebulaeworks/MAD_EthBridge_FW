@@ -8,8 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "base/host_registers.h"
 #include "base/types.h"
-#include "host_registers.h"
 #include "state/state.h"
 #include "wire/wire.h"
 

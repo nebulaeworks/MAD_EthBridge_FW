@@ -1,7 +1,8 @@
+#include "rate.h"
+
 #include "base/rates.h"
 #include "base/registers.h"
 #include "base/time_units.h"
-#include "internal.h"
 #include "rules/defaults.h"
 
 /** How long after a new rate applies the coordinator begins to look whether
@@ -50,14 +51,15 @@ typedef struct audio_cards {
  * Finds out how one card is used. Absent cards, cards that are not READY and
  * cards that do not handle audio don't matter.
  *
- * @param bridge The coordinator.
+ * @param world What the rate depends on.
  * @param state The state, with its cards and routes up to date.
  * @param entry The card's entry in it.
  * @param message What the card's bridge says, or nullptr if that is not known.
  * @param is_newcomer Whether the card has only just been added.
  * @return How it is used.
  */
-static card_use examine_card(const mad_bridge *bridge, const mad_state *state,
+static card_use examine_card(const mad_rate_world *world,
+                             const mad_state *state,
                              const mad_state_card *entry,
                              const mad_bridge_message *message,
                              bool is_newcomer) {
@@ -66,8 +68,8 @@ static card_use examine_card(const mad_bridge *bridge, const mad_state *state,
         (entry->card.caps & MAD_CAPS_AUDIO) == 0) {
         return use;
     }
-    const mad_card_settings *settings =
-        mad_bridge_find_settings(bridge, entry->bridge, entry->card.id);
+    const mad_card_settings *settings = mad_memory_find(
+        world->memory, &world->memory_world, entry->bridge, entry->card.id);
     const bool is_known = message != nullptr && message->sender.has_card &&
                           !message->settings_lost &&
                           message->card.id == entry->card.id;
@@ -77,10 +79,10 @@ static card_use examine_card(const mad_bridge *bridge, const mad_state *state,
     }
     const bool was_enabled = settings != nullptr && settings->enable != 0;
     const mad_remembered *gift =
-        mad_memory_find_gift(&bridge->memory, entry->bridge, entry->card.id);
+        mad_memory_find_gift(world->memory, entry->bridge, entry->card.id);
     uint16_t control = 0;
-    if (mad_queue_find(&bridge->coordination.coordinator.queue, entry->handle,
-                       MAD_REG_CONTROL, &control)) {
+    if (mad_queue_find(world->queue, entry->handle, MAD_REG_CONTROL,
+                       &control)) {
         use.is_wanted = (control & MAD_CONTROL_ENABLE) != 0;
     } else if (mad_defaults_are_used(state)) {
         use.is_wanted = mad_defaults_for(state, entry).enable != 0;
@@ -95,30 +97,50 @@ static card_use examine_card(const mad_bridge *bridge, const mad_state *state,
 }
 
 /**
+ * Where what is known about a card's bridge comes from.
+ */
+typedef struct card_source {
+    /** What the bridge says, or nullptr if that is not known. */
+    const mad_bridge_message *message;
+
+    /** Whether the card has only just been added. */
+    bool is_newcomer;
+} card_source;
+
+/**
+ * Finds what is known about the bridge of a card.
+ *
+ * @param world What the rate depends on.
+ * @param entry The card's entry in the state.
+ * @return What is known.
+ */
+static card_source find_source(const mad_rate_world *world,
+                               const mad_state_card *entry) {
+    if (mad_same_bridge(entry->bridge, world->own->sender.id)) {
+        return (card_source){world->own, world->own_is_newcomer};
+    }
+    const mad_peer *peer = mad_peers_get(world->peers, entry->bridge);
+    const bool is_heard =
+        peer != nullptr && mad_peer_counts(peer) && peer->described;
+    return (card_source){is_heard ? &peer->message : nullptr,
+                         is_heard && peer->is_newcomer};
+}
+
+/**
  * Finds out how all the cards are used.
  *
- * @param bridge The coordinator.
+ * @param world What the rate depends on.
  * @param state The state, with its cards and routes up to date.
  * @return How they are used.
  */
-static audio_cards examine_cards(const mad_bridge *bridge,
+static audio_cards examine_cards(const mad_rate_world *world,
                                  const mad_state *state) {
-    const mad_bridge_message own = mad_bridge_describe(bridge);
     audio_cards cards = {.all_locked = true, .common_rates = UINT16_MAX};
     for (size_t i = 0; i < state->card_count; ++i) {
         const mad_state_card *entry = &state->cards[i];
-        const mad_peer *peer = mad_peers_get(&bridge->peers, entry->bridge);
-        const bool is_own = mad_same_bridge(entry->bridge, bridge->config.id);
-        const mad_bridge_message *message = is_own ? &own : nullptr;
-        bool is_newcomer = bridge->coordination.coordinator.own_is_newcomer;
-        if (!is_own) {
-            const bool is_heard =
-                peer != nullptr && mad_peer_counts(peer) && peer->described;
-            message = is_heard ? &peer->message : nullptr;
-            is_newcomer = is_heard && peer->is_newcomer;
-        }
-        const card_use use =
-            examine_card(bridge, state, entry, message, is_newcomer);
+        const card_source source = find_source(world, entry);
+        const card_use use = examine_card(world, state, entry, source.message,
+                                          source.is_newcomer);
         if (use.is_wanted) {
             cards.any = true;
             cards.any_enabled |= use.is_enabled;
@@ -159,21 +181,22 @@ static uint16_t choose(const mad_state *state, const audio_cards *cards,
 /**
  * Whether a rate change is over, so that the cards can be unmuted.
  *
- * @param bridge The coordinator.
+ * @param rate What the coordinator remembers about the rate.
  * @param now The current time.
+ * @param next_waiting Whether a new state is waiting to be applied.
  * @param all_locked Whether every enabled card has locked to its clocks.
  * @return Whether it is.
  */
-static bool is_over(mad_bridge *bridge, mad_instant now, bool all_locked) {
-    mad_coordinator *coordinator = &bridge->coordination.coordinator;
-    if (bridge->store.next_waiting) {
+static bool is_over(mad_rate *rate, mad_instant now, bool next_waiting,
+                    bool all_locked) {
+    if (next_waiting) {
         return false;
     }
-    if (!coordinator->rate_applies) {
-        coordinator->rate_applies = true;
-        coordinator->rate_since = now;
+    if (!rate->applies) {
+        rate->applies = true;
+        rate->since = now;
     }
-    const mad_instant since = coordinator->rate_since;
+    const mad_instant since = rate->since;
     const mad_instant first = mad_instant_after(since, LOCK_FROM);
     const mad_instant last = mad_instant_after(since, LOCK_LIMIT);
     return mad_instant_reached(last, now) ||
@@ -181,32 +204,77 @@ static bool is_over(mad_bridge *bridge, mad_instant now, bool all_locked) {
 }
 
 /**
+ * Shows whether the rate that a user asked for is not the one in use.
+ *
+ * @param state The state.
+ * @param chosen The rate that has been picked.
+ * @param status The host status, so far.
+ * @return The host status, with that shown.
+ */
+static unsigned show_not_used(const mad_state *state, uint16_t chosen,
+                              unsigned status) {
+    status &= ~(unsigned)MAD_HOST_RATE_NOT_USED;
+    if (state->rate_request != 0 && state->rate_request != chosen) {
+        status |= MAD_HOST_RATE_NOT_USED;
+    }
+    return status;
+}
+
+/**
+ * Shows whether a change of rate is going on, and ends it once it is over.
+ *
+ * @param rate What the coordinator remembers about the rate.
+ * @param world What the rate depends on.
+ * @param status The host status, so far.
+ * @param is_new Whether a new rate has just been picked.
+ * @param cards How the cards are used.
+ * @return The host status, with that shown.
+ */
+static unsigned show_changing(mad_rate *rate, const mad_rate_world *world,
+                              unsigned status, bool is_new,
+                              const audio_cards *cards) {
+    if (is_new) {
+        rate->applies = false;
+        status |= cards->any_enabled ? MAD_HOST_RATE_CHANGING : 0U;
+    } else if ((status & MAD_HOST_RATE_CHANGING) != 0 &&
+               is_over(rate, world->now, world->next_waiting,
+                       cards->all_locked)) {
+        status &= ~(unsigned)MAD_HOST_RATE_CHANGING;
+        rate->applies = false;
+    }
+    return status;
+}
+
+/**
  *
  */
-bool mad_rate_review(mad_bridge *bridge, mad_instant now, mad_state *state,
-                     bool is_startup) {
+bool mad_rate_review(mad_rate *rate, const mad_rate_world *world,
+                     mad_state *state, bool is_startup) {
     if (!state->on || (state->host_status & MAD_HOST_STARTUP_COMPLETE) == 0) {
         return false;
     }
-    bool *is_requested = &bridge->coordination.coordinator.rate_requested;
-    const audio_cards cards = examine_cards(bridge, state);
-    const uint16_t rate = choose(state, &cards, is_startup || *is_requested);
-    *is_requested = false;
-    unsigned status = state->host_status;
-    if (rate != state->rate) {
-        bridge->coordination.coordinator.rate_applies = false;
-        status |= cards.any_enabled ? MAD_HOST_RATE_CHANGING : 0U;
-    } else if ((status & MAD_HOST_RATE_CHANGING) != 0 &&
-               is_over(bridge, now, cards.all_locked)) {
-        status &= ~(unsigned)MAD_HOST_RATE_CHANGING;
-        bridge->coordination.coordinator.rate_applies = false;
-    }
-    status &= ~(unsigned)MAD_HOST_RATE_NOT_USED;
-    if (state->rate_request != 0 && state->rate_request != rate) {
-        status |= MAD_HOST_RATE_NOT_USED;
-    }
-    const bool changed = rate != state->rate || status != state->host_status;
-    state->rate = rate;
+    const audio_cards cards = examine_cards(world, state);
+    const uint16_t chosen =
+        choose(state, &cards, is_startup || rate->requested);
+    rate->requested = false;
+    unsigned status = show_changing(rate, world, state->host_status,
+                                    chosen != state->rate, &cards);
+    status = show_not_used(state, chosen, status);
+    const bool changed = chosen != state->rate || status != state->host_status;
+    state->rate = chosen;
     state->host_status = (uint16_t)status;
     return changed;
+}
+
+/**
+ *
+ */
+void mad_rate_ask(mad_rate *rate, bool asked) { rate->requested |= asked; }
+
+/**
+ *
+ */
+void mad_rate_reset(mad_rate *rate) {
+    rate->requested = false;
+    rate->applies = false;
 }
