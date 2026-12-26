@@ -20,7 +20,7 @@
  * - setup.c applies the default setup: routes, and what is written to cards.
  * - rate.c picks the sample rate, and sees a change of rate through.
  * - queue.c keeps the commands to cards that the coordinator has accepted.
- * - exchange.c moves the shared state between bridges.
+ * - sync.c moves the shared state between bridges.
  * - commands.c exchanges commands with other bridges.
  * - writes.c knows which registers of a card a command may write.
  * - reports.c knows how the inputs of every card are doing.
@@ -547,133 +547,23 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now);
 [[nodiscard]] mad_instant mad_coordinator_next_poll(const mad_bridge *bridge);
 
 /** @}
- * @name exchange.c
+ * @name sync.c
  * @{ */
 
 /**
- * How asking a peer for its shared state went. If this bridge is the
- * coordinator, mad_coordinator_adopted() has to be told once it has ended.
- */
-typedef enum mad_exchange_outcome {
-    /** It has not ended just now, or nothing had been asked for. */
-    MAD_EXCHANGE_NOT_ENDED,
-
-    /** The state is now held. */
-    MAD_EXCHANGE_RECEIVED,
-
-    /** The state did not arrive, or was of no use. */
-    MAD_EXCHANGE_FAILED,
-
-    /** The state is too large for this bridge, which must not coordinate the
-     * system that it belongs to. */
-    MAD_EXCHANGE_TOO_LARGE,
-} mad_exchange_outcome;
-
-/**
- * Asks a peer for its shared state.
+ * Puts together the parts of a bridge that the exchange of states works with.
  *
  * @param bridge The bridge.
- * @param now The current time.
- * @param target The peer.
+ * @return Those parts.
  */
-void mad_exchange_ask(mad_bridge *bridge, mad_instant now,
-                      mad_bridge_id target);
+[[nodiscard]] mad_sync_context mad_bridge_sync_context(mad_bridge *bridge);
 
 /**
- * Forgets the state that has been asked for, but not what other bridges
- * have asked for.
+ * Forgets the state that the bridge has asked for.
  *
  * @param bridge The bridge.
  */
-void mad_exchange_cancel(mad_bridge *bridge);
-
-/**
- * Forgets every request, in both directions, because the link is down.
- *
- * @param bridge The bridge.
- */
-void mad_exchange_lose_link(mad_bridge *bridge);
-
-/**
- * Takes a GET_STATE request.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param source Who asks.
- * @param request_id Their REQUEST_ID.
- */
-void mad_exchange_take_request(mad_bridge *bridge, mad_instant now,
-                               mad_bridge_id source, uint16_t request_id);
-
-/**
- * Takes a GET_STATE reply.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param source Who replies.
- * @param header Its control header.
- * @param body What follows the header.
- * @return Whether that ended this bridge's own request, and how.
- */
-[[nodiscard]] mad_exchange_outcome
-mad_exchange_take_reply(mad_bridge *bridge, mad_instant now,
-                        mad_bridge_id source, const mad_control_header *header,
-                        const uint8_t *body);
-
-/**
- * Takes a STATE message.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param source Who sent it.
- * @param header Its control header.
- * @param body What follows the header.
- */
-void mad_exchange_take_state(mad_bridge *bridge, mad_instant now,
-                             mad_bridge_id source,
-                             const mad_control_header *header,
-                             const uint8_t *body);
-
-/**
- * Whether a bridge keeps its own state for now, rather than its coordinator's.
- * It then keeps the settings that it remembers as well, whatever other bridges
- * report.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @return Whether it does.
- */
-[[nodiscard]] bool mad_exchange_keeps_state(const mad_bridge *bridge,
-                                            mad_instant now);
-
-/**
- * Notices missed states and requests that have had no reply.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @return Whether that ended this bridge's own request, and how.
- */
-[[nodiscard]] mad_exchange_outcome mad_exchange_poll(mad_bridge *bridge,
-                                                     mad_instant now);
-
-/**
- * Finds the next request or reply to send.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param action Where to put it.
- * @return Whether there was one.
- */
-[[nodiscard]] bool mad_exchange_send(mad_bridge *bridge, mad_instant now,
-                                     mad_action *action);
-
-/**
- * When the two functions above next have something to do.
- *
- * @param bridge The bridge.
- * @return That time, which may be in the past, or MAD_NEVER.
- */
-[[nodiscard]] mad_instant mad_exchange_next_poll(const mad_bridge *bridge);
+void mad_bridge_cancel_sync(mad_bridge *bridge);
 
 /** @}
  * @name setup.c

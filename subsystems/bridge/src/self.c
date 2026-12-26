@@ -135,3 +135,32 @@ bool mad_bridge_introduces_itself(const mad_bridge *bridge) {
                                         &bridge->store, &bridge->peers,
                                         bridge->coordination.follows);
 }
+
+/**
+ *
+ */
+mad_sync_context mad_bridge_sync_context(mad_bridge *bridge) {
+    return (mad_sync_context){
+        .sync = &bridge->coordination.sync,
+        .store = &bridge->store,
+        .peers = &bridge->peers,
+        .memory = &bridge->memory,
+        .choice = &bridge->coordination.choice,
+        .commands = &bridge->commands,
+        .random = &bridge->random,
+        .card = &bridge->card,
+        .own = bridge->config.id,
+        .capacity = bridge->config.abilities.capacity,
+        .follows = bridge->coordination.follows,
+        .follows_since = bridge->coordination.follows_since,
+        .is_coordinator = mad_bridge_is_coordinator(bridge),
+        .link_up = bridge->link_up};
+}
+
+/**
+ *
+ */
+void mad_bridge_cancel_sync(mad_bridge *bridge) {
+    const mad_sync_context sync = mad_bridge_sync_context(bridge);
+    mad_sync_cancel(&sync);
+}

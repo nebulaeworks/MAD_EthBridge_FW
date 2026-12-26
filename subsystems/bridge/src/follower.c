@@ -89,12 +89,12 @@ static const mad_peer *best_coordinator(const mad_bridge *bridge,
 static void follow(mad_bridge *bridge, mad_instant now, mad_bridge_id id) {
     const mad_bridge_id none = {};
     mad_coordination *coordination = &bridge->coordination;
-    mad_exchange_cancel(bridge);
+    const mad_sync_context sync = mad_bridge_sync_context(bridge);
+    mad_sync_begin_following(&sync);
     coordination->follows = id;
     coordination->follows_since = now;
     coordination->lost = none;
     coordination->cut_off = false;
-    coordination->looked_up = false;
     mad_choice_begin_following(&coordination->choice);
     mad_memory_begin_to_follow(&bridge->memory, &bridge->peers);
 }
@@ -108,7 +108,7 @@ static void follow(mad_bridge *bridge, mad_instant now, mad_bridge_id id) {
 static void lose(mad_bridge *bridge, mad_instant now) {
     const mad_bridge_id none = {};
     mad_coordination *coordination = &bridge->coordination;
-    mad_exchange_cancel(bridge);
+    mad_bridge_cancel_sync(bridge);
     coordination->lost = coordination->follows;
     coordination->follows = none;
     coordination->lost_at = now;
@@ -230,7 +230,7 @@ static bool yield(mad_bridge *bridge, mad_instant now) {
     if (mad_bridge_is_coordinator(bridge)) {
         mad_coordinator_stop(bridge);
     } else if (!mad_bridge_id_is_none(coordination->follows)) {
-        mad_exchange_cancel(bridge);
+        mad_bridge_cancel_sync(bridge);
         coordination->follows = none;
     }
     coordination->lost = none;

@@ -734,7 +734,7 @@ static void deliver_message(fuzz_network *network, size_t to) {
         // Replies are only taken if they match what was asked.
         .request_id = message == MAD_MESSAGE_COMMAND
                           ? network->bridges[to]->commands.requests[0].id
-                          : coordination->request.id};
+                          : coordination->sync.request.id};
     if ((kind & 0x20U) != 0) {
         header.request_id = take_u16(input);
     }
@@ -765,7 +765,7 @@ static void deliver_message(fuzz_network *network, size_t to) {
 static void deliver_state(fuzz_network *network, size_t to) {
     fuzz_input *input = &network->input;
     if (mad_bridge_is_coordinator(network->bridges[to]) &&
-        !network->bridges[to]->coordination.request.active) {
+        !network->bridges[to]->coordination.sync.request.active) {
         // It would ignore the state, but the other bridge may not.
         to = (to + 1) % BRIDGES;
     }
@@ -799,7 +799,7 @@ static void deliver_state(fuzz_network *network, size_t to) {
     // Newer than what the bridge holds, or the same.
     const mad_state_version held = mad_store_held(&bridge->store)->version;
     const uint32_t generation = held.generation + ((how >> 3U) & 0x03U);
-    const bool reply = bridge->coordination.request.active;
+    const bool reply = bridge->coordination.sync.request.active;
     const size_t parts = (size + part_size - 1) / part_size;
     for (size_t part = 0; part < parts; ++part) {
         const size_t start = part * part_size;
@@ -810,7 +810,7 @@ static void deliver_state(fuzz_network *network, size_t to) {
             .version = MAD_PROTOCOL_VERSION,
             .type = reply ? MAD_FRAME_REPLY : MAD_FRAME_REQUEST,
             .message = reply ? MAD_MESSAGE_GET_STATE : MAD_MESSAGE_STATE,
-            .request_id = reply ? bridge->coordination.request.id : 0,
+            .request_id = reply ? bridge->coordination.sync.request.id : 0,
             .length = PART_HEADER_SIZE + length};
         uint8_t frame[FRAME_MAX];
         uint8_t *body = put_headers(frame, &header);

@@ -477,7 +477,7 @@ TEST_CASE("A controller can tune a route") {
         bench.hear_coordinator(*state);
         bench.hear_bridge(peers[2], old_id, {5, 2, old_id});
         become_coordinator(bench, *state);
-        REQUIRE(bench.bridge->coordination.request.active);
+        REQUIRE(bench.bridge->coordination.sync.request.active);
 
         WHEN("a route is applied") {
             send(bench, make_write(MAD_HOST_REG_ROUTE_APPLY, {1}), peer_id, 21);
