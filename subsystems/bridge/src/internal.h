@@ -14,7 +14,7 @@
  * - changes.c makes the changes to the shared state that controllers ask for.
  * - streams.c works out what the bridge's audio has to send and receive.
  * - own_card.c fits the bridge's own card into the system.
- * - follower.c decides which coordinator to follow, and when to take over.
+ * - following.c decides which coordinator to follow, and when to take over.
  * - coordinator.c does the coordinator's work: the shared state and its
  *   announcements.
  * - setup.c applies the default setup: routes, and what is written to cards.
@@ -425,7 +425,7 @@ mad_bridge_find_settings(const mad_bridge *bridge, mad_bridge_id id,
                          uint16_t card_id);
 
 /** @}
- * @name follower.c
+ * @name following.c
  * @{ */
 
 /**
@@ -434,7 +434,7 @@ mad_bridge_find_settings(const mad_bridge *bridge, mad_bridge_id id,
  * @param bridge The bridge, which has just started.
  * @param now The current time.
  */
-void mad_follower_start(mad_bridge *bridge, mad_instant now);
+void mad_following_start(mad_bridge *bridge, mad_instant now);
 
 /**
  * Notes that a peer that counts has been heard, which may mean that the
@@ -443,7 +443,7 @@ void mad_follower_start(mad_bridge *bridge, mad_instant now);
  * @param bridge The bridge.
  * @param now The current time.
  */
-void mad_follower_hear(mad_bridge *bridge, mad_instant now);
+void mad_following_hear(mad_bridge *bridge, mad_instant now);
 
 /**
  * Takes a peer's announcement that it is coordinator, once it has been
@@ -453,8 +453,8 @@ void mad_follower_hear(mad_bridge *bridge, mad_instant now);
  * @param now The current time.
  * @param peer The peer.
  */
-void mad_follower_take_announcement(mad_bridge *bridge, mad_instant now,
-                                    const mad_peer *peer);
+void mad_following_take_announcement(mad_bridge *bridge, mad_instant now,
+                                     const mad_peer *peer);
 
 /**
  * Follows, leaves or replaces a coordinator if it is time to.
@@ -462,15 +462,15 @@ void mad_follower_take_announcement(mad_bridge *bridge, mad_instant now,
  * @param bridge The bridge.
  * @param now The current time.
  */
-void mad_follower_poll(mad_bridge *bridge, mad_instant now);
+void mad_following_poll(mad_bridge *bridge, mad_instant now);
 
 /**
- * When mad_follower_poll() next has something to do.
+ * When mad_following_poll() next has something to do.
  *
  * @param bridge The bridge.
  * @return That time, which may be in the past, or MAD_NEVER.
  */
-[[nodiscard]] mad_instant mad_follower_next_poll(const mad_bridge *bridge);
+[[nodiscard]] mad_instant mad_following_next_poll(const mad_bridge *bridge);
 
 /** @}
  * @name coordinator.c

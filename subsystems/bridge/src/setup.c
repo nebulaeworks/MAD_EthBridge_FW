@@ -328,6 +328,6 @@ void mad_setup_poll(mad_bridge *bridge, mad_instant now) {
     apply(&peer->message.settings, &request->command);
     const mad_memory_world world = mad_bridge_memory_world(bridge);
     mad_memory_hear(&bridge->memory, &world, peer,
-                    bridge->coordination.follows);
+                    mad_follower_follows(&bridge->coordination.follower));
     coordinator->review_due = now;
 }

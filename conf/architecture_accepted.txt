@@ -13,3 +13,5 @@ new-subsystem | choice |  | Deciding which state a bridge holds, and when anothe
 new-dependency | bridge | choice | The bridge keeps what it has decided in its own struct, and asks it when it follows or coordinates.
 new-subsystem | sync |  | Asking other bridges for the shared state, and sending it to those who ask, is a job of its own that sits between the choice of a state and the bridge.
 new-dependency | bridge | sync | The bridge keeps what it has asked for in its own struct, and hands every STATE and GET_STATE message to this subsystem.
+new-subsystem | follower |  | Which coordinator a bridge follows, and when it takes over, is decided on its own, and the coordinator and the bridge both depend on the answer.
+new-dependency | bridge | follower | The bridge keeps what the follower remembers in its own struct, and does what the follower decides.

@@ -16,7 +16,7 @@ mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
         (held->host_status & MAD_HOST_STARTUP_COMPLETE) != 0;
     message.sender.state_is_new = held->is_new;
     message.sender.state_is_chosen = held->is_chosen;
-    message.follows = bridge->coordination.follows;
+    message.follows = mad_follower_follows(&bridge->coordination.follower);
     message.synchronised = bridge->clock.synchronised;
     if (mad_card_knows_settings(&bridge->card)) {
         message.settings = bridge->card.own.values;
@@ -58,19 +58,20 @@ mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
  *
  */
 bool mad_bridge_is_coordinator(const mad_bridge *bridge) {
-    return mad_same_bridge(bridge->coordination.follows, bridge->config.id);
+    return mad_same_bridge(mad_follower_follows(&bridge->coordination.follower),
+                           bridge->config.id);
 }
 
 /**
  *
  */
 mad_bridge_view mad_bridge_get_view(const mad_bridge *bridge) {
-    return (mad_bridge_view){.is_coordinator =
-                                 mad_bridge_is_coordinator(bridge),
-                             .follows = bridge->coordination.follows,
-                             .is_cut_off = bridge->coordination.cut_off,
-                             .is_synchronised = bridge->clock.synchronised,
-                             .is_state_changing = bridge->store.next_waiting};
+    return (mad_bridge_view){
+        .is_coordinator = mad_bridge_is_coordinator(bridge),
+        .follows = mad_follower_follows(&bridge->coordination.follower),
+        .is_cut_off = mad_follower_is_cut_off(&bridge->coordination.follower),
+        .is_synchronised = bridge->clock.synchronised,
+        .is_state_changing = bridge->store.next_waiting};
 }
 
 /**
@@ -85,7 +86,9 @@ bool mad_bridge_may_be_clock_master(const mad_bridge *bridge, mad_instant now) {
  */
 uint16_t mad_bridge_host_status(const mad_bridge *bridge) {
     return (uint16_t)(bridge->store.current.host_status |
-                      (bridge->coordination.cut_off ? MAD_HOST_CUT_OFF : 0));
+                      (mad_follower_is_cut_off(&bridge->coordination.follower)
+                           ? MAD_HOST_CUT_OFF
+                           : 0));
 }
 
 /**
@@ -131,9 +134,9 @@ const mad_card_settings *mad_bridge_find_settings(const mad_bridge *bridge,
  *
  */
 bool mad_bridge_introduces_itself(const mad_bridge *bridge) {
-    return mad_choice_introduces_itself(&bridge->coordination.choice,
-                                        &bridge->store, &bridge->peers,
-                                        bridge->coordination.follows);
+    return mad_choice_introduces_itself(
+        &bridge->coordination.choice, &bridge->store, &bridge->peers,
+        mad_follower_follows(&bridge->coordination.follower));
 }
 
 /**
@@ -151,8 +154,8 @@ mad_sync_context mad_bridge_sync_context(mad_bridge *bridge) {
         .card = &bridge->card,
         .own = bridge->config.id,
         .capacity = bridge->config.abilities.capacity,
-        .follows = bridge->coordination.follows,
-        .follows_since = bridge->coordination.follows_since,
+        .follows = mad_follower_follows(&bridge->coordination.follower),
+        .follows_since = mad_follower_since(&bridge->coordination.follower),
         .is_coordinator = mad_bridge_is_coordinator(bridge),
         .link_up = bridge->link_up};
 }
