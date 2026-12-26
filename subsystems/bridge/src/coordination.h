@@ -15,6 +15,7 @@
 #include "follower/follower.h"
 #include "peers/peers.h"
 #include "places/places.h"
+#include "rate/rate.h"
 #include "state/state.h"
 #include "sync/sync.h"
 #include "wire/wire.h"
@@ -51,14 +52,8 @@ typedef struct mad_coordinator {
      * bridge has turned its card off. */
     bool power_on_due;
 
-    /** Whether a user has asked for a sample rate since it was last chosen. */
-    bool rate_requested;
-
-    /** Whether a rate change is in progress, and the new rate applies. */
-    bool rate_applies;
-
-    /** Since when it does. */
-    mad_instant rate_since;
+    /** What it remembers about the sample rate. */
+    mad_rate rate;
 
     /** When it became coordinator, or last took over a state. */
     mad_instant since;

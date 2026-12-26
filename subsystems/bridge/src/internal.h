@@ -577,23 +577,6 @@ void mad_setup_write_cards(mad_bridge *bridge, mad_instant now);
 void mad_setup_poll(mad_bridge *bridge, mad_instant now);
 
 /** @}
- * @name rate.c
- * @{ */
-
-/**
- * Picks a new sample rate if there is a reason to, and ends a rate change once
- * the cards are ready for that.
- *
- * @param bridge The coordinator.
- * @param now The current time.
- * @param state The state to change, whose cards and routes are up to date.
- * @param is_startup Whether startup has just been completed.
- * @return Whether anything changed.
- */
-[[nodiscard]] bool mad_rate_review(mad_bridge *bridge, mad_instant now,
-                                   mad_state *state, bool is_startup);
-
-/** @}
  * @name streams.c
  * @{ */
 

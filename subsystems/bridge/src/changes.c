@@ -391,7 +391,7 @@ mad_result mad_changes_write_host(mad_bridge *bridge, mad_instant now,
     } else {
         const bool has_rate = mad_write_find(command, MAD_HOST_REG_RATE_REQUEST,
                                              &state->rate_request);
-        coordinator->rate_requested |= has_rate;
+        mad_rate_ask(&coordinator->rate, has_rate);
         is_changed |= has_rate;
         is_changed |= write_power(coordinator, state, command);
     }

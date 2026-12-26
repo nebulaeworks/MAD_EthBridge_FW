@@ -17,3 +17,5 @@ new-subsystem | follower |  | Which coordinator a bridge follows, and when it ta
 new-dependency | bridge | follower | The bridge keeps what the follower remembers in its own struct, and does what the follower decides.
 new-subsystem | places |  | Deciding which bridges and cards have room in the system only needs the peers and the state, and the coordinator, the setup and the changes all depend on the answer.
 new-dependency | bridge | places | The coordinator keeps what it has decided about places in its own struct, and asks for them to be worked out.
+new-subsystem | rate |  | Picking the sample rate that the cards can share needs the state, the peers and the memory, and nothing of the coordinator, which only calls it.
+new-dependency | bridge | rate | The coordinator keeps what it remembers about the rate in its own struct, and asks for a review.

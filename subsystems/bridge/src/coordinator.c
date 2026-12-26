@@ -512,8 +512,7 @@ static void turn_on(mad_bridge *bridge, mad_instant now, mad_state *state) {
     coordinator->power_on_due = false;
     mad_queue_clear(&coordinator->queue);
     coordinator->sends_queued = false;
-    coordinator->rate_requested = false;
-    coordinator->rate_applies = false;
+    mad_rate_reset(&coordinator->rate);
     coordinator->since = now;
     bridge->coordination.last_arrival = now;
     mad_commands_cancel(&bridge->commands, MAD_USER_SETUP);
@@ -580,6 +579,31 @@ static bool ask_for_better_state(mad_bridge *bridge, mad_instant now) {
 }
 
 /**
+ * Picks the sample rate, and notes whether a change of rate is over.
+ *
+ * @param bridge The coordinator.
+ * @param now The current time.
+ * @param state The state, with its cards and routes up to date.
+ * @param is_startup Whether startup has just been completed.
+ * @return Whether the state changed.
+ */
+static bool review_rate(mad_bridge *bridge, mad_instant now, mad_state *state,
+                        bool is_startup) {
+    mad_coordinator *coordinator = &bridge->coordination.coordinator;
+    const mad_bridge_message own = mad_bridge_describe(bridge);
+    const mad_rate_world world = {
+        .peers = &bridge->peers,
+        .memory = &bridge->memory,
+        .memory_world = mad_bridge_memory_world(bridge),
+        .queue = &coordinator->queue,
+        .own = &own,
+        .own_is_newcomer = coordinator->own_is_newcomer,
+        .now = now,
+        .next_waiting = bridge->store.next_waiting};
+    return mad_rate_review(&coordinator->rate, &world, state, is_startup);
+}
+
+/**
  *
  */
 void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
@@ -623,7 +647,7 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     if (changed) {
         mad_setup_add_routes(bridge, state);
     }
-    changed |= mad_rate_review(bridge, now, state, is_startup);
+    changed |= review_rate(bridge, now, state, is_startup);
     if (changed) {
         mad_routes_plan(state);
         publish(bridge, now, state);

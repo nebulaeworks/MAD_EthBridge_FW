@@ -50,7 +50,7 @@ include(architecture_policies.cmake)
 # Each has a directory of its own in subsystems. Its include is for whoever
 # uses the library, shared is for the other subsystems, and src is private. New
 # files there are found by themselves.
-foreach(NAME base wire audio card state rules writes commands peers memory choice sync follower places bridge)
+foreach(NAME base wire audio card state rules writes commands peers memory choice sync follower places rate bridge)
     file(GLOB_RECURSE ${NAME}_SOURCES CONFIGURE_DEPENDS subsystems/${NAME}/src/*.c)
     file(GLOB_RECURSE ${NAME}_HEADERS CONFIGURE_DEPENDS subsystems/${NAME}/include/*.h)
     file(GLOB_RECURSE ${NAME}_SHARED CONFIGURE_DEPENDS subsystems/${NAME}/shared/*.h)
@@ -187,6 +187,15 @@ add_subsystem(places
     DEPENDS base peers state wire
 )
 
+add_subsystem(rate
+    LIBRARY mad_bridge
+    PURPOSE "Picks the sample rate that the cards of the system can share"
+    SOURCES ${rate_SOURCES}
+    SHARED_HEADERS ${rate_SHARED}
+    INCLUDE_DIRS subsystems/rate/shared
+    DEPENDS base memory peers rules state wire writes
+)
+
 # Most of its parts belong in subsystems of their own, but they all work on the
 # one mad_bridge struct, so they can't be told apart yet.
 add_subsystem(bridge
@@ -194,7 +203,7 @@ add_subsystem(bridge
     PURPOSE "Makes a card part of a system of bridges"
     SOURCES ${bridge_SOURCES}
     PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
-    DEPENDS audio base card choice commands follower memory peers places rules state sync wire writes
+    DEPENDS audio base card choice commands follower memory peers places rate rules state sync wire writes
 )
 
 target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})
