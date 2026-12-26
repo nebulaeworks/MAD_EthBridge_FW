@@ -39,6 +39,7 @@
 #pragma once
 
 #include "bridge_struct.h"
+#include "changes/changes.h"
 #include "commands/commands.h"
 #include "peers/peers.h"
 #include "writes/queue.h"
@@ -272,16 +273,8 @@ void mad_requests_finish(mad_bridge *bridge);
 void mad_requests_begin(mad_bridge *bridge, mad_instant now);
 
 /** @}
- * @name changes.c
+ * @name changing.c
  * @{ */
-
-/**
- * Whether a bridge can change the shared state now, as its coordinator.
- *
- * @param bridge The bridge.
- * @return Whether it can.
- */
-[[nodiscard]] bool mad_changes_are_possible(const mad_bridge *bridge);
 
 /**
  * Carries out a command that writes Host registers, all of it or nothing. The
@@ -294,9 +287,9 @@ void mad_requests_begin(mad_bridge *bridge, mad_instant now);
  * @return How it went. No answer means that this bridge is not the coordinator,
  * or is not ready to be.
  */
-[[nodiscard]] mad_result mad_changes_write_host(mad_bridge *bridge,
-                                                mad_instant now,
-                                                const mad_command *command);
+[[nodiscard]] mad_result mad_bridge_write_host(mad_bridge *bridge,
+                                               mad_instant now,
+                                               const mad_command *command);
 
 /**
  * Accepts a command that writes CONTROL or INPUT_ENABLE, which is carried out
@@ -309,18 +302,10 @@ void mad_requests_begin(mad_bridge *bridge, mad_instant now);
  * @return Whether it has been accepted. No answer means that this bridge is not
  * the coordinator, that the card is not there, or that there is no room.
  */
-[[nodiscard]] mad_result mad_changes_write_card(mad_bridge *bridge,
-                                                mad_instant now,
-                                                const mad_state_card *entry,
-                                                const mad_command *command);
-
-/**
- * Notes that a user has decided on the setup, so that the default one no longer
- * applies.
- *
- * @param state The state to change.
- */
-void mad_changes_end_defaults(mad_state *state);
+[[nodiscard]] mad_result mad_bridge_write_card(mad_bridge *bridge,
+                                               mad_instant now,
+                                               const mad_state_card *entry,
+                                               const mad_command *command);
 
 /** @}
  * @name self.c

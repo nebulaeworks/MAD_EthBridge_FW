@@ -124,7 +124,7 @@ static mad_progress use_card(mad_bridge *bridge, mad_instant now,
             return no_answer;
         }
         const mad_progress done = {
-            .result = mad_changes_write_card(bridge, now, entry, command)};
+            .result = mad_bridge_write_card(bridge, now, entry, command)};
         return done;
     }
     const mad_card_identity *own = &bridge->card.identity;
@@ -158,8 +158,8 @@ static mad_progress use_host(mad_bridge *bridge, mad_instant now,
         !mad_write_is_in_range(command)) {
         return refused;
     }
-    const mad_progress done = {
-        .result = mad_changes_write_host(bridge, now, command)};
+    const mad_progress done = {.result =
+                                   mad_bridge_write_host(bridge, now, command)};
     return done;
 }
 
