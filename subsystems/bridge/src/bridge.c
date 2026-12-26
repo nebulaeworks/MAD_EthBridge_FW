@@ -459,7 +459,7 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
     mad_following_poll(bridge, now);
     poll_sync(bridge, now);
     mad_commands_poll(&bridge->commands, now);
-    mad_setup_poll(bridge, now);
+    mad_bridge_poll_setup(bridge, now);
     mad_requests_finish(bridge);
     mad_controller_poll(bridge, now);
     mad_own_card_poll(bridge);

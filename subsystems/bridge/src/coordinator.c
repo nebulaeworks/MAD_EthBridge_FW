@@ -247,8 +247,9 @@ static bool update_cards(mad_bridge *bridge, mad_instant now,
     const mad_bridge_message own = mad_bridge_describe(bridge);
     mad_places_assign(&coordinator->places, &bridge->peers, state, &own);
     const mad_place own_place = mad_places_own(&coordinator->places);
-    bool changed =
-        update_card(state, &own, own_place, &coordinator->own_is_newcomer);
+    bool own_is_newcomer = false;
+    bool changed = update_card(state, &own, own_place, &own_is_newcomer);
+    mad_setup_add_newcomer(&coordinator->setup, own_is_newcomer);
     bool left_out = own_place == MAD_PLACE_LEFT_OUT;
     for (size_t i = 0; i < bridge->peers.count; ++i) {
         mad_peer *peer = &bridge->peers.list[i];
@@ -400,7 +401,7 @@ static void publish(mad_bridge *bridge, mad_instant now, mad_state *state) {
  * @param bridge The coordinator.
  */
 static void forget_newcomers(mad_bridge *bridge) {
-    bridge->coordination.coordinator.own_is_newcomer = false;
+    mad_setup_forget_newcomer(&bridge->coordination.coordinator.setup);
     for (size_t i = 0; i < bridge->peers.count; ++i) {
         bridge->peers.list[i].is_newcomer = false;
     }
@@ -438,7 +439,7 @@ void mad_coordinator_stop(mad_bridge *bridge) {
     mad_follower_stop(&bridge->coordination.follower);
     bridge->coordination.coordinator.rounds = 0;
     mad_queue_clear(&bridge->coordination.coordinator.queue);
-    bridge->coordination.coordinator.sends_queued = false;
+    mad_setup_forget_queued(&bridge->coordination.coordinator.setup);
 }
 
 /**
@@ -511,7 +512,7 @@ static void turn_on(mad_bridge *bridge, mad_instant now, mad_state *state) {
     mad_coordinator *coordinator = &bridge->coordination.coordinator;
     coordinator->power_on_due = false;
     mad_queue_clear(&coordinator->queue);
-    coordinator->sends_queued = false;
+    mad_setup_forget_queued(&coordinator->setup);
     mad_rate_reset(&coordinator->rate);
     coordinator->since = now;
     bridge->coordination.last_arrival = now;
@@ -597,7 +598,7 @@ static bool review_rate(mad_bridge *bridge, mad_instant now, mad_state *state,
         .memory_world = mad_bridge_memory_world(bridge),
         .queue = &coordinator->queue,
         .own = &own,
-        .own_is_newcomer = coordinator->own_is_newcomer,
+        .own_is_newcomer = mad_setup_own_is_newcomer(&coordinator->setup),
         .now = now,
         .next_waiting = bridge->store.next_waiting};
     return mad_rate_review(&coordinator->rate, &world, state, is_startup);
@@ -645,7 +646,7 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
         changed = true;
     }
     if (changed) {
-        mad_setup_add_routes(bridge, state);
+        mad_bridge_add_routes(bridge, state);
     }
     changed |= review_rate(bridge, now, state, is_startup);
     if (changed) {
@@ -654,7 +655,7 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     } else {
         mad_store_drop_draft(store);
     }
-    mad_setup_write_cards(bridge, now);
+    mad_bridge_write_cards(bridge, now);
 }
 
 /**

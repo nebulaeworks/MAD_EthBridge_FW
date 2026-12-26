@@ -42,6 +42,7 @@
 #include "changes/changes.h"
 #include "commands/commands.h"
 #include "peers/peers.h"
+#include "setup/setup.h"
 #include "writes/queue.h"
 #include "writes/writes.h"
 
@@ -533,7 +534,7 @@ void mad_coordinator_poll(mad_bridge *bridge, mad_instant now);
 void mad_bridge_cancel_sync(mad_bridge *bridge);
 
 /** @}
- * @name setup.c
+ * @name setting.c
  * @{ */
 
 /**
@@ -542,7 +543,7 @@ void mad_bridge_cancel_sync(mad_bridge *bridge);
  * @param bridge The coordinator.
  * @param state The state to change, whose card list is up to date.
  */
-void mad_setup_add_routes(mad_bridge *bridge, mad_state *state);
+void mad_bridge_add_routes(mad_bridge *bridge, mad_state *state);
 
 /**
  * Writes ENABLE and INPUT_ENABLE to the next card that differs from what the
@@ -551,15 +552,15 @@ void mad_setup_add_routes(mad_bridge *bridge, mad_state *state);
  * @param bridge The coordinator.
  * @param now The current time.
  */
-void mad_setup_write_cards(mad_bridge *bridge, mad_instant now);
+void mad_bridge_write_cards(mad_bridge *bridge, mad_instant now);
 
 /**
- * Notices that a command from mad_setup_write_cards() has ended.
+ * Notices that a command from mad_bridge_write_cards() has ended.
  *
  * @param bridge The bridge.
  * @param now The current time.
  */
-void mad_setup_poll(mad_bridge *bridge, mad_instant now);
+void mad_bridge_poll_setup(mad_bridge *bridge, mad_instant now);
 
 /** @}
  * @name streams.c

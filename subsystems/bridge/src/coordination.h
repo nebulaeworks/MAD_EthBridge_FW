@@ -16,6 +16,7 @@
 #include "peers/peers.h"
 #include "places/places.h"
 #include "rate/rate.h"
+#include "setup/setup.h"
 #include "state/state.h"
 #include "sync/sync.h"
 #include "wire/wire.h"
@@ -34,19 +35,12 @@ typedef struct mad_coordinator {
      * the order in which it accepted them. */
     mad_command_queue queue;
 
-    /** Whether one of them is on its way, as the request of MAD_USER_SETUP. */
-    bool sends_queued;
-
-    /** The place of that one in the queue. */
-    uint8_t sent_at;
+    /** How it gives the cards the settings that they should have. */
+    mad_setup setup;
 
     /** Which bridges and cards have room, and how large the system may
      * become. */
     mad_places places;
-
-    /** Whether its own card has been added to the state, and has not been
-     * looked at since. */
-    bool own_is_newcomer;
 
     /** Whether it has been asked to turn the system on. That waits until every
      * bridge has turned its card off. */

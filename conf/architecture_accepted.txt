@@ -21,3 +21,5 @@ new-subsystem | rate |  | Picking the sample rate that the cards can share needs
 new-dependency | bridge | rate | The coordinator keeps what it remembers about the rate in its own struct, and asks for a review.
 new-subsystem | changes |  | Deciding whether a write to a card or the host is accepted, and making the changes it asks for, only needs the state, the rules and the queue of writes, and nothing of the coordinator, which only calls it.
 new-dependency | bridge | changes | The bridge checks that it is ready to be the coordinator, hands the write over, and carries out what comes back.
+new-subsystem | setup |  | Giving the cards the settings that they should have needs the peers, the memory, the commands and the state, and nothing of the coordinator, which only calls it.
+new-dependency | bridge | setup | The coordinator keeps what it remembers about writing to cards in its own struct, and asks for the next write.
