@@ -113,7 +113,9 @@ static void take_bridge_message(mad_bridge *bridge, mad_instant now,
     note_generation(bridge, message.held);
     hear(bridge, now, peer);
     if (!mad_exchange_keeps_state(bridge, now)) {
-        mad_memory_hear(bridge, peer);
+        const mad_memory_world world = mad_bridge_memory_world(bridge);
+        mad_memory_hear(&bridge->memory, &world, peer,
+                        bridge->coordination.follows);
     }
 }
 
@@ -244,7 +246,8 @@ static void take_state_message(mad_bridge *bridge, mad_instant now,
             pass_on(bridge, now,
                     mad_exchange_take_reply(bridge, now, source, header, body));
         } else if (request && header->length == 0) {
-            mad_setup_match_memory(bridge);
+            mad_memory_match_defaults(&bridge->memory,
+                                      mad_store_held(&bridge->store));
             mad_exchange_take_request(bridge, now, source, header->request_id);
         }
     }

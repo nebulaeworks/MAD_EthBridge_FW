@@ -167,23 +167,6 @@ mad_state_kind mad_choice_own_kind(const mad_bridge *bridge) {
 
 /**
  * @internal
- * A state can also become chosen, or established, without being replaced. A
- * peer that has not heard of that yet is not behind in this sense: its card's
- * settings already belong to this state.
- */
-bool mad_choice_is_behind(const mad_bridge *bridge, const mad_peer *peer) {
-    const mad_state_version held = mad_store_held(&bridge->store)->version;
-    const mad_state_version theirs = peer->message.held;
-    const bool is_same_state =
-        held.generation == theirs.generation && mad_same_origin(held, theirs);
-    return mad_bridge_is_coordinator(bridge) && mad_peer_counts(peer) &&
-           mad_same_bridge(peer->message.follows, bridge->config.id) &&
-           !mad_state_version_is_none(theirs) && !is_same_state &&
-           mad_sender_kind(&peer->message.sender) < mad_choice_own_kind(bridge);
-}
-
-/**
- * @internal
  * If a coordinator only heard of a follower that holds its own state already,
  * it would take the settings of the follower's card for the right ones. When a
  * new coordinator takes over the same system, the two states are of the same

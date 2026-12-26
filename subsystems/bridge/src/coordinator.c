@@ -415,7 +415,7 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
     bridge->coordination.follows = bridge->config.id;
     bridge->coordination.unfit = none;
     mad_store_drop_draft(&bridge->store);
-    mad_memory_begin_to_follow(bridge);
+    mad_memory_begin_to_follow(&bridge->memory, &bridge->peers);
 
     mad_coordinator *coordinator = &bridge->coordination.coordinator;
     memset(coordinator, 0, sizeof *coordinator);
