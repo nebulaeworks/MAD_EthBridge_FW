@@ -44,8 +44,10 @@ void mad_own_card_poll(mad_bridge *bridge) {
     mad_card *card = &bridge->card;
     if (mad_own_entry(bridge, held) != nullptr &&
         mad_card_needs_settings(card) && has_looked_up(bridge)) {
-        mad_setup_match_memory(bridge);
-        mad_card_restore(card, mad_memory_find(bridge, id, card->identity.id));
+        mad_memory_match_defaults(&bridge->memory,
+                                  mad_store_held(&bridge->store));
+        mad_card_restore(
+            card, mad_bridge_find_settings(bridge, id, card->identity.id));
     }
 }
 

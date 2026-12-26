@@ -412,17 +412,6 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
 [[nodiscard]] bool mad_choice_introduces_itself(const mad_bridge *bridge);
 
 /**
- * Whether a peer that follows this coordinator still holds a state of a lesser
- * kind, from before it did.
- *
- * @param bridge The coordinator.
- * @param peer The peer.
- * @return Whether it does.
- */
-[[nodiscard]] bool mad_choice_is_behind(const mad_bridge *bridge,
-                                        const mad_peer *peer);
-
-/**
  * Finds a peer whose state the coordinator has to fetch, because it may have
  * to replace its own.
  *
@@ -446,6 +435,15 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
  * @{ */
 
 /**
+ * Puts together what the memory has to know about a bridge.
+ *
+ * @param bridge The bridge.
+ * @return What it needs.
+ */
+[[nodiscard]] mad_memory_world
+mad_bridge_memory_world(const mad_bridge *bridge);
+
+/**
  * Looks up a card's settings: those in use if it is the bridge's own card, or
  * else the last ones that are remembered.
  *
@@ -455,66 +453,8 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
  * @return The settings, or nullptr if they are not known.
  */
 [[nodiscard]] const mad_card_settings *
-mad_memory_find(const mad_bridge *bridge, mad_bridge_id id, uint16_t card_id);
-
-/**
- * Looks up settings that the coordinator still has to give back to a card.
- *
- * @param bridge The coordinator.
- * @param id The card's bridge, which may be the coordinator itself.
- * @param card_id Its card ID.
- * @return What is remembered about the card, or nullptr if there is nothing to
- * give back.
- */
-[[nodiscard]] const mad_remembered *
-mad_memory_find_gift(const mad_bridge *bridge, mad_bridge_id id,
-                     uint16_t card_id);
-
-/**
- * Notes that a card has all the settings that it was to be given back.
- *
- * @param bridge The coordinator.
- * @param id The card's bridge, which may be the coordinator itself.
- */
-void mad_memory_given(mad_bridge *bridge, mad_bridge_id id);
-
-/**
- * Notes that the bridge has begun to follow a coordinator, so that what
- * GET_STATE replies say counts until each card's own bridge is heard.
- *
- * @param bridge The bridge.
- */
-void mad_memory_begin_to_follow(mad_bridge *bridge);
-
-/**
- * Remembers the settings in a peer's last BRIDGE message, if it follows the
- * same coordinator. If that is this bridge, and the peer has come from a state
- * of a lesser kind, it is to be given back the settings that are remembered
- * instead.
- *
- * @param bridge The bridge.
- * @param peer The peer.
- */
-void mad_memory_hear(mad_bridge *bridge, mad_peer *peer);
-
-/**
- * Remembers the settings in the GET_STATE reply that has just arrived, except
- * for cards whose own bridges have been heard. If a coordinator has taken over
- * a state of a better kind, those cards are to be given back their settings.
- *
- * @param bridge The bridge, which has every part of the reply, and holds its
- * state.
- * @param is_better Whether that is of a better kind than the one it replaced.
- */
-void mad_memory_take_reply(mad_bridge *bridge, bool is_better);
-
-/**
- * Lists the settings of every card in the state that the bridge holds.
- *
- * @param bridge The bridge.
- * @param list Where to put them.
- */
-void mad_memory_list(const mad_bridge *bridge, mad_settings_list *list);
+mad_bridge_find_settings(const mad_bridge *bridge, mad_bridge_id id,
+                         uint16_t card_id);
 
 /** @}
  * @name follower.c
@@ -795,15 +735,6 @@ void mad_setup_write_cards(mad_bridge *bridge, mad_instant now);
  * @param now The current time.
  */
 void mad_setup_poll(mad_bridge *bridge, mad_instant now);
-
-/**
- * Gives every remembered card the ENABLE and INPUT_ENABLE that the default
- * setup calls for, if it is in charge. They may have changed while the card was
- * away.
- *
- * @param bridge The bridge.
- */
-void mad_setup_match_memory(mad_bridge *bridge);
 
 /** @}
  * @name rate.c

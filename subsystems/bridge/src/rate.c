@@ -67,7 +67,7 @@ static card_use examine_card(const mad_bridge *bridge, const mad_state *state,
         return use;
     }
     const mad_card_settings *settings =
-        mad_memory_find(bridge, entry->bridge, entry->card.id);
+        mad_bridge_find_settings(bridge, entry->bridge, entry->card.id);
     const bool is_known = message != nullptr && message->sender.has_card &&
                           !message->settings_lost &&
                           message->card.id == entry->card.id;
@@ -77,7 +77,7 @@ static card_use examine_card(const mad_bridge *bridge, const mad_state *state,
     }
     const bool was_enabled = settings != nullptr && settings->enable != 0;
     const mad_remembered *gift =
-        mad_memory_find_gift(bridge, entry->bridge, entry->card.id);
+        mad_memory_find_gift(&bridge->memory, entry->bridge, entry->card.id);
     uint16_t control = 0;
     if (mad_queue_find(&bridge->coordination.coordinator.queue, entry->handle,
                        MAD_REG_CONTROL, &control)) {

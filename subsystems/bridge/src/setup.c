@@ -76,7 +76,7 @@ static mad_card_settings settle(const mad_bridge *bridge,
                                 bool is_newcomer) {
     const mad_state *state = &bridge->store.current;
     const mad_remembered *gift =
-        mad_memory_find_gift(bridge, entry->bridge, entry->card.id);
+        mad_memory_find_gift(&bridge->memory, entry->bridge, entry->card.id);
     mad_card_settings wanted = *settings;
     if (gift != nullptr) {
         wanted = gift->give_all ? gift->settings : *settings;
@@ -191,7 +191,7 @@ static void set_own_card(mad_bridge *bridge) {
                        command.count);
         apply(&own.settings, &command);
     }
-    mad_memory_given(bridge, bridge->config.id);
+    mad_memory_given(&bridge->memory, bridge->config.id);
     // The default setup still has to look at a new mixer that is not READY.
     *is_newcomer = *is_newcomer && state->defaults_apply;
 }
@@ -219,7 +219,7 @@ static bool set_card(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
                          &command);
         return true;
     }
-    mad_memory_given(bridge, peer->id);
+    mad_memory_given(&bridge->memory, peer->id);
     peer->is_newcomer = peer->is_newcomer && state->defaults_apply;
     return false;
 }
@@ -326,25 +326,8 @@ void mad_setup_poll(mad_bridge *bridge, mad_instant now) {
     }
     // The peer says so itself a little later. Until then, this is known.
     apply(&peer->message.settings, &request->command);
-    mad_memory_hear(bridge, peer);
+    const mad_memory_world world = mad_bridge_memory_world(bridge);
+    mad_memory_hear(&bridge->memory, &world, peer,
+                    bridge->coordination.follows);
     coordinator->review_due = now;
-}
-
-/**
- *
- */
-void mad_setup_match_memory(mad_bridge *bridge) {
-    const mad_state *held = mad_store_held(&bridge->store);
-    if (!mad_defaults_are_used(held)) {
-        return;
-    }
-    for (size_t i = 0; i < bridge->memory.count; ++i) {
-        mad_remembered *known = &bridge->memory.cards[i];
-        const mad_state_card *entry = mad_state_find_card(held, known->bridge);
-        if (entry != nullptr && entry->card.id == known->card_id) {
-            const mad_defaults wanted = mad_defaults_for(held, entry);
-            known->settings.enable = wanted.enable;
-            known->settings.input_enable = wanted.input_enable;
-        }
-    }
 }

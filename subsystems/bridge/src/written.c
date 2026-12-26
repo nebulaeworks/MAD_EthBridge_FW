@@ -118,7 +118,7 @@ static bool has_taken_effect(const mad_bridge *bridge,
         return true;
     }
     const mad_card_settings *settings =
-        mad_memory_find(bridge, card->bridge, card->card.id);
+        mad_bridge_find_settings(bridge, card->bridge, card->card.id);
     return settings != nullptr &&
            written->value == (written->address == MAD_REG_CONTROL
                                   ? settings->enable

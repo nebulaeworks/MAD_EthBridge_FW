@@ -170,7 +170,7 @@ static uint16_t common_rates(const mad_bridge *bridge) {
     for (size_t i = 0; i < state->card_count; ++i) {
         const mad_state_card *card = &state->cards[i];
         const mad_card_settings *settings =
-            mad_memory_find(bridge, card->bridge, card->card.id);
+            mad_bridge_find_settings(bridge, card->bridge, card->card.id);
         if (card->present && mad_card_is_compatible(card) &&
             (card->card.caps & MAD_CAPS_AUDIO) != 0 && settings != nullptr &&
             settings->enable != 0) {

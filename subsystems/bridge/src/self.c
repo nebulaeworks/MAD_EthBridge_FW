@@ -104,3 +104,25 @@ const mad_bridge_message *mad_bridge_heard_from(const mad_bridge *bridge,
     const mad_peer *peer = mad_peers_get(&bridge->peers, id);
     return peer != nullptr ? &peer->message : nullptr;
 }
+
+/**
+ *
+ */
+mad_memory_world mad_bridge_memory_world(const mad_bridge *bridge) {
+    return (mad_memory_world){.own = bridge->config.id,
+                              .card = &bridge->card,
+                              .held = mad_store_held(&bridge->store),
+                              .kind = mad_choice_own_kind(bridge),
+                              .is_coordinator =
+                                  mad_bridge_is_coordinator(bridge)};
+}
+
+/**
+ *
+ */
+const mad_card_settings *mad_bridge_find_settings(const mad_bridge *bridge,
+                                                  mad_bridge_id id,
+                                                  uint16_t card_id) {
+    const mad_memory_world world = mad_bridge_memory_world(bridge);
+    return mad_memory_find(&bridge->memory, &world, id, card_id);
+}

@@ -289,7 +289,7 @@ static bool changes_register(const mad_bridge *bridge,
     if (!mad_queue_find(&bridge->coordination.coordinator.queue, entry->handle,
                         address, &before)) {
         const mad_card_settings *settings =
-            mad_memory_find(bridge, entry->bridge, entry->card.id);
+            mad_bridge_find_settings(bridge, entry->bridge, entry->card.id);
         if (settings == nullptr) {
             return true;
         }

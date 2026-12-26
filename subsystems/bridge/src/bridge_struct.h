@@ -19,7 +19,7 @@
 #include "controller.h"
 #include "coordination.h"
 #include "events.h"
-#include "memory.h"
+#include "memory/memory.h"
 #include "peers/peers.h"
 #include "reports.h"
 #include "requests.h"

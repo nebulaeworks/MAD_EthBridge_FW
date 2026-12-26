@@ -164,7 +164,7 @@ static bool is_in_use(const mad_bridge *bridge, const mad_state_card *card) {
         return false;
     }
     const mad_card_settings *settings =
-        mad_memory_find(bridge, card->bridge, card->card.id);
+        mad_bridge_find_settings(bridge, card->bridge, card->card.id);
     return settings != nullptr && settings->enable != 0;
 }
 

@@ -73,7 +73,7 @@ void mad_power_apply_state(mad_bridge *bridge, mad_instant now) {
     const bool was_on = current->on;
     mad_store_apply(&bridge->store);
     if (was_off && current->on) {
-        bridge->memory.count = 0;
+        mad_memory_forget(&bridge->memory);
         mad_reports_forget(bridge);
         mad_card_start_again(&bridge->card, now);
     }

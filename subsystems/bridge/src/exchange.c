@@ -230,8 +230,10 @@ static bool take_whole_reply(mad_bridge *bridge, mad_instant now) {
         !hold(bridge, now)) {
         return false;
     }
-    mad_memory_take_reply(bridge, !follows && had_state &&
-                                      mad_choice_own_kind(bridge) > before);
+    const mad_memory_world world = mad_bridge_memory_world(bridge);
+    mad_memory_take_reply(&bridge->memory, &world, &bridge->peers,
+                          &bridge->store.assembly,
+                          !follows && had_state && world.kind > before);
     if (follows) {
         mad_coordination *coordination = &bridge->coordination;
         const mad_state_card *entry = mad_state_find_card(
@@ -254,7 +256,8 @@ static bool take_whole_reply(mad_bridge *bridge, mad_instant now) {
  */
 static bool list_settings(const mad_bridge *bridge, mad_state_reply *reply,
                           mad_settings_list *list) {
-    mad_memory_list(bridge, list);
+    const mad_memory_world world = mad_bridge_memory_world(bridge);
+    mad_memory_list(&bridge->memory, &world, list);
     if (reply->part == 0) {
         memset(reply->with_settings, 0, sizeof reply->with_settings);
     }

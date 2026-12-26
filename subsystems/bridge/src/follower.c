@@ -96,7 +96,7 @@ static void follow(mad_bridge *bridge, mad_instant now, mad_bridge_id id) {
     coordination->cut_off = false;
     coordination->looked_up = false;
     coordination->introductions = 0;
-    mad_memory_begin_to_follow(bridge);
+    mad_memory_begin_to_follow(&bridge->memory, &bridge->peers);
 }
 
 /**
