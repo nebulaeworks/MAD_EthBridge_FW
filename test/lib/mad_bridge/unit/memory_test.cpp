@@ -205,6 +205,31 @@ TEST_CASE("A bridge remembers the settings of other cards") {
 
 /**
  * @START_SCENARIO
+ * @GIVEN{A bridge that has restarted}
+ * @WHEN{Its coordinator sends it a state that a user has chosen}
+ * @THEN{It asks for the settings right away}
+ * @END_SCENARIO
+ */
+TEST_CASE("A restarted bridge asks for the settings of a chosen state") {
+    GIVEN("a bridge that holds nothing") {
+        Bench bench;
+
+        WHEN("its coordinator sends it a chosen state") {
+            const auto state = make_state({5, 1, old_id}, 111);
+            state->is_chosen = true;
+            add_card(*state, own_id, card_id);
+            bench.hear_coordinator(*state);
+            bench.run_for(200 * ms);
+
+            THEN("it asks for the settings right away") {
+                REQUIRE_FALSE(bench.requests().empty());
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
  * @GIVEN{A bridge whose card is enabled}
  * @WHEN{It joins a system that does not list the card}
  * @THEN{The bridge leaves the card's settings to the coordinator}

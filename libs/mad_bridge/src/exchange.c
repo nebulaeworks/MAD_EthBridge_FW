@@ -23,6 +23,10 @@ static constexpr uint64_t KEEP_CHOSEN = 1 * MAD_SECOND;
 /**
  * Until when a bridge refuses any state that is not chosen.
  *
+ * @internal
+ * If the coordinator's own state is chosen, there is nothing to refuse. The
+ * chosen state may then be the one that the coordinator has just sent.
+ *
  * @param bridge The bridge.
  * @param now The current time.
  * @return That time, or now if it refuses none.
@@ -30,8 +34,11 @@ static constexpr uint64_t KEEP_CHOSEN = 1 * MAD_SECOND;
 static mad_instant keeps_until(const mad_bridge *bridge, mad_instant now) {
     const mad_instant end =
         mad_instant_after(bridge->coordination.follows_since, KEEP_CHOSEN);
+    const mad_peer *coordinator =
+        mad_bridge_find_peer(bridge, bridge->coordination.follows);
     const bool keeps = mad_store_held(&bridge->store)->is_chosen &&
-                       !mad_bridge_is_coordinator(bridge) &&
+                       coordinator != nullptr &&
+                       !coordinator->announcement.sender.state_is_chosen &&
                        !mad_instant_reached(end, now);
     return keeps ? end : now;
 }

@@ -659,9 +659,10 @@ TEST_CASE("A new coordinator does not give up a chosen state lightly") {
         bench.hear_coordinator(*chosen);
         bench.run_for(2 * second);
         bench.hear_coordinator(*chosen);
-        bench.sent.clear();
         bench.run_for(755 * ms);
         while (!mad_bridge_is_coordinator(bench.bridge.get())) {
+            // Until then, it still asks the lost one for card settings.
+            bench.sent.clear();
             bench.hear_bridge(peer_id, {}, untouched->version);
             bench.run_for(1 * ms);
         }
