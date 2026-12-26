@@ -411,7 +411,7 @@ static void forget_newcomers(mad_bridge *bridge) {
 void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
     const mad_state_version none = {};
     mad_exchange_cancel(bridge);
-    mad_commands_cancel(bridge, MAD_USER_SETUP);
+    mad_commands_cancel(&bridge->commands, MAD_USER_SETUP);
     bridge->coordination.follows = bridge->config.id;
     bridge->coordination.unfit = none;
     mad_store_drop_draft(&bridge->store);
@@ -433,11 +433,11 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
 void mad_coordinator_stop(mad_bridge *bridge) {
     const mad_bridge_id none = {};
     mad_exchange_cancel(bridge);
-    mad_commands_cancel(bridge, MAD_USER_SETUP);
+    mad_commands_cancel(&bridge->commands, MAD_USER_SETUP);
     mad_store_drop_draft(&bridge->store);
     bridge->coordination.follows = none;
     bridge->coordination.coordinator.rounds = 0;
-    bridge->coordination.coordinator.queued = 0;
+    mad_queue_clear(&bridge->coordination.coordinator.queue);
     bridge->coordination.coordinator.sends_queued = false;
 }
 
@@ -510,13 +510,13 @@ void mad_coordinator_adopted(mad_bridge *bridge, mad_instant now,
 static void turn_on(mad_bridge *bridge, mad_instant now, mad_state *state) {
     mad_coordinator *coordinator = &bridge->coordination.coordinator;
     coordinator->power_on_due = false;
-    coordinator->queued = 0;
+    mad_queue_clear(&coordinator->queue);
     coordinator->sends_queued = false;
     coordinator->rate_requested = false;
     coordinator->rate_applies = false;
     coordinator->since = now;
     bridge->coordination.last_arrival = now;
-    mad_commands_cancel(bridge, MAD_USER_SETUP);
+    mad_commands_cancel(&bridge->commands, MAD_USER_SETUP);
     forget_newcomers(bridge);
 
     state->card_count = 0;

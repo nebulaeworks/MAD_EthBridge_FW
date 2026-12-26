@@ -1,0 +1,7 @@
+# Warnings of check architecture that are right to keep, each with its reason.
+# Copy the line that the check prints, and add why.
+
+new-subsystem | commands |  | Sending commands to other bridges, and answering theirs, is a job of its own, and the bridge subsystem is being split into parts like this one.
+new-dependency | bridge | commands | The bridge hands commands to this subsystem, and takes what it receives from it.
+new-subsystem | writes |  | What a command writes to a card, and the commands that wait to be written, is needed by the coordinator and the controller alike, and has nothing to do with the bridge itself.
+new-dependency | bridge | writes | The bridge looks at what commands write, and keeps the coordinator's queue in this subsystem's type.

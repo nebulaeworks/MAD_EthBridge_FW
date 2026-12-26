@@ -1,5 +1,6 @@
+#include "writes/writes.h"
+
 #include "base/registers.h"
-#include "internal.h"
 
 /** The first register that is up to the type of card. */
 static constexpr unsigned CARD_SPECIFIC = 0x20;

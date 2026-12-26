@@ -57,17 +57,6 @@ mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
 /**
  *
  */
-uint16_t mad_bridge_next_request_id(mad_bridge *bridge) {
-    uint16_t *next = &bridge->coordination.next_request_id;
-    if (++*next == 0) {
-        ++*next;
-    }
-    return *next;
-}
-
-/**
- *
- */
 bool mad_bridge_is_coordinator(const mad_bridge *bridge) {
     return mad_same_bridge(bridge->coordination.follows, bridge->config.id);
 }

@@ -202,7 +202,7 @@ static void take_command_message(mad_bridge *bridge, mad_instant now,
                                  const mad_control_header *header,
                                  const uint8_t *body) {
     if (header->type == MAD_FRAME_REPLY) {
-        mad_commands_take_reply(bridge, source, header, body);
+        mad_commands_take_reply(&bridge->commands, source, header, body);
         return;
     }
     mad_command command;
@@ -210,11 +210,10 @@ static void take_command_message(mad_bridge *bridge, mad_instant now,
         !mad_read_command(body, header->length, &command)) {
         return;
     }
-    const mad_request_record *record =
-        mad_commands_take_request(bridge, now, source, header);
-    if (record != nullptr) {
-        const mad_asker asker = {
-            (uint8_t)(record - bridge->coordination.records)};
+    uint8_t place;
+    if (mad_commands_take_request(&bridge->commands, now, source, header,
+                                  &place)) {
+        const mad_asker asker = {place};
         mad_requests_carry_out(bridge, now, asker, source, &command);
     }
 }
@@ -269,13 +268,14 @@ mad_bridge *mad_bridge_start(void *memory, size_t size, mad_instant now,
     if (*capacity == 0 || *capacity > MAD_CAPACITY) {
         *capacity = MAD_CAPACITY;
     }
-    bridge->turns_on = config->is_power_on;
+    bridge->power.turns_on = config->is_power_on;
     bridge->random.state = config->seed;
     bridge->regular_due.ns = MAD_NEVER;
     bridge->change_due.ns = MAD_NEVER;
     bridge->coordination.fetch_due.ns = MAD_NEVER;
-    bridge->coordination.next_request_id =
-        (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX);
+    mad_commands_start(
+        &bridge->commands,
+        (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
     mad_follower_start(bridge, now);
     mad_card_start(&bridge->card,
                    (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
@@ -293,6 +293,7 @@ void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up) {
         return;
     }
     bridge->link_up = up;
+    mad_commands_set_link(&bridge->commands, up);
     // By the time there is a link again, the last report is out of date.
     bridge->reports.is_waiting = false;
     if (up) {
@@ -304,7 +305,6 @@ void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up) {
         bridge->regular_due.ns = MAD_NEVER;
         mad_clock_lose_link(&bridge->clock);
         mad_exchange_lose_link(bridge);
-        mad_commands_lose_link(bridge);
         mad_events_lose_link(bridge);
         mad_peers_lose_link(bridge);
     }
@@ -425,7 +425,7 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
     mad_clock_poll(&bridge->clock, now);
     mad_follower_poll(bridge, now);
     pass_on(bridge, now, mad_exchange_poll(bridge, now));
-    mad_commands_poll(bridge, now);
+    mad_commands_poll(&bridge->commands, now);
     mad_setup_poll(bridge, now);
     mad_requests_finish(bridge);
     mad_controller_poll(bridge, now);
@@ -450,7 +450,7 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
     }
     if (mad_coordinator_send(bridge, now, action) ||
         mad_exchange_send(bridge, now, action) ||
-        mad_commands_send(bridge, now, action) ||
+        mad_commands_send(&bridge->commands, bridge->config.id, now, action) ||
         mad_events_send(bridge, now, action) ||
         mad_reports_send(bridge, action)) {
         return true;
@@ -486,7 +486,7 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge) {
     next = mad_instant_earlier(next, mad_clock_next_poll(&bridge->clock));
     next = mad_instant_earlier(next, mad_follower_next_poll(bridge));
     next = mad_instant_earlier(next, mad_exchange_next_poll(bridge));
-    next = mad_instant_earlier(next, mad_commands_next_poll(bridge));
+    next = mad_instant_earlier(next, mad_commands_next_poll(&bridge->commands));
     next = mad_instant_earlier(next, mad_controller_next_poll(bridge));
     next = mad_instant_earlier(next, mad_events_next_poll(bridge));
     next = mad_instant_earlier(next, mad_power_next_poll(bridge));

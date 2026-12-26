@@ -23,10 +23,10 @@ static bool is_off(const mad_state *state) {
  * @return Whether it has.
  */
 static bool has_to_ask(const mad_bridge *bridge) {
-    return bridge->turns_on && is_off(&bridge->store.current) &&
+    return bridge->power.turns_on && is_off(&bridge->store.current) &&
            !mad_bridge_id_is_none(bridge->coordination.follows) &&
            !mad_bridge_is_coordinator(bridge) &&
-           !bridge->coordination.commands[MAD_USER_POWER].active;
+           !mad_commands_is_active(&bridge->commands, MAD_USER_POWER);
 }
 
 /**
@@ -35,18 +35,18 @@ static bool has_to_ask(const mad_bridge *bridge) {
  * it has turned the system on, the next one is asked.
  */
 void mad_power_poll(mad_bridge *bridge, mad_instant now) {
-    if (bridge->turns_on && is_off(&bridge->store.current) &&
+    if (bridge->power.turns_on && is_off(&bridge->store.current) &&
         mad_bridge_is_coordinator(bridge)) {
         bridge->coordination.coordinator.power_on_due = true;
     }
-    if (has_to_ask(bridge) && mad_instant_reached(bridge->ask_due, now)) {
+    if (has_to_ask(bridge) && mad_instant_reached(bridge->power.ask_due, now)) {
         const mad_command command = {.target = {MAD_HOST_HANDLE},
                                      .address = MAD_HOST_REG_POWER_ON,
                                      .opcode = MAD_OPCODE_WRITE,
                                      .count = 1,
                                      .values = {1}};
-        bridge->ask_due = mad_instant_after(now, ASK_INTERVAL);
-        mad_commands_ask(bridge, now, MAD_USER_POWER,
+        bridge->power.ask_due = mad_instant_after(now, ASK_INTERVAL);
+        mad_commands_ask(&bridge->commands, now, MAD_USER_POWER,
                          bridge->coordination.follows, &command);
     }
 }
@@ -56,7 +56,7 @@ void mad_power_poll(mad_bridge *bridge, mad_instant now) {
  */
 mad_instant mad_power_next_poll(const mad_bridge *bridge) {
     const mad_instant never = {MAD_NEVER};
-    return has_to_ask(bridge) ? bridge->ask_due : never;
+    return has_to_ask(bridge) ? bridge->power.ask_due : never;
 }
 
 /**
@@ -85,6 +85,6 @@ void mad_power_apply_state(mad_bridge *bridge, mad_instant now) {
         mad_bridge_id_compare(before.coordinator,
                               current->version.coordinator) == 0;
     if (is_started || is_turned_off) {
-        bridge->turns_on = false;
+        bridge->power.turns_on = false;
     }
 }

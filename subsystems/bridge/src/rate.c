@@ -79,7 +79,8 @@ static card_use examine_card(const mad_bridge *bridge, const mad_state *state,
     const mad_remembered *gift =
         mad_memory_find_gift(bridge, entry->bridge, entry->card.id);
     uint16_t control = 0;
-    if (mad_queue_find(bridge, entry->handle, MAD_REG_CONTROL, &control)) {
+    if (mad_queue_find(&bridge->coordination.coordinator.queue, entry->handle,
+                       MAD_REG_CONTROL, &control)) {
         use.is_wanted = (control & MAD_CONTROL_ENABLE) != 0;
     } else if (mad_defaults_are_used(state)) {
         use.is_wanted = mad_defaults_for(state, entry).enable != 0;

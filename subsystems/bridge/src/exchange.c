@@ -493,7 +493,7 @@ bool mad_exchange_send(mad_bridge *bridge, mad_instant now,
     mad_coordination *coordination = &bridge->coordination;
     mad_state_request *request = &coordination->request;
     if (request->active && mad_instant_reached(request->due, now)) {
-        request->id = mad_bridge_next_request_id(bridge);
+        request->id = mad_commands_next_id(&bridge->commands);
         request->due = mad_instant_after(now, REPLY_TIMEOUT);
         ++request->sent;
         action->kind = MAD_ACTION_SEND_FRAME;
