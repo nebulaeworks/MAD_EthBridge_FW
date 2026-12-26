@@ -51,8 +51,8 @@ static constexpr uint16_t FIRST_RATE = 480;
  * @return Whether there is one.
  */
 static bool is_outranked(const mad_bridge *bridge, mad_state_version own) {
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         const mad_state_version held = peer->message.held;
         const bool same_generation = held.generation == own.generation;
         if (mad_peer_counts(peer) &&
@@ -250,10 +250,10 @@ static bool update_cards(mad_bridge *bridge, mad_instant now,
     bool changed =
         update_card(state, &own, own_place, &coordinator->own_is_newcomer);
     bool left_out = own_place == MAD_PLACE_LEFT_OUT;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         const bool is_ours = mad_peer_counts(peer) && peer->described &&
-                             !mad_peer_is_elsewhere(bridge, peer);
+                             !mad_peer_is_elsewhere(peer, bridge->config.id);
         if (is_ours || mad_peer_is_foreign(peer)) {
             changed |= update_card(state, &peer->message, peer->place,
                                    &peer->is_newcomer);
@@ -269,7 +269,7 @@ static bool update_cards(mad_bridge *bridge, mad_instant now,
     }
     for (size_t i = 0; i < state->card_count; ++i) {
         mad_state_card *entry = &state->cards[i];
-        const mad_peer *peer = mad_bridge_find_peer(bridge, entry->bridge);
+        const mad_peer *peer = mad_peers_get(&bridge->peers, entry->bridge);
         if (!mad_same_bridge(entry->bridge, bridge->config.id) &&
             (peer == nullptr || !peer->present)) {
             changed |= mark_absent(entry);
@@ -331,8 +331,8 @@ static bool startup_is_over(const mad_bridge *bridge, mad_instant now,
     bool settled = coordination->coordinator.own_place == MAD_PLACE_LEFT_OUT ||
                    has_settled(state, &own);
     size_t others = 0;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_counts(peer) && peer->place != MAD_PLACE_TOO_SMALL &&
             peer->place != MAD_PLACE_LEFT_OUT) {
             ++others;
@@ -400,8 +400,8 @@ static void publish(mad_bridge *bridge, mad_instant now, mad_state *state) {
  */
 static void forget_newcomers(mad_bridge *bridge) {
     bridge->coordination.coordinator.own_is_newcomer = false;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        bridge->peers[i].is_newcomer = false;
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        bridge->peers.list[i].is_newcomer = false;
     }
 }
 
@@ -464,8 +464,8 @@ mad_coordinator_message mad_coordinator_describe(const mad_bridge *bridge) {
     message.sender = mad_bridge_describe(bridge).sender;
     message.held = mad_store_held(&bridge->store)->version;
     message.followers = 1;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_counts(peer) &&
             mad_same_bridge(peer->message.follows, bridge->config.id)) {
             ++message.followers;
@@ -490,7 +490,7 @@ void mad_coordinator_adopted(mad_bridge *bridge, mad_instant now,
         forget_newcomers(bridge);
         return;
     }
-    mad_peer *peer = mad_peers_find(bridge, target);
+    mad_peer *peer = mad_peers_find(&bridge->peers, target);
     if (peer != nullptr) {
         memset(&peer->message.held, 0, sizeof peer->message.held);
     }

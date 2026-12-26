@@ -87,3 +87,20 @@ uint16_t mad_bridge_host_status(const mad_bridge *bridge) {
     return (uint16_t)(bridge->store.current.host_status |
                       (bridge->coordination.cut_off ? MAD_HOST_CUT_OFF : 0));
 }
+
+/**
+ *
+ */
+bool mad_bridge_hears(const mad_bridge *bridge, mad_bridge_id id) {
+    const mad_peer *peer = mad_peers_get(&bridge->peers, id);
+    return peer != nullptr && peer->present;
+}
+
+/**
+ *
+ */
+const mad_bridge_message *mad_bridge_heard_from(const mad_bridge *bridge,
+                                                mad_bridge_id id) {
+    const mad_peer *peer = mad_peers_get(&bridge->peers, id);
+    return peer != nullptr ? &peer->message : nullptr;
+}

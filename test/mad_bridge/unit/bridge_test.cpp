@@ -243,7 +243,7 @@ TEST_CASE("A silent bridge is missing after three seconds") {
     GIVEN("a bridge that hears another one") {
         Bench bench;
         bench.hear_other();
-        const mad_peer *peer = mad_bridge_find_peer(&bench.bridge, other_id);
+        const mad_peer *peer = mad_peers_get(&bench.bridge.peers, other_id);
         REQUIRE(peer != nullptr);
         REQUIRE(peer->present);
         REQUIRE(peer->message.status == 0x1234);
@@ -313,7 +313,7 @@ TEST_CASE("Frames that are not proper announcements add no bridge") {
             }
 
             THEN("it knows of no other bridge") {
-                REQUIRE(bench.bridge.peer_count == 0);
+                REQUIRE(bench.bridge.peers.count == 0);
             }
         }
     }
@@ -335,7 +335,7 @@ TEST_CASE("Only the start is read from a bridge of another version") {
 
             THEN("its ID and flags are known but nothing else") {
                 const mad_peer *peer =
-                    mad_bridge_find_peer(&bench.bridge, other_id);
+                    mad_peers_get(&bench.bridge.peers, other_id);
                 REQUIRE(peer != nullptr);
                 REQUIRE(peer->present);
                 REQUIRE(peer->version == 2);

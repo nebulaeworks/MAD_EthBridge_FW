@@ -5,3 +5,5 @@ new-subsystem | commands |  | Sending commands to other bridges, and answering t
 new-dependency | bridge | commands | The bridge hands commands to this subsystem, and takes what it receives from it.
 new-subsystem | writes |  | What a command writes to a card, and the commands that wait to be written, is needed by the coordinator and the controller alike, and has nothing to do with the bridge itself.
 new-dependency | bridge | writes | The bridge looks at what commands write, and keeps the coordinator's queue in this subsystem's type.
+new-subsystem | peers |  | What a bridge knows about the other bridges it hears is needed by the choice of a coordinator, the exchange of state and the card setup alike, so it has to sit below them.
+new-dependency | bridge | peers | The bridge keeps its list of peers in this subsystem's type, and tells it what it hears.

@@ -235,8 +235,8 @@ void mad_setup_add_routes(mad_bridge *bridge, mad_state *state) {
     mad_handle new_mixer = {};
     look_at_newcomer(mad_state_find_card(state, bridge->config.id),
                      &coordinator->own_is_newcomer, &new_mixer);
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         look_at_newcomer(mad_state_find_card(state, peer->id),
                          &peer->is_newcomer, &new_mixer);
     }
@@ -263,7 +263,7 @@ static void send_queued(mad_bridge *bridge, mad_instant now) {
             mad_state_find_handle(&bridge->store.current, command->target);
         const bool is_there = entry != nullptr && entry->present;
         if (is_there && !mad_same_bridge(entry->bridge, bridge->config.id)) {
-            const mad_peer *peer = mad_bridge_find_peer(bridge, entry->bridge);
+            const mad_peer *peer = mad_peers_get(&bridge->peers, entry->bridge);
             if (is_reachable(peer, entry, now)) {
                 coordinator->sends_queued = true;
                 coordinator->sent_at = at;
@@ -291,8 +291,8 @@ void mad_setup_write_cards(mad_bridge *bridge, mad_instant now) {
         return;
     }
     set_own_card(bridge);
-    for (size_t i = 0; bridge->link_up && i < bridge->peer_count; ++i) {
-        if (set_card(bridge, now, &bridge->peers[i])) {
+    for (size_t i = 0; bridge->link_up && i < bridge->peers.count; ++i) {
+        if (set_card(bridge, now, &bridge->peers.list[i])) {
             return;
         }
     }
@@ -316,7 +316,7 @@ void mad_setup_poll(mad_bridge *bridge, mad_instant now) {
             mad_queue_remove(&coordinator->queue, coordinator->sent_at);
         }
     }
-    mad_peer *peer = mad_peers_find(bridge, request->target);
+    mad_peer *peer = mad_peers_find(&bridge->peers, request->target);
     if (peer == nullptr) {
         return;
     }

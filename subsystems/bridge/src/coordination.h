@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "base/types.h"
+#include "peers/peers.h"
 #include "state/state.h"
 #include "wire/wire.h"
 #include "writes/queue.h"
@@ -67,24 +68,6 @@ typedef struct mad_state_reply {
     /** When to send it. */
     mad_instant due;
 } mad_state_reply;
-
-/**
- * What the coordinator has decided about a bridge and its card.
- */
-typedef enum mad_place : uint8_t {
-    /** Nothing yet, because too little is known about it. */
-    MAD_PLACE_UNDECIDED,
-
-    /** It is part of the system. */
-    MAD_PLACE_IN,
-
-    /** The system is too large for it, or it speaks another version. Its card
-     * is listed with a fault. */
-    MAD_PLACE_TOO_SMALL,
-
-    /** There is no room for it. Its card is not listed. */
-    MAD_PLACE_LEFT_OUT
-} mad_place;
 
 /**
  * A bridge's work as coordinator. It only matters while the bridge follows

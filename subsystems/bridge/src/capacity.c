@@ -2,60 +2,6 @@
 #include "internal.h"
 
 /**
- * Whether the coordinator has listed a card with a fault because its bridge
- * is too small. The card's own bridge does not report that fault, unless the
- * card has it as well.
- *
- * @param entry The card's entry.
- * @param message What its bridge says.
- * @return Whether that is so.
- */
-static bool is_listed_as_too_small(const mad_state_card *entry,
-                                   const mad_bridge_message *message) {
-    const unsigned fault = 1U << (unsigned)MAD_FAULT_VERSION;
-    return (entry->faults & fault) != 0 && (message->faults & fault) == 0;
-}
-
-/**
- * How many bridges can be heard, including the one that is listening.
- *
- * @param bridge The bridge that is listening.
- * @return The number of bridges.
- */
-static size_t count_bridges(const mad_bridge *bridge) {
-    size_t count = 1;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        count += mad_peer_counts(&bridge->peers[i]) ? 1 : 0;
-    }
-    return count;
-}
-
-/**
- * Whether a bridge is too small, going by the state that another one holds.
- *
- * @internal
- * If the state fits, what the coordinator has said about the bridge only
- * holds for as long as there are too many bridges. Otherwise, bridges that
- * are left behind on their own might never have a coordinator again.
- *
- * @param holder The bridge that holds the state.
- * @param message What the bridge in question says.
- * @return Whether it is.
- */
-static bool is_too_small(const mad_bridge *holder,
-                         const mad_bridge_message *message) {
-    const mad_state *held = mad_store_held(&holder->store);
-    const uint8_t capacity = message->abilities.capacity;
-    if (!mad_capacity_allows(capacity, 0, held->card_count,
-                             held->route_count)) {
-        return true;
-    }
-    const mad_state_card *entry = mad_state_find_card(held, message->sender.id);
-    return entry != nullptr && is_listed_as_too_small(entry, message) &&
-           !mad_capacity_allows(capacity, count_bridges(holder), 0, 0);
-}
-
-/**
  * How large a system is, and how large it may become.
  */
 typedef struct system_size {
@@ -108,7 +54,7 @@ static bool is_member(const mad_state *state,
     const mad_state_card *entry =
         mad_state_find_card(state, message->sender.id);
     return message->sender.has_card && entry != nullptr && entry->present &&
-           !is_listed_as_too_small(entry, message) &&
+           !mad_message_is_listed_too_small(entry, message) &&
            mad_capacity_allows(message->abilities.capacity, 0,
                                state->card_count, state->route_count);
 }
@@ -126,7 +72,7 @@ static void count_absent(const mad_bridge *bridge, const mad_state *state,
         const mad_state_card *entry = &state->cards[i];
         const uint8_t capacity = entry->abilities.capacity;
         if (!mad_same_bridge(entry->bridge, bridge->config.id) &&
-            !is_described(mad_bridge_find_peer(bridge, entry->bridge)) &&
+            !is_described(mad_peers_get(&bridge->peers, entry->bridge)) &&
             (entry->faults & (1U << (unsigned)MAD_FAULT_VERSION)) == 0 &&
             mad_capacity_allows(capacity, size->bridges + 1, size->cards,
                                 size->routes)) {
@@ -236,8 +182,8 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state) {
                         .bridges = 1,
                         .cards = state->card_count,
                         .routes = state->route_count};
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         peer->place = MAD_PLACE_UNDECIDED;
         if (is_described(peer) && is_member(state, &peer->message)) {
             peer->place = MAD_PLACE_IN;
@@ -247,26 +193,19 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state) {
     count_absent(bridge, state, &size);
     bridge->coordination.coordinator.own_place =
         place_own_card(&own, state, &size);
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         if (is_described(peer) && peer->place == MAD_PLACE_UNDECIDED) {
             peer->place = place_newcomer(&peer->message, state, &size);
         }
     }
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_is_foreign(peer)) {
             peer->place = place_foreigner(&peer->message.sender, state, &size);
         }
     }
     bridge->coordination.coordinator.capacity = size.capacity;
-}
-
-/**
- *
- */
-bool mad_peer_is_too_small(const mad_bridge *bridge, const mad_peer *peer) {
-    return peer->described && is_too_small(bridge, &peer->message);
 }
 
 /**
@@ -280,8 +219,8 @@ bool mad_bridge_is_too_small(const mad_bridge *bridge) {
         return false;
     }
     const mad_state_version unfit = bridge->coordination.unfit;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (!mad_state_version_is_none(unfit) && mad_peer_counts(peer) &&
             !mad_state_version_newer(unfit, peer->message.held)) {
             return true;
@@ -291,8 +230,9 @@ bool mad_bridge_is_too_small(const mad_bridge *bridge) {
     const mad_state_card *entry =
         mad_state_find_card(mad_store_held(&bridge->store), own.sender.id);
     if (!mad_bridge_id_is_none(bridge->coordination.follows) &&
-        entry != nullptr && is_listed_as_too_small(entry, &own)) {
+        entry != nullptr && mad_message_is_listed_too_small(entry, &own)) {
         return true;
     }
-    return is_too_small(bridge, &own);
+    return mad_message_is_too_small(&bridge->peers,
+                                    mad_store_held(&bridge->store), &own);
 }

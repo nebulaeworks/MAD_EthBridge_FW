@@ -771,7 +771,7 @@ TEST_CASE("A new bridge takes the place of one that has gone") {
             bench.run_for(1 * ms);
         }
         const auto knows = [&bench](mad_bridge_id id) {
-            return mad_bridge_find_peer(bench.bridge.get(), id) != nullptr;
+            return mad_peers_get(&bench.bridge->peers, id) != nullptr;
         };
 
         WHEN("it hears another while they are all present") {

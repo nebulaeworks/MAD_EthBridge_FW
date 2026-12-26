@@ -107,7 +107,7 @@ static audio_cards examine_cards(const mad_bridge *bridge,
     audio_cards cards = {.all_locked = true, .common_rates = UINT16_MAX};
     for (size_t i = 0; i < state->card_count; ++i) {
         const mad_state_card *entry = &state->cards[i];
-        const mad_peer *peer = mad_bridge_find_peer(bridge, entry->bridge);
+        const mad_peer *peer = mad_peers_get(&bridge->peers, entry->bridge);
         const bool is_own = mad_same_bridge(entry->bridge, bridge->config.id);
         const mad_bridge_message *message = is_own ? &own : nullptr;
         bool is_newcomer = bridge->coordination.coordinator.own_is_newcomer;
