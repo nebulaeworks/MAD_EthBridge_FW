@@ -18,8 +18,7 @@ extern "C" {
 
 #ifndef MAD_CAPACITY
 /** The largest CAPACITY that a bridge can declare, 1-45. It decides how much
- * memory a bridge needs. Define it when building to change it, to the same
- * value for everything that uses the library. */
+ * memory a bridge needs. Define it when building the library to change it. */
 #define MAD_CAPACITY 4
 #endif
 

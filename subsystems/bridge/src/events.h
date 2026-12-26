@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #include "base/types.h"
-#include "bridge/host_registers.h"
+#include "host_registers.h"
 #include "state/state.h"
 #include "wire/wire.h"
 

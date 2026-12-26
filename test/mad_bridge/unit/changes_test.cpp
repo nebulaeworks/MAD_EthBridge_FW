@@ -13,7 +13,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "mad_bridge/mad_bridge.h"
+#include "mad_bridge/inside.h"
 
 #include "bench.h"
 

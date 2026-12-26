@@ -75,6 +75,25 @@ bool mad_bridge_is_coordinator(const mad_bridge *bridge) {
 /**
  *
  */
+mad_bridge_view mad_bridge_get_view(const mad_bridge *bridge) {
+    return (mad_bridge_view){.is_coordinator =
+                                 mad_bridge_is_coordinator(bridge),
+                             .follows = bridge->coordination.follows,
+                             .is_cut_off = bridge->coordination.cut_off,
+                             .is_synchronised = bridge->clock.synchronised,
+                             .is_state_changing = bridge->store.next_waiting};
+}
+
+/**
+ *
+ */
+bool mad_bridge_may_be_clock_master(const mad_bridge *bridge, mad_instant now) {
+    return mad_clock_may_be_master(&bridge->clock, now);
+}
+
+/**
+ *
+ */
 uint16_t mad_bridge_host_status(const mad_bridge *bridge) {
     return (uint16_t)(bridge->store.current.host_status |
                       (bridge->coordination.cut_off ? MAD_HOST_CUT_OFF : 0));

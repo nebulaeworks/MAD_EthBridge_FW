@@ -34,18 +34,17 @@ void print_view(std::string_view name, const mad::sim::Node &listener,
         listener.hears(other) ? "present" : "missing", message->card.id,
         (message->status & MAD_STATUS_READY) != 0 ? "READY" : "not READY");
 
-    const mad_bridge &bridge = listener.bridge();
+    const mad_bridge_view view = mad_bridge_get_view(&listener.bridge());
     const mad_state &state = listener.state();
     std::println(
         "            {}, state {}.{} with {} cards, startup {}{}",
-        mad_bridge_is_coordinator(&bridge) ? "coordinator"
-        : mad_bridge_id_is_none(bridge.coordination.follows)
-            ? "no coordinator"
-            : "follows the other bridge",
+        view.is_coordinator                   ? "coordinator"
+        : mad_bridge_id_is_none(view.follows) ? "no coordinator"
+                                              : "follows the other bridge",
         state.version.generation, state.version.change, state.card_count,
         (state.host_status & MAD_HOST_STARTUP_COMPLETE) != 0 ? "complete"
                                                              : "not complete",
-        bridge.coordination.cut_off ? ", cut off" : "");
+        view.is_cut_off ? ", cut off" : "");
 }
 
 } // namespace

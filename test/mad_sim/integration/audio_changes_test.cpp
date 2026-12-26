@@ -15,7 +15,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "mad_bridge/mad_bridge.h"
+#include "mad_bridge/inside.h"
 #include "mad_sim/mad_sim.h"
 
 #include "desk.h"
@@ -346,8 +346,8 @@ TEST_CASE("A controller can have audio of its own") {
         stage.start();
         const mad_state &state = stage.nodes[0]->state();
         const auto handle_of = [&](std::size_t index) {
-            const mad_state_card *card = mad_state_find_card(
-                &state, stage.nodes[index]->bridge().config.id);
+            const mad_state_card *card =
+                mad_state_find_card(&state, stage.nodes[index]->id());
             REQUIRE(card != nullptr);
             return card->handle.value;
         };

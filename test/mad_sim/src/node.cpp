@@ -4,6 +4,8 @@
 #include <chrono>
 #include <utility>
 
+#include "bridge_struct.h"
+
 namespace mad::sim {
 
 namespace {
@@ -22,29 +24,32 @@ constexpr Duration largest_local_offset = std::chrono::hours(1);
 Node::Node(Scheduler &scheduler, Random &random, Switch &network,
            const NodeConfig &config)
     : scheduler_(scheduler), random_(random), network_(network),
-      config_(config), port_(network.add_port(
-                           [this](const Frame &frame) {
-                               clock_.receive(frame);
-                               if (audio_) {
-                                   audio_->receive(frame);
-                               }
-                               mad_bridge_receive(&bridge_, local_now(),
-                                                  frame.data(), frame.size());
-                               run();
-                           },
-                           config.link)),
+      config_(config),
+      port_(network.add_port(
+          [this](const Frame &frame) {
+              clock_.receive(frame);
+              if (audio_) {
+                  audio_->receive(frame);
+              }
+              if (bridge_ != nullptr) {
+                  mad_bridge_receive(bridge_, local_now(), frame.data(),
+                                     frame.size());
+              }
+              run();
+          },
+          config.link)),
       clock_(
           scheduler, random, config.id,
           {.send =
                [this](Frame frame) { network_.send(port_, std::move(frame)); },
            .set_time =
                [this](mad_shared_time shared) {
-                   mad_bridge_set_clock(&bridge_, local_now(), shared, true);
+                   mad_bridge_set_clock(bridge_, local_now(), shared, true);
                    run();
                },
            .may_be_master =
                [this] {
-                   return mad_clock_may_be_master(&bridge_.clock, local_now());
+                   return mad_bridge_may_be_clock_master(bridge_, local_now());
                }}) {
     if (config.has_audio) {
         audio_ = std::make_unique<AudioPort>(
@@ -130,7 +135,7 @@ void Node::crash() {
 void Node::start(bool is_power_on, Duration link_time) {
     start_bridge(is_power_on);
     if (card_) {
-        mad_bridge_set_card_present(&bridge_, local_now(), true);
+        mad_bridge_set_card_present(bridge_, local_now(), true);
     }
     run();
     later(link_time, [this] {
@@ -151,14 +156,14 @@ void Node::insert_card(const CardConfig &config) {
     card_->on_interrupt([this] {
         if (powered_) {
             later(Duration::zero(), [this] {
-                mad_bridge_set_card_interrupt(&bridge_, local_now(),
+                mad_bridge_set_card_interrupt(bridge_, local_now(),
                                               card_ && card_->interrupting());
                 run();
             });
         }
     });
     if (powered_) {
-        mad_bridge_set_card_present(&bridge_, local_now(), true);
+        mad_bridge_set_card_present(bridge_, local_now(), true);
         run();
     }
 }
@@ -169,8 +174,8 @@ void Node::insert_card(const CardConfig &config) {
 void Node::remove_card() {
     card_.reset();
     if (powered_) {
-        mad_bridge_set_card_interrupt(&bridge_, local_now(), false);
-        mad_bridge_set_card_present(&bridge_, local_now(), false);
+        mad_bridge_set_card_interrupt(bridge_, local_now(), false);
+        mad_bridge_set_card_present(bridge_, local_now(), false);
         run();
     }
 }
@@ -179,26 +184,27 @@ void Node::remove_card() {
  *
  */
 void Node::change_setting(std::uint8_t address, std::uint16_t value) {
-    mad_card_write(&bridge_.card, address, &value, 1);
+    mad_card_write(&bridge_->card, address, &value, 1);
     run();
 }
 
 /**
  *
  */
+const mad_state &Node::state() const { return bridge_->store.current; }
+
+/**
+ *
+ */
 bool Node::hears(const Node &other) const {
-    const mad_peer *peer =
-        mad_bridge_find_peer(&bridge_, other.bridge_.config.id);
-    return peer != nullptr && peer->present;
+    return mad_bridge_hears(bridge_, other.config_.id);
 }
 
 /**
  *
  */
 const mad_bridge_message *Node::heard_from(const Node &other) const {
-    const mad_peer *peer =
-        mad_bridge_find_peer(&bridge_, other.bridge_.config.id);
-    return peer != nullptr ? &peer->message : nullptr;
+    return mad_bridge_heard_from(bridge_, other.config_.id);
 }
 
 /**
@@ -222,7 +228,11 @@ void Node::start_bridge(bool is_power_on) {
                                           .firmware_version =
                                               MAD_VERSION_CODE(0, 1, 0),
                                           .is_power_on = is_power_on};
-    mad_bridge_start(&bridge_, local_now(), &bridge_config);
+    memory_.resize((mad_bridge_size() + sizeof(std::max_align_t) - 1) /
+                   sizeof(std::max_align_t));
+    bridge_ = mad_bridge_start(memory_.data(),
+                               memory_.size() * sizeof(std::max_align_t),
+                               local_now(), &bridge_config);
     // Until it hears of another, a bridge's shared time is its own.
     clock_.start({local_now().ns});
     run();
@@ -233,7 +243,7 @@ void Node::start_bridge(bool is_power_on) {
  */
 void Node::set_link(bool up) {
     network_.set_plugged_in(port_, up);
-    mad_bridge_set_link(&bridge_, local_now(), up);
+    mad_bridge_set_link(bridge_, local_now(), up);
     run();
 }
 
@@ -244,11 +254,11 @@ void Node::set_link(bool up) {
  */
 void Node::run() {
     mad_action action;
-    while (mad_bridge_poll(&bridge_, local_now(), &action)) {
+    while (mad_bridge_poll(bridge_, local_now(), &action)) {
         carry_out(action);
     }
 
-    const mad_instant next = mad_bridge_next_poll(&bridge_);
+    const mad_instant next = mad_bridge_next_poll(bridge_);
     if (next.ns == MAD_NEVER) {
         return;
     }
@@ -312,7 +322,7 @@ void Node::carry_out(const mad_action &action) {
     case MAD_ACTION_AUDIO_REPORT:
         if (audio_) {
             const mad_audio_report report = audio_->take_report();
-            mad_bridge_audio_report(&bridge_, local_now(), &report);
+            mad_bridge_audio_report(bridge_, local_now(), &report);
         }
         break;
     }
@@ -331,7 +341,7 @@ void Node::read_card(std::uint8_t address, std::size_t count) {
     }
     const auto bytes = static_cast<Duration::rep>(values ? 3 + 2 * count : 1);
     later(bytes * i2c_byte_time, [this, values = std::move(values)] {
-        mad_bridge_card_done(&bridge_, local_now(), values.has_value(),
+        mad_bridge_card_done(bridge_, local_now(), values.has_value(),
                              values ? values->data() : nullptr);
         run();
     });
@@ -348,7 +358,7 @@ void Node::write_card(std::uint8_t address,
     const auto bytes =
         static_cast<Duration::rep>(answered ? 2 + 2 * values.size() : 1);
     later(bytes * i2c_byte_time, [this, answered] {
-        mad_bridge_card_done(&bridge_, local_now(), answered, nullptr);
+        mad_bridge_card_done(bridge_, local_now(), answered, nullptr);
         run();
     });
 }

@@ -6,6 +6,7 @@
  */
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <set>
 #include <string>
@@ -13,7 +14,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "mad_bridge/mad_bridge.h"
+#include "mad_bridge/inside.h"
 
 namespace mad::bridge::test::unit {
 
@@ -81,7 +82,8 @@ struct Bench {
     explicit Bench(std::uint64_t seed = 1, std::uint8_t capacity = 0) {
         mad_bridge_config config{own_id, seed, {}};
         config.abilities.capacity = capacity;
-        mad_bridge_start(&bridge, {now}, &config);
+        REQUIRE(mad_bridge_start(&bridge, sizeof bridge, {now}, &config) ==
+                &bridge);
     }
 
     /** Collects everything the bridge asks for now. */
@@ -493,6 +495,96 @@ TEST_CASE("A card is powered and reset and then identified") {
                 REQUIRE(bench.card_actions.size() == 2);
                 REQUIRE_FALSE(bench.card_actions[0].on);
                 REQUIRE(bench.card_actions[1].on);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{Memory for a bridge}
+ * @WHEN{A bridge is started in it}
+ * @THEN{It is there, if the memory is large enough and suitably aligned}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge only starts in memory that suits it") {
+    GIVEN("memory for a bridge") {
+        alignas(std::max_align_t) std::array<std::byte, 2 * sizeof(mad_bridge)>
+            memory{};
+        const mad_bridge_config config{own_id, 1, {}};
+        const std::size_t size = mad_bridge_size();
+        REQUIRE(size >= sizeof(mad_bridge));
+        REQUIRE(size <= memory.size());
+
+        WHEN("a bridge is started in it") {
+            mad_bridge *bridge =
+                mad_bridge_start(memory.data(), size, {0}, &config);
+
+            THEN("it is there") {
+                REQUIRE(static_cast<void *>(bridge) == memory.data());
+                REQUIRE(
+                    mad_bridge_id_is_none(mad_bridge_get_view(bridge).follows));
+            }
+        }
+
+        WHEN("there is not enough") {
+            THEN("no bridge is started") {
+                REQUIRE(mad_bridge_start(memory.data(), size - 1, {0},
+                                         &config) == nullptr);
+                REQUIRE(mad_bridge_start(nullptr, size, {0}, &config) ==
+                        nullptr);
+            }
+        }
+
+        WHEN("it is not aligned") {
+            THEN("no bridge is started") {
+                REQUIRE(mad_bridge_start(memory.data() + 1, size, {0},
+                                         &config) == nullptr);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A bridge that is alone, and one that hears another}
+ * @WHEN{They are asked what they see}
+ * @THEN{They say who coordinates, and what they have heard}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge says what it sees without showing what it is made of") {
+    GIVEN("a bridge that is alone") {
+        Bench bench;
+        REQUIRE_FALSE(mad_bridge_hears(&bench.bridge, other_id));
+        REQUIRE(mad_bridge_heard_from(&bench.bridge, other_id) == nullptr);
+
+        WHEN("it has run for long enough") {
+            bench.run_for(10 * second);
+
+            THEN("it coordinates by itself") {
+                const mad_bridge_view view = mad_bridge_get_view(&bench.bridge);
+                REQUIRE(view.is_coordinator);
+                REQUIRE(mad_bridge_id_compare(view.follows, own_id) == 0);
+                REQUIRE_FALSE(view.is_cut_off);
+            }
+        }
+    }
+
+    GIVEN("a bridge that hears another one") {
+        Bench bench;
+        bench.hear_other();
+        REQUIRE(mad_bridge_hears(&bench.bridge, other_id));
+        REQUIRE(mad_bridge_heard_from(&bench.bridge, other_id)->status ==
+                0x1234);
+
+        WHEN("the other falls silent") {
+            bench.run_for(3 * second);
+
+            THEN("it is missing, but what it said is still known") {
+                REQUIRE_FALSE(mad_bridge_hears(&bench.bridge, other_id));
+                REQUIRE(
+                    mad_bridge_heard_from(&bench.bridge, other_id)->status ==
+                    0x1234);
             }
         }
     }

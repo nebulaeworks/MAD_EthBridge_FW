@@ -1,8 +1,8 @@
-#include "bridge/host.h"
+#include "host.h"
 
 #include "audio/audio.h"
 #include "base/registers.h"
-#include "bridge/host_registers.h"
+#include "host_registers.h"
 #include "internal.h"
 #include "rules/defaults.h"
 

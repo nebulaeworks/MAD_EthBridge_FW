@@ -2,7 +2,7 @@
 
 #include "base/registers.h"
 #include "base/time_units.h"
-#include "bridge/host.h"
+#include "host.h"
 #include "internal.h"
 
 /** How long a route may take until it counts as refused. */
