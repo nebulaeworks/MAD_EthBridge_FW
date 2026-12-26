@@ -11,63 +11,16 @@
 #include <stdint.h>
 
 #include "base/types.h"
+#include "choice/choice.h"
 #include "peers/peers.h"
 #include "state/state.h"
+#include "sync/sync.h"
 #include "wire/wire.h"
 #include "writes/queue.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/** Bridges that can be sent a state at the same time. Any more have to ask
- * again. */
-constexpr size_t MAD_REPLIES_MAX = 16;
-
-/**
- * A GET_STATE request that this bridge has made.
- */
-typedef struct mad_state_request {
-    /** Whether it is still going on. */
-    bool active;
-
-    /** The bridge that was asked. */
-    mad_bridge_id target;
-
-    /** The REQUEST_ID of the last try. */
-    uint16_t id;
-
-    /** How many times it has been sent. */
-    uint8_t sent;
-
-    /** When to send it again, or give up. Each part of the reply that arrives
-     * puts this off. */
-    mad_instant due;
-} mad_state_request;
-
-/**
- * A GET_STATE request that this bridge is replying to.
- */
-typedef struct mad_state_reply {
-    /** Whether there are parts still to send. */
-    bool active;
-
-    /** Which request it replies to, and who made it. */
-    mad_state_envelope envelope;
-
-    /** The version being sent. */
-    mad_state_version version;
-
-    /** The next part to send. */
-    uint8_t part;
-
-    /** One bit for each card in the state, set if the reply holds its
-     * settings. That can't change between the parts. */
-    uint8_t with_settings[(MAD_CARDS_MAX + 7) / 8];
-
-    /** When to send it. */
-    mad_instant due;
-} mad_state_reply;
 
 /**
  * A bridge's work as coordinator. It only matters while the bridge follows
@@ -109,14 +62,6 @@ typedef struct mad_coordinator {
 
     /** When it became coordinator, or last took over a state. */
     mad_instant since;
-
-    /** Whether it still has to look for the newest state that any bridge
-     * holds. */
-    bool adopting;
-
-    /** The last state that lost to another, because only one of them was
-     * chosen, or none. It is not fetched again. */
-    mad_state_version turned_down;
 
     /** Whether its next change has to start a new generation. */
     bool new_generation;
@@ -185,34 +130,11 @@ typedef struct mad_coordination {
     /** When a bridge last appeared that was not there before. */
     mad_instant last_arrival;
 
-    /** When to ask the coordinator for a state that has been missed, or
-     * MAD_NEVER. */
-    mad_instant fetch_due;
+    /** What it has decided about the states that it has seen. */
+    mad_choice choice;
 
-    /** The state it has asked for. */
-    mad_state_request request;
-
-    /** The last state it was sent that is too large for it, or none if it has
-     * since held one that is not. */
-    mad_state_version unfit;
-
-    /** Whether a coordinator has replied to it since it started. It has to ask
-     * once for the settings of all cards, which STATE messages do not hold. */
-    bool has_asked;
-
-    /** How many BRIDGE messages it has sent since it began to follow its
-     * coordinator. It stops counting at the largest number. */
-    uint8_t introductions;
-
-    /** Whether its coordinator has replied since it listed the bridge's own
-     * card, so that any settings for that are now remembered. */
-    bool looked_up;
-
-    /** The ID of the card that was looked up. */
-    uint16_t looked_up_card;
-
-    /** The states it is sending to those who asked. */
-    mad_state_reply replies[MAD_REPLIES_MAX];
+    /** What it has asked for, and is sending to others. */
+    mad_sync sync;
 
     /** Its work as coordinator. */
     mad_coordinator coordinator;

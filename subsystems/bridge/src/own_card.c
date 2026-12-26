@@ -16,11 +16,10 @@ static bool has_looked_up(const mad_bridge *bridge) {
     const mad_coordination *coordination = &bridge->coordination;
     if (mad_bridge_is_coordinator(bridge)) {
         return mad_store_is_established(&bridge->store) &&
-               !coordination->coordinator.adopting &&
-               !coordination->request.active;
+               !mad_choice_is_adopting(&coordination->choice) &&
+               !mad_sync_is_asking(&coordination->sync);
     }
-    return coordination->looked_up &&
-           coordination->looked_up_card == bridge->card.identity.id;
+    return mad_sync_looked_up(&coordination->sync, bridge->card.identity.id);
 }
 
 /**

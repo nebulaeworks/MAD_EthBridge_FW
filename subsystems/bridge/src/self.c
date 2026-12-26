@@ -112,7 +112,7 @@ mad_memory_world mad_bridge_memory_world(const mad_bridge *bridge) {
     return (mad_memory_world){.own = bridge->config.id,
                               .card = &bridge->card,
                               .held = mad_store_held(&bridge->store),
-                              .kind = mad_choice_own_kind(bridge),
+                              .kind = mad_choice_own_kind(&bridge->store),
                               .is_coordinator =
                                   mad_bridge_is_coordinator(bridge)};
 }
@@ -125,4 +125,42 @@ const mad_card_settings *mad_bridge_find_settings(const mad_bridge *bridge,
                                                   uint16_t card_id) {
     const mad_memory_world world = mad_bridge_memory_world(bridge);
     return mad_memory_find(&bridge->memory, &world, id, card_id);
+}
+
+/**
+ *
+ */
+bool mad_bridge_introduces_itself(const mad_bridge *bridge) {
+    return mad_choice_introduces_itself(&bridge->coordination.choice,
+                                        &bridge->store, &bridge->peers,
+                                        bridge->coordination.follows);
+}
+
+/**
+ *
+ */
+mad_sync_context mad_bridge_sync_context(mad_bridge *bridge) {
+    return (mad_sync_context){
+        .sync = &bridge->coordination.sync,
+        .store = &bridge->store,
+        .peers = &bridge->peers,
+        .memory = &bridge->memory,
+        .choice = &bridge->coordination.choice,
+        .commands = &bridge->commands,
+        .random = &bridge->random,
+        .card = &bridge->card,
+        .own = bridge->config.id,
+        .capacity = bridge->config.abilities.capacity,
+        .follows = bridge->coordination.follows,
+        .follows_since = bridge->coordination.follows_since,
+        .is_coordinator = mad_bridge_is_coordinator(bridge),
+        .link_up = bridge->link_up};
+}
+
+/**
+ *
+ */
+void mad_bridge_cancel_sync(mad_bridge *bridge) {
+    const mad_sync_context sync = mad_bridge_sync_context(bridge);
+    mad_sync_cancel(&sync);
 }

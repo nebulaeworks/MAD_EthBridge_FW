@@ -9,3 +9,7 @@ new-subsystem | peers |  | What a bridge knows about the other bridges it hears 
 new-dependency | bridge | peers | The bridge keeps its list of peers in this subsystem's type, and tells it what it hears.
 new-subsystem | memory |  | Remembering the settings of cards, and what is to be given back to them, is a job of its own that the exchange of state and the card setup both need, so it has to sit below them.
 new-dependency | bridge | memory | The bridge keeps the memory in its own struct, and asks it when a card or a peer is heard.
+new-subsystem | choice |  | Deciding which state a bridge holds, and when another is worth fetching, is a job of its own that the exchange of state and the coordinator both need, so it has to sit below them.
+new-dependency | bridge | choice | The bridge keeps what it has decided in its own struct, and asks it when it follows or coordinates.
+new-subsystem | sync |  | Asking other bridges for the shared state, and sending it to those who ask, is a job of its own that sits between the choice of a state and the bridge.
+new-dependency | bridge | sync | The bridge keeps what it has asked for in its own struct, and hands every STATE and GET_STATE message to this subsystem.

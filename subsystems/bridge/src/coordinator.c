@@ -409,11 +409,10 @@ static void forget_newcomers(mad_bridge *bridge) {
  *
  */
 void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
-    const mad_state_version none = {};
-    mad_exchange_cancel(bridge);
+    const mad_sync_context sync = mad_bridge_sync_context(bridge);
+    mad_sync_begin_as_coordinator(&sync);
     mad_commands_cancel(&bridge->commands, MAD_USER_SETUP);
     bridge->coordination.follows = bridge->config.id;
-    bridge->coordination.unfit = none;
     mad_store_drop_draft(&bridge->store);
     mad_memory_begin_to_follow(&bridge->memory, &bridge->peers);
 
@@ -421,7 +420,7 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
     memset(coordinator, 0, sizeof *coordinator);
     forget_newcomers(bridge);
     coordinator->since = now;
-    coordinator->adopting = true;
+    mad_choice_begin_coordinating(&bridge->coordination.choice);
     coordinator->new_generation = true;
     coordinator->review_due = now;
     mad_coordinator_change_link(bridge, now);
@@ -432,7 +431,8 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
  */
 void mad_coordinator_stop(mad_bridge *bridge) {
     const mad_bridge_id none = {};
-    mad_exchange_cancel(bridge);
+    const mad_sync_context sync = mad_bridge_sync_context(bridge);
+    mad_sync_cancel(&sync);
     mad_commands_cancel(&bridge->commands, MAD_USER_SETUP);
     mad_store_drop_draft(&bridge->store);
     bridge->coordination.follows = none;
@@ -561,24 +561,42 @@ static bool begin_system(mad_bridge *bridge, mad_instant now,
 }
 
 /**
+ * Asks the peer whose state this coordinator has to fetch, if there is one.
+ *
+ * @param bridge The coordinator.
+ * @param now The current time.
+ * @return Whether it asked.
+ */
+static bool ask_for_better_state(mad_bridge *bridge, mad_instant now) {
+    const mad_peer *holder = mad_choice_find_state(
+        &bridge->coordination.choice, &bridge->store, &bridge->peers,
+        bridge->config.id, bridge->link_up);
+    if (holder == nullptr) {
+        return false;
+    }
+    const mad_sync_context sync = mad_bridge_sync_context(bridge);
+    mad_sync_ask(&sync, now, holder->id);
+    return true;
+}
+
+/**
  *
  */
 void mad_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     mad_coordination *coordination = &bridge->coordination;
     mad_coordinator *coordinator = &coordination->coordinator;
     mad_store *store = &bridge->store;
-    if (!mad_bridge_is_coordinator(bridge) || coordination->request.active ||
+    if (!mad_bridge_is_coordinator(bridge) ||
+        mad_sync_is_asking(&coordination->sync) ||
         !mad_instant_reached(coordinator->review_due, now)) {
         return;
     }
     coordinator->review_due = mad_instant_after(now, REVIEW_INTERVAL);
 
-    const mad_peer *holder = mad_choice_find_state(bridge);
-    if (holder != nullptr) {
-        mad_exchange_ask(bridge, now, holder->id);
+    if (ask_for_better_state(bridge, now)) {
         return;
     }
-    coordinator->adopting = false;
+    mad_choice_stop_adopting(&coordination->choice);
 
     const mad_state_version held = mad_store_held(store)->version;
     if (mad_state_version_is_none(held) || is_outranked(bridge, held)) {
@@ -668,7 +686,7 @@ mad_instant mad_coordinator_next_poll(const mad_bridge *bridge) {
     }
     const mad_coordinator *coordinator = &bridge->coordination.coordinator;
     next = coordinator->announce_due;
-    if (!bridge->coordination.request.active) {
+    if (!mad_sync_is_asking(&bridge->coordination.sync)) {
         next = mad_instant_earlier(next, coordinator->review_due);
     }
     if (coordinator->rounds > 0) {
