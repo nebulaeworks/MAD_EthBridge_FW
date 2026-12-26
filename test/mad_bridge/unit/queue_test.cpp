@@ -328,15 +328,17 @@ TEST_CASE("Enabling a card goes through the coordinator") {
                 system.answers[0] = true;
                 system.run_for(1 * second);
                 REQUIRE(system.peers[0].settings.enable == 0);
-                REQUIRE(system.bench.bridge->coordination.coordinator.queued ==
-                        0);
+                REQUIRE(
+                    system.bench.bridge->coordination.coordinator.queue.count ==
+                    0);
             }
 
             THEN("they are dropped if the card is taken out") {
                 system.peers[0].sender.has_card = false;
                 system.run_for(1 * second);
-                REQUIRE(system.bench.bridge->coordination.coordinator.queued ==
-                        0);
+                REQUIRE(
+                    system.bench.bridge->coordination.coordinator.queue.count ==
+                    0);
             }
         }
 

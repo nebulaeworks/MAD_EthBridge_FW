@@ -326,7 +326,7 @@ static void deliver(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
         delivery->is_active = true;
         delivery->event = delivery->waiting;
         delivery->waiting.flags = 0;
-        delivery->id = mad_bridge_next_request_id(bridge);
+        delivery->id = mad_commands_next_id(&bridge->commands);
         delivery->sent = 0;
         delivery->due = now;
     }
@@ -422,16 +422,16 @@ void mad_events_take_message(mad_bridge *bridge, mad_instant now,
     if (!mad_read_event(body, header->length, &event)) {
         return;
     }
-    mad_request_record *record =
-        mad_commands_take_request(bridge, now, source, header);
-    if (record == nullptr) {
+    uint8_t place;
+    if (!mad_commands_take_request(&bridge->commands, now, source, header,
+                                   &place)) {
         return;
     }
     if (bridge->events.is_active && event.flags != 0 &&
         !add_interrupt(&bridge->events, &event)) {
-        record->in_use = false;
+        mad_commands_forget(&bridge->commands, place);
         return;
     }
     const mad_command_reply reply = {.result = MAD_RESULT_SUCCESS};
-    mad_commands_reply(bridge, record, &reply);
+    mad_commands_reply(&bridge->commands, place, &reply);
 }

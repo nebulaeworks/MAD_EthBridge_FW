@@ -215,7 +215,8 @@ static bool set_card(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
         settle(bridge, entry, &message->settings, peer->is_newcomer);
     mad_command command = {.target = entry->handle};
     if (find_difference(&message->settings, &wanted, &command)) {
-        mad_commands_ask(bridge, now, MAD_USER_SETUP, peer->id, &command);
+        mad_commands_ask(&bridge->commands, now, MAD_USER_SETUP, peer->id,
+                         &command);
         return true;
     }
     mad_memory_given(bridge, peer->id);
@@ -256,8 +257,8 @@ void mad_setup_add_routes(mad_bridge *bridge, mad_state *state) {
 static void send_queued(mad_bridge *bridge, mad_instant now) {
     mad_coordinator *coordinator = &bridge->coordination.coordinator;
     uint8_t at = 0;
-    while (at < coordinator->queued) {
-        const mad_command *command = &coordinator->queue[at];
+    while (at < mad_queue_count(&coordinator->queue)) {
+        const mad_command *command = mad_queue_at(&coordinator->queue, at);
         const mad_state_card *entry =
             mad_state_find_handle(&bridge->store.current, command->target);
         const bool is_there = entry != nullptr && entry->present;
@@ -266,8 +267,8 @@ static void send_queued(mad_bridge *bridge, mad_instant now) {
             if (is_reachable(peer, entry, now)) {
                 coordinator->sends_queued = true;
                 coordinator->sent_at = at;
-                mad_commands_ask(bridge, now, MAD_USER_SETUP, peer->id,
-                                 command);
+                mad_commands_ask(&bridge->commands, now, MAD_USER_SETUP,
+                                 peer->id, command);
                 return;
             }
             ++at;
@@ -277,7 +278,7 @@ static void send_queued(mad_bridge *bridge, mad_instant now) {
             mad_card_write(&bridge->card, command->address, command->values,
                            command->count);
         }
-        mad_queue_remove(bridge, at);
+        mad_queue_remove(&coordinator->queue, at);
     }
 }
 
@@ -286,7 +287,7 @@ static void send_queued(mad_bridge *bridge, mad_instant now) {
  */
 void mad_setup_write_cards(mad_bridge *bridge, mad_instant now) {
     if (bridge->store.next_waiting ||
-        bridge->coordination.commands[MAD_USER_SETUP].active) {
+        mad_commands_is_active(&bridge->commands, MAD_USER_SETUP)) {
         return;
     }
     set_own_card(bridge);
@@ -303,7 +304,7 @@ void mad_setup_write_cards(mad_bridge *bridge, mad_instant now) {
  */
 void mad_setup_poll(mad_bridge *bridge, mad_instant now) {
     const mad_command_request *request =
-        mad_commands_take_ended(bridge, MAD_USER_SETUP);
+        mad_commands_take_ended(&bridge->commands, MAD_USER_SETUP);
     if (request == nullptr) {
         return;
     }
@@ -312,7 +313,7 @@ void mad_setup_poll(mad_bridge *bridge, mad_instant now) {
         // Without an answer, it stays in the queue and is sent again.
         coordinator->sends_queued = false;
         if (request->reply.result != MAD_RESULT_NO_ANSWER) {
-            mad_queue_remove(bridge, coordinator->sent_at);
+            mad_queue_remove(&coordinator->queue, coordinator->sent_at);
         }
     }
     mad_peer *peer = mad_peers_find(bridge, request->target);

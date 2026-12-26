@@ -16,8 +16,7 @@ static constexpr uint16_t KEPT_INTERRUPTS = MAD_INT_READY | MAD_INT_MAILBOX;
 static void finish(mad_bridge *bridge, mad_asker asker,
                    const mad_command_reply *reply) {
     if (asker.record != MAD_OWN_CONTROLLER) {
-        mad_commands_reply(bridge, &bridge->coordination.records[asker.record],
-                           reply);
+        mad_commands_reply(&bridge->commands, asker.record, reply);
         return;
     }
     bridge->requests.has_own_reply = true;
@@ -41,7 +40,7 @@ static void add_job(mad_bridge *bridge, mad_asker asker,
     const bool is_own = asker.record == MAD_OWN_CONTROLLER;
     if (requests->count >= (is_own ? MAD_JOBS_MAX : MAD_JOBS_MAX - 1)) {
         if (!is_own) {
-            bridge->coordination.records[asker.record].in_use = false;
+            mad_commands_forget(&bridge->commands, asker.record);
         }
         return;
     }

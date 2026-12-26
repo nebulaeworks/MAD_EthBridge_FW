@@ -15,6 +15,7 @@
 #include "bridge/bridge.h"
 #include "card/action.h"
 #include "card/card.h"
+#include "commands/commands.h"
 #include "controller.h"
 #include "coordination.h"
 #include "events.h"
@@ -78,6 +79,18 @@ typedef struct mad_peer {
 } mad_peer;
 
 /**
+ * What a bridge does to turn the system on.
+ */
+typedef struct mad_power {
+    /** Whether it has to turn the system on, if that is off. Until then, its
+     * card stays on. */
+    bool turns_on;
+
+    /** When it may next ask for that. */
+    mad_instant ask_due;
+} mad_power;
+
+/**
  * One bridge.
  */
 struct mad_bridge {
@@ -99,6 +112,9 @@ struct mad_bridge {
     /** What it remembers about coordinators. */
     mad_coordination coordination;
 
+    /** The commands it has sent and received. */
+    mad_commands commands;
+
     /** What it remembers about the settings of other cards. */
     mad_memory memory;
 
@@ -117,12 +133,8 @@ struct mad_bridge {
     /** What its audio has been told to do. */
     mad_audio_plan plan;
 
-    /** Whether it has to turn the system on, if that is off. Until then, its
-     * card stays on. */
-    bool turns_on;
-
-    /** When it may next ask for that. */
-    mad_instant ask_due;
+    /** What it does to turn the system on. */
+    mad_power power;
 
     /** Whether its network link is up. */
     bool link_up;

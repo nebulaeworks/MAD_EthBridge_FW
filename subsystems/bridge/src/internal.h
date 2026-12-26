@@ -39,6 +39,9 @@
 #pragma once
 
 #include "bridge_struct.h"
+#include "commands/commands.h"
+#include "writes/queue.h"
+#include "writes/writes.h"
 
 /**
  * Whether two bridge IDs are the same.
@@ -330,55 +333,6 @@ void mad_requests_begin(mad_bridge *bridge, mad_instant now);
 void mad_changes_end_defaults(mad_state *state);
 
 /** @}
- * @name writes.c
- * @{ */
-
-/**
- * What a command writes to a card.
- */
-typedef struct mad_write_use {
-    /** Whether no controller may write it. */
-    bool is_refused;
-
-    /** Whether only the coordinator may have it written. */
-    bool needs_coordinator;
-
-    /** Whether the card's setup can't write it all by itself, or not in one
-     * transfer. */
-    bool needs_transfer;
-} mad_write_use;
-
-/**
- * Whether there are registers at the addresses that a command is for.
- *
- * @param command The command.
- * @return Whether there are.
- */
-[[nodiscard]] bool mad_write_is_in_range(const mad_command *command);
-
-/**
- * Finds what a command writes to a register.
- *
- * @param command The command, which writes.
- * @param address The register.
- * @param value Where to put it. Left alone if the command does not write it.
- * @return Whether the command writes that register.
- */
-bool mad_write_find(const mad_command *command, uint8_t address,
-                    uint16_t *value);
-
-/**
- * Finds out what a command writes to a card.
- *
- * @param command The command. One that reads writes nothing, but is refused if
- * there are no such registers.
- * @param caps The CAPS of the card.
- * @return What it writes.
- */
-[[nodiscard]] mad_write_use mad_write_examine(const mad_command *command,
-                                              uint16_t caps);
-
-/** @}
  * @name self.c
  * @{ */
 
@@ -409,15 +363,6 @@ bool mad_write_find(const mad_command *command, uint8_t address,
  * @return When to send the message.
  */
 [[nodiscard]] mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now);
-
-/**
- * Picks a REQUEST_ID that has not been used lately.
- *
- * @param bridge The bridge.
- * @return The number, which is never 0. That stands for a message that nobody
- * has asked for.
- */
-[[nodiscard]] uint16_t mad_bridge_next_request_id(mad_bridge *bridge);
 
 /** @}
  * @name peers.c
@@ -618,114 +563,6 @@ typedef enum mad_state_kind : uint8_t {
  * @return Whether it is.
  */
 [[nodiscard]] bool mad_choice_takes_over(const mad_bridge *bridge);
-
-/** @}
- * @name commands.c
- * @{ */
-
-/**
- * Sends a command to another bridge, in place of any that the same user has
- * sent and that has not ended. Without a link, it fails at once.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param user Which part of the bridge sends it.
- * @param target The other bridge.
- * @param command The command.
- */
-void mad_commands_ask(mad_bridge *bridge, mad_instant now,
-                      mad_command_user user, mad_bridge_id target,
-                      const mad_command *command);
-
-/**
- * Finds out whether a user's command has ended since this was last called.
- *
- * @param bridge The bridge.
- * @param user Which part of the bridge has sent it.
- * @return The command and its reply, or nullptr if it has not.
- */
-[[nodiscard]] const mad_command_request *
-mad_commands_take_ended(mad_bridge *bridge, mad_command_user user);
-
-/**
- * Forgets the command that a user has sent.
- *
- * @param bridge The bridge.
- * @param user Which part of the bridge has sent it.
- */
-void mad_commands_cancel(mad_bridge *bridge, mad_command_user user);
-
-/**
- * Ends every command, and forgets any replies still to be sent, because the
- * link is down.
- *
- * @param bridge The bridge.
- */
-void mad_commands_lose_link(mad_bridge *bridge);
-
-/**
- * Notes that a COMMAND or EVENT request has arrived. If it is a repeated one,
- * the same reply is sent again.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param source Who sent it.
- * @param header Its control header.
- * @return Its record if it is new and has to be carried out, or nullptr.
- */
-[[nodiscard]] mad_request_record *
-mad_commands_take_request(mad_bridge *bridge, mad_instant now,
-                          mad_bridge_id source,
-                          const mad_control_header *header);
-
-/**
- * Replies to a request that has been carried out, or has failed.
- *
- * @param bridge The bridge.
- * @param record The request's record.
- * @param reply What to say.
- */
-void mad_commands_reply(const mad_bridge *bridge, mad_request_record *record,
-                        const mad_command_reply *reply);
-
-/**
- * Takes a reply to a COMMAND request.
- *
- * @param bridge The bridge.
- * @param source Who replies.
- * @param header Its control header.
- * @param body What follows the header.
- */
-void mad_commands_take_reply(mad_bridge *bridge, mad_bridge_id source,
-                             const mad_control_header *header,
-                             const uint8_t *body);
-
-/**
- * Notices commands that have had no reply.
- *
- * @param bridge The bridge.
- * @param now The current time.
- */
-void mad_commands_poll(mad_bridge *bridge, mad_instant now);
-
-/**
- * Finds the next command or reply to send.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param action Where to put it.
- * @return Whether there was one.
- */
-[[nodiscard]] bool mad_commands_send(mad_bridge *bridge, mad_instant now,
-                                     mad_action *action);
-
-/**
- * When the two functions above next have something to do.
- *
- * @param bridge The bridge.
- * @return That time, which may be in the past, or MAD_NEVER.
- */
-[[nodiscard]] mad_instant mad_commands_next_poll(const mad_bridge *bridge);
 
 /** @}
  * @name memory.c
@@ -1107,40 +944,6 @@ void mad_setup_match_memory(mad_bridge *bridge);
  */
 [[nodiscard]] bool mad_rate_review(mad_bridge *bridge, mad_instant now,
                                    mad_state *state, bool is_startup);
-
-/** @}
- * @name queue.c
- * @{ */
-
-/**
- * Adds a command to those that the coordinator has accepted.
- *
- * @param bridge The coordinator.
- * @param command The command.
- * @return Whether there was room for it.
- */
-[[nodiscard]] bool mad_queue_add(mad_bridge *bridge,
-                                 const mad_command *command);
-
-/**
- * Removes one of them.
- *
- * @param bridge The coordinator.
- * @param at Its place, from 0.
- */
-void mad_queue_remove(mad_bridge *bridge, uint8_t at);
-
-/**
- * Finds what they write to a register in the end.
- *
- * @param bridge The coordinator.
- * @param handle The card.
- * @param address The register.
- * @param value Where to put it. Left alone if none of them writes it.
- * @return Whether any of them does.
- */
-bool mad_queue_find(const mad_bridge *bridge, mad_handle handle,
-                    uint8_t address, uint16_t *value);
 
 /** @}
  * @name streams.c

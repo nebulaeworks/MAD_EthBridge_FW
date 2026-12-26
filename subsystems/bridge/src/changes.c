@@ -286,7 +286,8 @@ static bool changes_register(const mad_bridge *bridge,
         return false;
     }
     uint16_t before = 0;
-    if (!mad_queue_find(bridge, entry->handle, address, &before)) {
+    if (!mad_queue_find(&bridge->coordination.coordinator.queue, entry->handle,
+                        address, &before)) {
         const mad_card_settings *settings =
             mad_memory_find(bridge, entry->bridge, entry->card.id);
         if (settings == nullptr) {
@@ -321,7 +322,7 @@ mad_result mad_changes_write_card(mad_bridge *bridge, mad_instant now,
                                        !mad_card_is_compatible(entry))) {
         return MAD_RESULT_REFUSED;
     }
-    if (!mad_queue_add(bridge, command)) {
+    if (!mad_queue_add(&bridge->coordination.coordinator.queue, command)) {
         return MAD_RESULT_NO_ANSWER;
     }
     if (is_changed && held->defaults_apply) {

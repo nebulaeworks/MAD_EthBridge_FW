@@ -13,6 +13,7 @@
 #include "base/types.h"
 #include "state/state.h"
 #include "wire/wire.h"
+#include "writes/queue.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -67,86 +68,6 @@ typedef struct mad_state_reply {
     mad_instant due;
 } mad_state_reply;
 
-/** Requests that a bridge remembers having replied to. If there are more in a
- * second, it forgets the oldest ones sooner. By then, nobody repeats those. */
-constexpr size_t MAD_RECORDS_MAX = 32;
-
-/**
- * The parts of a bridge that send commands. Each has one at a time.
- */
-typedef enum mad_command_user : uint8_t {
-    /** The coordinator, to set up cards. */
-    MAD_USER_SETUP,
-
-    /** The bridge's own controller. */
-    MAD_USER_CONTROLLER,
-
-    /** The bridge itself, to turn the system on. */
-    MAD_USER_POWER,
-
-    /** How many there are. */
-    MAD_USER_COUNT
-} mad_command_user;
-
-/**
- * A COMMAND request that this bridge has made.
- */
-typedef struct mad_command_request {
-    /** Whether it is still going on. */
-    bool active;
-
-    /** Whether it has ended, and its user has not been told. */
-    bool ended;
-
-    /** The bridge that is to carry it out. */
-    mad_bridge_id target;
-
-    /** The command. */
-    mad_command command;
-
-    /** Its REQUEST_ID, which stays the same if it is repeated. */
-    uint16_t id;
-
-    /** How many times it has been sent. */
-    uint8_t sent;
-
-    /** When to send it again, or give up. */
-    mad_instant due;
-
-    /** What has come back, once it has ended. */
-    mad_command_reply reply;
-} mad_command_request;
-
-/**
- * A COMMAND or EVENT request that this bridge has replied to, or will. It must
- * not carry out the same one twice.
- */
-typedef struct mad_request_record {
-    /** Whether this entry has ever been used. */
-    bool in_use;
-
-    /** Whether it is an EVENT. */
-    bool is_event;
-
-    /** Who made it. */
-    mad_bridge_id source;
-
-    /** Its REQUEST_ID. */
-    uint16_t id;
-
-    /** When it was last received. */
-    mad_instant taken_at;
-
-    /** Whether it is still being carried out. */
-    bool is_pending;
-
-    /** Whether the reply is still to be sent. */
-    bool reply_due;
-
-    /** What the reply says. */
-    mad_command_reply reply;
-} mad_request_record;
-
 /**
  * What the coordinator has decided about a bridge and its card.
  */
@@ -165,9 +86,6 @@ typedef enum mad_place : uint8_t {
     MAD_PLACE_LEFT_OUT
 } mad_place;
 
-/** Commands to cards that a coordinator can have accepted and not sent yet. */
-constexpr size_t MAD_QUEUE_MAX = 16;
-
 /**
  * A bridge's work as coordinator. It only matters while the bridge follows
  * itself.
@@ -175,10 +93,7 @@ constexpr size_t MAD_QUEUE_MAX = 16;
 typedef struct mad_coordinator {
     /** The commands from controllers that write CONTROL or INPUT_ENABLE, in
      * the order in which it accepted them. */
-    mad_command queue[MAD_QUEUE_MAX];
-
-    /** How many there are. */
-    uint8_t queued;
+    mad_command_queue queue;
 
     /** Whether one of them is on its way, as the request of MAD_USER_SETUP. */
     bool sends_queued;
@@ -287,9 +202,6 @@ typedef struct mad_coordination {
     /** When a bridge last appeared that was not there before. */
     mad_instant last_arrival;
 
-    /** The REQUEST_ID to use next. */
-    uint16_t next_request_id;
-
     /** When to ask the coordinator for a state that has been missed, or
      * MAD_NEVER. */
     mad_instant fetch_due;
@@ -318,12 +230,6 @@ typedef struct mad_coordination {
 
     /** The states it is sending to those who asked. */
     mad_state_reply replies[MAD_REPLIES_MAX];
-
-    /** The commands it has sent, one for each mad_command_user. */
-    mad_command_request commands[MAD_USER_COUNT];
-
-    /** The commands and events it has received. */
-    mad_request_record records[MAD_RECORDS_MAX];
 
     /** Its work as coordinator. */
     mad_coordinator coordinator;

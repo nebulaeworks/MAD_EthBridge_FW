@@ -349,7 +349,7 @@ TEST_CASE("Connecting a bridge's power turns the system on") {
                 REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
                 REQUIRE(bench.bridge->store.current.on);
                 run_with_peer(bench, 5 * second);
-                REQUIRE_FALSE(bench.bridge->turns_on);
+                REQUIRE_FALSE(bench.bridge->power.turns_on);
             }
         }
     }

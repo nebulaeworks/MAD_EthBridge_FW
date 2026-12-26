@@ -32,7 +32,7 @@ static bool has_looked_up(const mad_bridge *bridge) {
 static bool is_off(const mad_bridge *bridge) {
     const mad_state *current = &bridge->store.current;
     return !mad_state_version_is_none(current->version) && !current->on &&
-           !bridge->turns_on;
+           !bridge->power.turns_on;
 }
 
 /**
