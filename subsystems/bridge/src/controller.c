@@ -197,7 +197,8 @@ static void use_host(mad_bridge *bridge, mad_instant now) {
     } else if (command->count == 0) {
         complete_with(bridge, now, MAD_RESULT_SUCCESS);
     } else {
-        pass_on(bridge, now, bridge->coordination.follows);
+        pass_on(bridge, now,
+                mad_follower_follows(&bridge->coordination.follower));
     }
 }
 
@@ -222,8 +223,9 @@ static void use_card(mad_bridge *bridge, mad_instant now) {
         complete_with(bridge, now, MAD_RESULT_NO_ANSWER);
     } else {
         pass_on(bridge, now,
-                use.needs_coordinator ? bridge->coordination.follows
-                                      : entry->bridge);
+                use.needs_coordinator
+                    ? mad_follower_follows(&bridge->coordination.follower)
+                    : entry->bridge);
     }
 }
 

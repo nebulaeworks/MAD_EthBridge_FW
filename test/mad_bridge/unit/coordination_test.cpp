@@ -285,8 +285,9 @@ TEST_CASE("A follower keeps a chosen state for a second") {
         bench.run_for(100 * ms);
         bench.hear_announcement(*untouched);
         bench.hear_bridge(old_id, peer_id, chosen->version, true);
-        REQUIRE(mad_bridge_id_compare(bench.bridge->coordination.follows,
-                                      peer_id) == 0);
+        REQUIRE(mad_bridge_id_compare(
+                    mad_follower_follows(&bench.bridge->coordination.follower),
+                    peer_id) == 0);
 
         WHEN("it is sent that state again and again") {
             for (int i = 0; i < 9; ++i) {

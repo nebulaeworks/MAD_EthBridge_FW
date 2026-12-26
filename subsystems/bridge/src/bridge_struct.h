@@ -123,6 +123,15 @@ extern "C" {
 [[nodiscard]] bool mad_bridge_is_too_small(const mad_bridge *bridge);
 
 /**
+ * Whether a bridge would be too small for the system that it has joined, if it
+ * followed no coordinator.
+ *
+ * @param bridge The bridge.
+ * @return Whether it would be.
+ */
+[[nodiscard]] bool mad_bridge_is_too_small_alone(const mad_bridge *bridge);
+
+/**
  * The HOST_STATUS register, as this bridge's own controller sees it.
  *
  * @param bridge The bridge.

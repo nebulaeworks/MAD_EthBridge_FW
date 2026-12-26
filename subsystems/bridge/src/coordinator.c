@@ -412,7 +412,7 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     mad_sync_begin_as_coordinator(&sync);
     mad_commands_cancel(&bridge->commands, MAD_USER_SETUP);
-    bridge->coordination.follows = bridge->config.id;
+    mad_follower_coordinate(&bridge->coordination.follower, bridge->config.id);
     mad_store_drop_draft(&bridge->store);
     mad_memory_begin_to_follow(&bridge->memory, &bridge->peers);
 
@@ -430,12 +430,11 @@ void mad_coordinator_begin(mad_bridge *bridge, mad_instant now) {
  *
  */
 void mad_coordinator_stop(mad_bridge *bridge) {
-    const mad_bridge_id none = {};
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     mad_sync_cancel(&sync);
     mad_commands_cancel(&bridge->commands, MAD_USER_SETUP);
     mad_store_drop_draft(&bridge->store);
-    bridge->coordination.follows = none;
+    mad_follower_stop(&bridge->coordination.follower);
     bridge->coordination.coordinator.rounds = 0;
     mad_queue_clear(&bridge->coordination.coordinator.queue);
     bridge->coordination.coordinator.sends_queued = false;

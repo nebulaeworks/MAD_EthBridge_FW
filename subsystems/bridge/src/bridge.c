@@ -76,7 +76,7 @@ static void hear(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
     }
     mad_clock_hear(&bridge->clock, now, peer->message.synchronised);
     if (mad_peer_counts(peer)) {
-        mad_follower_hear(bridge, now);
+        mad_following_hear(bridge, now);
     }
 }
 
@@ -116,7 +116,7 @@ static void take_bridge_message(mad_bridge *bridge, mad_instant now,
     if (!mad_sync_keeps_state(&sync, now)) {
         const mad_memory_world world = mad_bridge_memory_world(bridge);
         mad_memory_hear(&bridge->memory, &world, peer,
-                        bridge->coordination.follows);
+                        mad_follower_follows(&bridge->coordination.follower));
     }
 }
 
@@ -156,7 +156,7 @@ static void take_coordinator_message(mad_bridge *bridge, mad_instant now,
     peer->message.follows = source;
     note_generation(bridge, message.held);
     hear(bridge, now, peer);
-    mad_follower_take_announcement(bridge, now, peer);
+    mad_following_take_announcement(bridge, now, peer);
 }
 
 /**
@@ -311,7 +311,7 @@ mad_bridge *mad_bridge_start(void *memory, size_t size, mad_instant now,
     mad_commands_start(
         &bridge->commands,
         (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
-    mad_follower_start(bridge, now);
+    mad_following_start(bridge, now);
     mad_card_start(&bridge->card,
                    (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
     bridge->coordination.session =
@@ -456,7 +456,7 @@ static void count_introduction(mad_bridge *bridge, mad_instant now) {
 bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
     mad_peers_poll(&bridge->peers, now);
     mad_clock_poll(&bridge->clock, now);
-    mad_follower_poll(bridge, now);
+    mad_following_poll(bridge, now);
     poll_sync(bridge, now);
     mad_commands_poll(&bridge->commands, now);
     mad_setup_poll(bridge, now);
@@ -517,7 +517,7 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge) {
     next = mad_instant_earlier(next, bridge->reports.due);
     next = mad_instant_earlier(next, mad_peers_next_poll(&bridge->peers));
     next = mad_instant_earlier(next, mad_clock_next_poll(&bridge->clock));
-    next = mad_instant_earlier(next, mad_follower_next_poll(bridge));
+    next = mad_instant_earlier(next, mad_following_next_poll(bridge));
     next = mad_instant_earlier(next,
                                mad_sync_next_poll(&bridge->coordination.sync));
     next = mad_instant_earlier(next, mad_commands_next_poll(&bridge->commands));

@@ -59,7 +59,8 @@ void mad_own_card_give_orders(mad_bridge *bridge) {
         .rate = current->rate,
         .bridge_rates = bridge->config.abilities.rates,
         .may_start_clocks = bridge->clock.synchronised,
-        .audible = current->on && !bridge->coordination.yields &&
+        .audible = current->on &&
+                   !mad_follower_yields(&bridge->coordination.follower) &&
                    mad_own_entry(bridge, current) != nullptr &&
                    (current->host_status & MAD_HOST_RATE_CHANGING) == 0 &&
                    !mad_bridge_is_too_small(bridge),

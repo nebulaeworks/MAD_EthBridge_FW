@@ -12,6 +12,7 @@
 
 #include "base/types.h"
 #include "choice/choice.h"
+#include "follower/follower.h"
 #include "peers/peers.h"
 #include "state/state.h"
 #include "sync/sync.h"
@@ -95,30 +96,8 @@ typedef struct mad_coordinator {
  * What a bridge remembers about coordinators.
  */
 typedef struct mad_coordination {
-    /** The coordinator it follows, which can be itself, or none. */
-    mad_bridge_id follows;
-
-    /** When it began to follow that one, if it is another bridge. */
-    mad_instant follows_since;
-
-    /** When the first bridge's turn to take over begins. Until then, all of
-     * them listen for a coordinator. */
-    mad_instant turns_from;
-
-    /** The coordinator it lost, or none. */
-    mad_bridge_id lost;
-
-    /** When it lost that one. */
-    mad_instant lost_at;
-
-    /** Whether it has heard any bridge since then. */
-    bool heard_since_loss;
-
-    /** Whether it is cut off from the rest of the system. */
-    bool cut_off;
-
-    /** Whether bridges of another version run the system. */
-    bool yields;
+    /** Which coordinator it follows, and when it takes over. */
+    mad_follower follower;
 
     /** The highest generation number it has heard. */
     uint32_t highest_generation;
