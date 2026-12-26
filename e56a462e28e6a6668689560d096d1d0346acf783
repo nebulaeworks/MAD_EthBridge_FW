@@ -1,0 +1,56 @@
+subsystem=base lines=643 public-headers=2 uses= used-by=8 tools=cmakeitso-1
+api=base functions=18 tools=ctags-6.2.1
+size=base longest=9 complexity=3 tools=clang-tidy-23.1.7
+subsystem=wire lines=1228 public-headers=1 uses=base used-by=6 tools=cmakeitso-1
+api=wire functions=36 tools=ctags-6.2.1
+size=wire longest=24 complexity=5 tools=clang-tidy-23.1.7
+subsystem=audio lines=928 public-headers=2 uses=base,wire used-by=2 tools=cmakeitso-1
+api=audio functions=14 tools=ctags-6.2.1
+size=audio longest=49 complexity=15 tools=clang-tidy-23.1.7
+subsystem=card lines=1687 public-headers=1 uses=audio,base,wire used-by=2 tools=cmakeitso-1
+api=card functions=21 tools=ctags-6.2.1
+size=card longest=50 complexity=12 tools=clang-tidy-23.1.7
+subsystem=state lines=1035 public-headers=0 uses=base,wire used-by=2 tools=cmakeitso-1
+api=state functions=25 tools=ctags-6.2.1
+size=state longest=33 complexity=7 tools=clang-tidy-23.1.7
+subsystem=rules lines=752 public-headers=0 uses=base,state used-by=1 tools=cmakeitso-1
+api=rules functions=10 tools=ctags-6.2.1
+size=rules longest=31 complexity=14 tools=clang-tidy-23.1.7
+subsystem=writes lines=270 public-headers=0 uses=base,wire used-by=1 tools=cmakeitso-1
+api=writes functions=9 tools=ctags-6.2.1
+size=writes longest=26 complexity=10 tools=clang-tidy-23.1.7
+subsystem=commands lines=523 public-headers=0 uses=base,card,wire used-by=1 tools=cmakeitso-1
+api=commands functions=14 tools=ctags-6.2.1
+size=commands longest=21 complexity=10 tools=clang-tidy-23.1.7
+subsystem=bridge lines=6437 public-headers=2 uses=audio,base,card,commands,rules,state,wire,writes used-by=0 tools=cmakeitso-1
+api=bridge functions=15 tools=ctags-6.2.1
+size=bridge longest=52 complexity=14 tools=clang-tidy-23.1.7
+known rule=max-public-functions subject=base value=18
+known rule=max-public-functions subject=card value=21
+known rule=max-public-functions subject=state value=25
+known rule=max-public-functions subject=wire value=36
+known rule=max-routing-complexity subject=audio:take_frame value=12
+known rule=max-routing-complexity subject=audio:mad_audio_take_report value=15
+known rule=max-routing-complexity subject=bridge:mad_bridge_receive value=14
+known rule=max-function-lines subject=bridge:mad_bridge_poll value=52
+known rule=max-routing-complexity subject=bridge:mad_bridge_poll value=10
+known rule=max-routing-complexity subject=bridge:mad_capacity_assign_places value=11
+known rule=max-routing-complexity subject=bridge:take_step value=10
+known rule=max-routing-complexity subject=bridge:update_card value=14
+known rule=max-routing-complexity subject=bridge:update_cards value=12
+known rule=max-routing-complexity subject=bridge:mad_coordinator_poll value=13
+known rule=max-routing-complexity subject=bridge:compare value=13
+known rule=max-routing-complexity subject=bridge:mad_follower_poll value=13
+known rule=max-routing-complexity subject=bridge:mad_memory_take_reply value=14
+known rule=max-routing-complexity subject=bridge:examine_cards value=14
+known rule=max-routing-complexity subject=bridge:mad_rate_review value=11
+known rule=max-routing-complexity subject=card:mad_card_poll value=12
+known rule=max-routing-complexity subject=card:mad_card_done value=10
+known rule=max-routing-complexity subject=rules:add_route value=11
+known rule=max-class-fields subject=card:mad_card value=32
+known rule=max-class-fields subject=bridge:mad_bridge value=20
+known rule=max-class-fields subject=bridge:mad_coordinator value=22
+known rule=max-class-fields subject=bridge:mad_coordination value=20
+known rule=could-be-private subject=bridge value=mad_card_is_known
+known rule=could-be-private subject=bridge value=mad_changes_end_defaults
+known rule=could-be-private subject=bridge value=mad_changes_are_possible
