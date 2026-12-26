@@ -382,7 +382,8 @@ mad_result mad_changes_write_host(mad_bridge *bridge, mad_instant now,
     change_result result =
         has_new_time && !mad_routes_are_possible(state)
             ? CHANGE_REFUSED
-            : write_input(state, coordinator->capacity, command);
+            : write_input(state, mad_places_capacity(&coordinator->places),
+                          command);
     bool is_changed = has_new_time || result == CHANGE_MADE;
     if (result == CHANGE_REFUSED) {
         state->network_time_us = time_before;

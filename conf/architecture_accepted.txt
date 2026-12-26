@@ -15,3 +15,5 @@ new-subsystem | sync |  | Asking other bridges for the shared state, and sending
 new-dependency | bridge | sync | The bridge keeps what it has asked for in its own struct, and hands every STATE and GET_STATE message to this subsystem.
 new-subsystem | follower |  | Which coordinator a bridge follows, and when it takes over, is decided on its own, and the coordinator and the bridge both depend on the answer.
 new-dependency | bridge | follower | The bridge keeps what the follower remembers in its own struct, and does what the follower decides.
+new-subsystem | places |  | Deciding which bridges and cards have room in the system only needs the peers and the state, and the coordinator, the setup and the changes all depend on the answer.
+new-dependency | bridge | places | The coordinator keeps what it has decided about places in its own struct, and asks for them to be worked out.

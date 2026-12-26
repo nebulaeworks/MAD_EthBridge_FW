@@ -243,10 +243,10 @@ static bool show_full(mad_state *state, bool left_out) {
  */
 static bool update_cards(mad_bridge *bridge, mad_instant now,
                          mad_state *state) {
-    mad_capacity_assign_places(bridge, state);
     mad_coordinator *coordinator = &bridge->coordination.coordinator;
-    const mad_place own_place = coordinator->own_place;
     const mad_bridge_message own = mad_bridge_describe(bridge);
+    mad_places_assign(&coordinator->places, &bridge->peers, state, &own);
+    const mad_place own_place = mad_places_own(&coordinator->places);
     bool changed =
         update_card(state, &own, own_place, &coordinator->own_is_newcomer);
     bool left_out = own_place == MAD_PLACE_LEFT_OUT;
@@ -328,7 +328,8 @@ static bool startup_is_over(const mad_bridge *bridge, mad_instant now,
     const mad_coordination *coordination = &bridge->coordination;
     const mad_bridge_message own = mad_bridge_describe(bridge);
     bool synchronised = own.synchronised;
-    bool settled = coordination->coordinator.own_place == MAD_PLACE_LEFT_OUT ||
+    bool settled = mad_places_own(&coordination->coordinator.places) ==
+                       MAD_PLACE_LEFT_OUT ||
                    has_settled(state, &own);
     size_t others = 0;
     for (size_t i = 0; i < bridge->peers.count; ++i) {

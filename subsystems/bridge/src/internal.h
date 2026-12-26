@@ -371,24 +371,6 @@ void mad_changes_end_defaults(mad_state *state);
  * @name capacity.c
  * @{ */
 
-/**
- * Whether enough is known about a card to list it: what it is, or that it
- * has a fault.
- *
- * @param message What its bridge says.
- * @return Whether there is.
- */
-[[nodiscard]] bool mad_card_is_known(const mad_bridge_message *message);
-
-/**
- * Decides which bridges and cards are part of the system, so that it never
- * outgrows the smallest CAPACITY in it.
- *
- * @param bridge The coordinator, whose peers and own card are given places.
- * @param state The state that is about to be changed.
- */
-void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state);
-
 /** @}
  * @name memory.c
  * @{ */

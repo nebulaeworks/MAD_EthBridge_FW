@@ -240,7 +240,8 @@ void mad_setup_add_routes(mad_bridge *bridge, mad_state *state) {
         look_at_newcomer(mad_state_find_card(state, peer->id),
                          &peer->is_newcomer, &new_mixer);
     }
-    mad_defaults_add_routes(state, coordinator->capacity, new_mixer);
+    mad_defaults_add_routes(state, mad_places_capacity(&coordinator->places),
+                            new_mixer);
 }
 
 /**

@@ -14,6 +14,7 @@
 #include "choice/choice.h"
 #include "follower/follower.h"
 #include "peers/peers.h"
+#include "places/places.h"
 #include "state/state.h"
 #include "sync/sync.h"
 #include "wire/wire.h"
@@ -38,15 +39,13 @@ typedef struct mad_coordinator {
     /** The place of that one in the queue. */
     uint8_t sent_at;
 
-    /** Whether there is room for its own card. */
-    mad_place own_place;
+    /** Which bridges and cards have room, and how large the system may
+     * become. */
+    mad_places places;
 
     /** Whether its own card has been added to the state, and has not been
      * looked at since. */
     bool own_is_newcomer;
-
-    /** The smallest CAPACITY in the system. */
-    uint8_t capacity;
 
     /** Whether it has been asked to turn the system on. That waits until every
      * bridge has turned its card off. */
