@@ -1,6 +1,6 @@
 #include "base/registers.h"
 #include "base/time_units.h"
-#include "bridge/host.h"
+#include "host.h"
 #include "internal.h"
 
 /** How long a value is kept at most. By then, it has either taken effect, or

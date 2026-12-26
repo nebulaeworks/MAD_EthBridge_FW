@@ -16,7 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "mad_bridge/mad_bridge.h"
+#include "mad_bridge/inside.h"
 #include "mad_sim/mad_sim.h"
 
 #include "system.h"
@@ -82,8 +82,7 @@ struct Stage : System {
             mad_state_find_handle(&nodes[0]->state(), handle);
         REQUIRE(card != nullptr);
         const auto found = std::ranges::find_if(nodes, [&](const Node *node) {
-            return mad_bridge_id_compare(node->bridge().config.id,
-                                         card->bridge) == 0;
+            return mad_bridge_id_compare(node->id(), card->bridge) == 0;
         });
         REQUIRE(found != nodes.end());
         return static_cast<std::size_t>(found - nodes.begin());

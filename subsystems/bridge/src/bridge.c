@@ -1,5 +1,6 @@
 #include "bridge/bridge.h"
 
+#include <stdint.h>
 #include <string.h>
 
 #include "base/registers.h"
@@ -248,8 +249,20 @@ static void take_state_message(mad_bridge *bridge, mad_instant now,
 /**
  *
  */
-void mad_bridge_start(mad_bridge *bridge, mad_instant now,
-                      const mad_bridge_config *config) {
+size_t mad_bridge_size(void) { return sizeof(mad_bridge); }
+
+/**
+ * @internal
+ * Anything else that is in the memory is lost. Memory that is too small, or
+ * not aligned, is refused, because nothing else can tell the caller.
+ */
+mad_bridge *mad_bridge_start(void *memory, size_t size, mad_instant now,
+                             const mad_bridge_config *config) {
+    if (memory == nullptr || size < sizeof(mad_bridge) ||
+        (uintptr_t)memory % alignof(max_align_t) != 0) {
+        return nullptr;
+    }
+    mad_bridge *bridge = memory;
     memset(bridge, 0, sizeof *bridge);
     bridge->config = *config;
     uint8_t *capacity = &bridge->config.abilities.capacity;
@@ -269,6 +282,7 @@ void mad_bridge_start(mad_bridge *bridge, mad_instant now,
     bridge->coordination.session =
         (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX);
     mad_reports_start(bridge, now);
+    return bridge;
 }
 
 /**

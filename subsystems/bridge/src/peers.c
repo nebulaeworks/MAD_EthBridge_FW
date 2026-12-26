@@ -214,6 +214,23 @@ bool mad_peer_is_elsewhere(const mad_bridge *bridge, const mad_peer *peer) {
 /**
  *
  */
+bool mad_bridge_hears(const mad_bridge *bridge, mad_bridge_id id) {
+    const mad_peer *peer = mad_bridge_find_peer(bridge, id);
+    return peer != nullptr && peer->present;
+}
+
+/**
+ *
+ */
+const mad_bridge_message *mad_bridge_heard_from(const mad_bridge *bridge,
+                                                mad_bridge_id id) {
+    const mad_peer *peer = mad_bridge_find_peer(bridge, id);
+    return peer != nullptr ? &peer->message : nullptr;
+}
+
+/**
+ *
+ */
 const mad_peer *mad_bridge_find_peer(const mad_bridge *bridge,
                                      mad_bridge_id id) {
     for (size_t i = 0; i < bridge->peer_count; ++i) {

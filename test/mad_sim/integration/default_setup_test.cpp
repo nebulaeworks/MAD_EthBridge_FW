@@ -15,6 +15,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "bridge_struct.h"
 #include "mad_sim/mad_sim.h"
 
 #include "system.h"
@@ -68,8 +69,8 @@ std::string routes_in(const System &system, const Node &node) {
     const mad_state &state = node.state();
     const auto number = [&](mad_handle handle) {
         for (std::size_t i = 0; i < system.nodes.size(); ++i) {
-            const mad_state_card *card = mad_state_find_card(
-                &state, system.nodes[i]->bridge().config.id);
+            const mad_state_card *card =
+                mad_state_find_card(&state, system.nodes[i]->id());
             if (card != nullptr && card->handle.value == handle.value) {
                 return std::to_string(i);
             }

@@ -16,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "bridge_struct.h"
 #include "mad_sim/mad_sim.h"
 #include "rules/routes.h"
 
@@ -58,7 +59,7 @@ class ScriptedCoordinator {
         for (std::size_t i = 0; i < system.nodes.size(); ++i) {
             const mad_bridge &bridge = system.nodes[i]->bridge();
             mad_state_card &card = state_.cards[state_.card_count++];
-            card.bridge = bridge.config.id;
+            card.bridge = system.nodes[i]->id();
             card.handle.value = handle(i);
             card.card = bridge.card.identity;
             card.abilities = bridge.config.abilities;
@@ -134,7 +135,7 @@ class ScriptedCoordinator {
             }
         }
         return std::ranges::all_of(system_.nodes, [&](const Node *other) {
-            const mad_bridge_id id = other->bridge().config.id;
+            const mad_bridge_id id = other->id();
             const mad_state_card *now = mad_state_find_card(&state, id);
             const mad_state_card *then = mad_state_find_card(&state_, id);
             return now != nullptr && now->handle.value == then->handle.value;
@@ -163,7 +164,7 @@ class ScriptedCoordinator {
  * @return The card's entry, or nullptr if there is none.
  */
 const mad_state_card *listed(const Node &node, const Node &about) {
-    return mad_state_find_card(&node.state(), about.bridge().config.id);
+    return mad_state_find_card(&node.state(), about.id());
 }
 
 /**
@@ -830,7 +831,7 @@ TEST_CASE("A setup does not silence another system") {
                 REQUIRE_FALSE(after.is_chosen);
                 for (const Node *node : large_nodes) {
                     REQUIRE(node->card()->is_heard());
-                    const mad_bridge_id id = node->bridge().config.id;
+                    const mad_bridge_id id = node->id();
                     REQUIRE(
                         mad_state_card_equal(mad_state_find_card(&before, id),
                                              mad_state_find_card(&after, id)));
@@ -941,7 +942,7 @@ TEST_CASE("A bridge that does not fit disturbs nothing") {
                 REQUIRE(after.card_count == 18);
                 REQUIRE(after.host_status == before.host_status);
                 for (const Node *other : others) {
-                    const mad_bridge_id id = other->bridge().config.id;
+                    const mad_bridge_id id = other->id();
                     REQUIRE(
                         mad_state_card_equal(mad_state_find_card(&before, id),
                                              mad_state_find_card(&after, id)));

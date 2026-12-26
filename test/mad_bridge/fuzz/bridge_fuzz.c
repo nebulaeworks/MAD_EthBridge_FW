@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mad_bridge/mad_bridge.h"
+#include "mad_bridge/inside.h"
 
 #if defined(__has_feature)
 #if __has_feature(memory_sanitizer)
@@ -1314,7 +1314,10 @@ static void start_bridge(fuzz_network *network, size_t at, bool is_power_on) {
                       .hot_plug = true,
                       .capacity = MAD_CAPACITY},
         .is_power_on = is_power_on};
-    mad_bridge_start(network->bridges[at], network->now, &config);
+    if (mad_bridge_start(network->bridges[at], sizeof *network->bridges[at],
+                         network->now, &config) == nullptr) {
+        abort();
+    }
 
     audio_side *side = network->audio[at];
     side->slots = malloc(INPUTS * SLOTS * sizeof *side->slots);

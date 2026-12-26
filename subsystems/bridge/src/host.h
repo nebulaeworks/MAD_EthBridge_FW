@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "bridge/bridge.h"
+#include "controller.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -1,5 +1,5 @@
 #include "base/time_units.h"
-#include "bridge/host_registers.h"
+#include "host_registers.h"
 #include "internal.h"
 
 /** How long to wait before asking the coordinator again to turn the system

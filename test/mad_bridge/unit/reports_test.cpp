@@ -12,7 +12,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "mad_bridge/mad_bridge.h"
+#include "mad_bridge/inside.h"
 
 #include "bench.h"
 #include "panel.h"
@@ -296,7 +296,8 @@ TEST_CASE("A bridge reports once a second") {
         const auto first_report = [](std::uint32_t seed) {
             const auto bridge = std::make_unique<mad_bridge>();
             const mad_bridge_config config{own_id, seed, {}};
-            mad_bridge_start(bridge.get(), {0}, &config);
+            REQUIRE(mad_bridge_start(bridge.get(), sizeof *bridge, {0},
+                                     &config) == bridge.get());
             return bridge->reports.due.ns;
         };
 

@@ -38,7 +38,7 @@
 
 #pragma once
 
-#include "bridge/bridge.h"
+#include "bridge_struct.h"
 
 /**
  * Whether two bridge IDs are the same.

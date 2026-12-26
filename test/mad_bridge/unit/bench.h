@@ -16,7 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "mad_bridge/mad_bridge.h"
+#include "mad_bridge/inside.h"
 
 namespace mad::bridge::test::unit {
 
@@ -145,7 +145,8 @@ struct Bench {
         mad_bridge_config config{own_id, 1, {}};
         config.abilities.capacity = capacity;
         config.is_power_on = is_power_on;
-        mad_bridge_start(bridge.get(), {now}, &config);
+        REQUIRE(mad_bridge_start(bridge.get(), sizeof *bridge, {now},
+                                 &config) == bridge.get());
         mad_bridge_set_link(bridge.get(), {now}, true);
     }
 

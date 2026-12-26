@@ -14,6 +14,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "bridge_struct.h"
 #include "mad_sim/mad_sim.h"
 
 #include "system.h"

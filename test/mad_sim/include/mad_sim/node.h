@@ -10,8 +10,10 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "bridge/bridge.h"
+#include "state/state.h"
 
 #include "mad_sim/audio_port.h"
 #include "mad_sim/card.h"
@@ -126,11 +128,18 @@ class Node {
     void break_audio(bool is_broken) { is_audio_broken_ = is_broken; }
 
     /**
+     * The bridge's MAC address.
+     *
+     * @return The address.
+     */
+    [[nodiscard]] mad_bridge_id id() const { return config_.id; }
+
+    /**
      * The bridge logic, to look at but not to change.
      *
      * @return The bridge.
      */
-    [[nodiscard]] const mad_bridge &bridge() const { return bridge_; }
+    [[nodiscard]] const mad_bridge &bridge() const { return *bridge_; }
 
     /**
      * The bridge's clock.
@@ -144,9 +153,7 @@ class Node {
      *
      * @return The state. Its version is all zeros if there is none.
      */
-    [[nodiscard]] const mad_state &state() const {
-        return bridge_.store.current;
-    }
+    [[nodiscard]] const mad_state &state() const;
 
     /**
      * The card.
@@ -280,8 +287,11 @@ class Node {
      * had been running then. */
     std::uint64_t local_offset_{};
 
-    /** The bridge logic. */
-    mad_bridge bridge_{};
+    /** The memory of the bridge logic. */
+    std::vector<std::max_align_t> memory_;
+
+    /** The bridge logic, once it has started. */
+    mad_bridge *bridge_{};
 
     /** The card, if there is one. */
     std::unique_ptr<Card> card_;

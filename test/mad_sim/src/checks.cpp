@@ -36,15 +36,15 @@ std::vector<std::uint8_t> contents(const mad_state &state) {
  */
 Node *agreed_coordinator(std::span<Node *const> nodes) {
     const auto coordinator = std::ranges::find_if(nodes, [](const Node *node) {
-        return mad_bridge_is_coordinator(&node->bridge());
+        return mad_bridge_get_view(&node->bridge()).is_coordinator;
     });
     if (coordinator == nodes.end()) {
         return nullptr;
     }
-    const mad_bridge_id id = (*coordinator)->bridge().config.id;
+    const mad_bridge_id id = (*coordinator)->id();
     const bool agreed = std::ranges::all_of(nodes, [&](const Node *node) {
-        return mad_bridge_id_compare(node->bridge().coordination.follows, id) ==
-               0;
+        return mad_bridge_id_compare(
+                   mad_bridge_get_view(&node->bridge()).follows, id) == 0;
     });
     return agreed ? *coordinator : nullptr;
 }
@@ -63,7 +63,8 @@ bool is_one_system(std::span<Node *const> nodes) {
         nodes, [](const Node *node) { return node->clock().is_master(); });
     return masters == 1 && std::ranges::all_of(nodes, [&](const Node *node) {
                const mad_bridge &bridge = node->bridge();
-               return bridge.clock.synchronised && !bridge.store.next_waiting &&
+               const mad_bridge_view view = mad_bridge_get_view(&bridge);
+               return view.is_synchronised && !view.is_state_changing &&
                       node->clock().now().ns == coordinator->clock().now().ns &&
                       contents(node->state()) == expected;
            });
