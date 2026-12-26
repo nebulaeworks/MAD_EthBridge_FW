@@ -102,30 +102,6 @@ typedef struct mad_events {
     mad_card_event interrupts[MAD_INTERRUPTS_MAX];
 } mad_events;
 
-/**
- * The interrupts of a bridge's own card, on their way to one other controller.
- */
-typedef struct mad_event_delivery {
-    /** What to send next. Its flags are 0 if there is nothing. */
-    mad_card_event waiting;
-
-    /** Whether an EVENT message has been sent, or is about to be, that has not
-     * been replied to. */
-    bool is_active;
-
-    /** What that one says. */
-    mad_card_event event;
-
-    /** Its REQUEST_ID, which stays the same if it is repeated. */
-    uint16_t id;
-
-    /** How many times it has been sent. */
-    uint8_t sent;
-
-    /** When to send it again, or give up. */
-    mad_instant due;
-} mad_event_delivery;
-
 #ifdef __cplusplus
 }
 #endif

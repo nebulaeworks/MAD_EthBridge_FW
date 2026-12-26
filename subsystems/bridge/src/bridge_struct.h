@@ -20,63 +20,11 @@
 #include "coordination.h"
 #include "events.h"
 #include "memory.h"
+#include "peers/peers.h"
 #include "reports.h"
 #include "requests.h"
 #include "state/store.h"
 #include "wire/wire.h"
-
-/** Other bridges that one bridge can keep track of. Any more are ignored
- * until one of them has gone. With the bridge itself, that is one more than
- * it can work with, so that it can tell when there are too many. */
-constexpr size_t MAD_PEERS_MAX = MAD_BRIDGES_PER_STEP * MAD_CAPACITY;
-
-/**
- * What a bridge knows about another one.
- */
-typedef struct mad_peer {
-    /** The other bridge. */
-    mad_bridge_id id;
-
-    /** Whether it has been heard recently enough to count as there. */
-    bool present;
-
-    /** When it was last heard. */
-    mad_instant last_heard;
-
-    /** The protocol version it speaks. */
-    uint8_t version;
-
-    /** Whether it has sent a BRIDGE message that could be read in full. */
-    bool described;
-
-    /** Its last BRIDGE message. If it speaks another version, only the
-     * sender is known. */
-    mad_bridge_message message;
-
-    /** When it last announced itself as coordinator, or MAD_NEVER. */
-    mad_instant announced_at;
-
-    /** Its last announcement as coordinator. */
-    mad_coordinator_message announcement;
-
-    /** What this bridge has decided about it, if it is the coordinator. */
-    mad_place place;
-
-    /** Whether this bridge, as coordinator, has added its card to the state
-     * and has not looked at it since. */
-    bool is_newcomer;
-
-    /** Whether this bridge, as coordinator, has worked out which settings to
-     * give back to its card, since it came from a state of a lesser kind. What
-     * it says after that is not from before. */
-    bool is_compared;
-
-    /** When this bridge, as coordinator, may next write to its card. */
-    mad_instant write_from;
-
-    /** What its controller is being told about this bridge's card. */
-    mad_event_delivery delivery;
-} mad_peer;
 
 /**
  * What a bridge does to turn the system on.
@@ -148,12 +96,9 @@ struct mad_bridge {
     /** Its last BRIDGE frame, without what may change quietly. */
     uint8_t announced[MAD_BRIDGE_FRAME_SIZE];
 
-    /** Entries in use in peers. */
-    size_t peer_count;
-
     /** The bridges it has heard since it started. Once the list is full, new
      * ones take the places of those that have gone, or that matter less. */
-    mad_peer peers[MAD_PEERS_MAX];
+    mad_peers peers;
 };
 
 #ifdef __cplusplus
@@ -167,16 +112,6 @@ extern "C" {
  * @return Whether it is.
  */
 [[nodiscard]] bool mad_bridge_is_coordinator(const mad_bridge *bridge);
-
-/**
- * Looks up another bridge.
- *
- * @param bridge The bridge that did the listening.
- * @param id The bridge to look for.
- * @return What is known about it, or nullptr if it has never been heard.
- */
-[[nodiscard]] const mad_peer *mad_bridge_find_peer(const mad_bridge *bridge,
-                                                   mad_bridge_id id);
 
 /**
  * Whether a bridge is too small for the system that it has joined. Its card

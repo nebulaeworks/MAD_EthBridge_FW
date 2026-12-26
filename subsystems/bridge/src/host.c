@@ -128,8 +128,8 @@ static bool is_aligned(const mad_state *state) {
 static uint16_t transport_flags(const mad_bridge *bridge) {
     bool hot_plug = bridge->config.abilities.hot_plug;
     bool aux_power = bridge->config.abilities.aux_power;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_counts(peer) && peer->described) {
             hot_plug &= peer->message.abilities.hot_plug;
             aux_power &= peer->message.abilities.aux_power;

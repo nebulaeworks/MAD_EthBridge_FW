@@ -66,8 +66,8 @@ static bool stays(const mad_coordinator_message *a,
 static const mad_peer *best_coordinator(const mad_bridge *bridge,
                                         mad_instant now) {
     const mad_peer *best = nullptr;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         // One that has stopped says in its BRIDGE messages who it follows.
         if (is_announcing(peer, now) &&
             mad_same_bridge(peer->message.follows, peer->id) &&
@@ -145,8 +145,8 @@ static mad_instant own_turn(const mad_bridge *bridge) {
         return never;
     }
     uint64_t earlier_turns = 0;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_counts(peer) &&
             !mad_same_bridge(peer->id, coordination->lost) &&
             !mad_peer_is_too_small(bridge, peer) &&
@@ -249,7 +249,7 @@ void mad_follower_poll(mad_bridge *bridge, mad_instant now) {
     const mad_peer *best = best_coordinator(bridge, now);
     if (!mad_bridge_id_is_none(coordination->follows)) {
         const mad_peer *followed =
-            mad_bridge_find_peer(bridge, coordination->follows);
+            mad_peers_get(&bridge->peers, coordination->follows);
         const bool audible =
             followed != nullptr && is_announcing(followed, now);
         const bool stopped =
@@ -287,7 +287,7 @@ mad_instant mad_follower_next_poll(const mad_bridge *bridge) {
     }
     if (!mad_bridge_id_is_none(coordination->follows)) {
         const mad_peer *followed =
-            mad_bridge_find_peer(bridge, coordination->follows);
+            mad_peers_get(&bridge->peers, coordination->follows);
         return followed != nullptr ? announcement_ends(followed) : never;
     }
     if (is_alone_after_loss(coordination)) {

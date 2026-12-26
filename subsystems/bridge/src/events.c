@@ -299,9 +299,9 @@ static void pass_on_interrupts(mad_bridge *bridge) {
     if (bridge->events.is_active) {
         (void)add_interrupt(&bridge->events, &event);
     }
-    for (size_t i = 0; bridge->link_up && i < bridge->peer_count; ++i) {
-        mad_card_event *waiting = &bridge->peers[i].delivery.waiting;
-        if (has_controller(&bridge->peers[i])) {
+    for (size_t i = 0; bridge->link_up && i < bridge->peers.count; ++i) {
+        mad_card_event *waiting = &bridge->peers.list[i].delivery.waiting;
+        if (has_controller(&bridge->peers.list[i])) {
             const bool is_same = waiting->card.value == event.card.value;
             waiting->flags = (uint16_t)(flags | (is_same ? waiting->flags : 0));
             waiting->card = event.card;
@@ -349,8 +349,8 @@ void mad_events_poll(mad_bridge *bridge, mad_instant now) {
         }
     }
     pass_on_interrupts(bridge);
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        deliver(bridge, now, &bridge->peers[i]);
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        deliver(bridge, now, &bridge->peers.list[i]);
     }
     if (events->is_active) {
         hand_over(bridge, now);
@@ -361,8 +361,8 @@ void mad_events_poll(mad_bridge *bridge, mad_instant now) {
  *
  */
 bool mad_events_send(mad_bridge *bridge, mad_instant now, mad_action *action) {
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         mad_event_delivery *delivery = &peer->delivery;
         if (delivery->is_active && mad_instant_reached(delivery->due, now)) {
             ++delivery->sent;
@@ -382,8 +382,8 @@ bool mad_events_send(mad_bridge *bridge, mad_instant now, mad_action *action) {
  */
 mad_instant mad_events_next_poll(const mad_bridge *bridge) {
     mad_instant next = {MAD_NEVER};
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_event_delivery *delivery = &bridge->peers[i].delivery;
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_event_delivery *delivery = &bridge->peers.list[i].delivery;
         if (delivery->is_active) {
             next = mad_instant_earlier(next, delivery->due);
         }
@@ -396,8 +396,8 @@ mad_instant mad_events_next_poll(const mad_bridge *bridge) {
  */
 void mad_events_lose_link(mad_bridge *bridge) {
     const mad_event_delivery none = {};
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        bridge->peers[i].delivery = none;
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        bridge->peers.list[i].delivery = none;
     }
 }
 
@@ -411,7 +411,7 @@ void mad_events_take_message(mad_bridge *bridge, mad_instant now,
                              const mad_control_header *header,
                              const uint8_t *body) {
     if (header->type == MAD_FRAME_REPLY) {
-        mad_peer *peer = mad_peers_find(bridge, source);
+        mad_peer *peer = mad_peers_find(&bridge->peers, source);
         if (peer != nullptr && peer->delivery.sent > 0 &&
             header->request_id == peer->delivery.id) {
             peer->delivery.is_active = false;

@@ -71,7 +71,10 @@ static void note_generation(mad_bridge *bridge, mad_state_version version) {
  * @param peer The peer.
  */
 static void hear(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
-    mad_peers_hear(bridge, now, peer);
+    if (mad_peer_hear(peer, now)) {
+        bridge->coordination.last_arrival = now;
+    }
+    mad_clock_hear(&bridge->clock, now, peer->message.synchronised);
     if (mad_peer_counts(peer)) {
         mad_follower_hear(bridge, now);
     }
@@ -99,7 +102,8 @@ static void take_bridge_message(mad_bridge *bridge, mad_instant now,
         return;
     }
     mad_peer *peer = mad_peers_find_or_add(
-        bridge, &message.sender, mad_same_bridge(message.follows, source));
+        &bridge->peers, mad_store_held(&bridge->store), &message.sender,
+        mad_same_bridge(message.follows, source));
     if (peer == nullptr) {
         return;
     }
@@ -136,7 +140,8 @@ static void take_coordinator_message(mad_bridge *bridge, mad_instant now,
         !mad_same_bridge(message.sender.id, source)) {
         return;
     }
-    mad_peer *peer = mad_peers_find_or_add(bridge, &message.sender, true);
+    mad_peer *peer = mad_peers_find_or_add(
+        &bridge->peers, mad_store_held(&bridge->store), &message.sender, true);
     if (peer == nullptr) {
         return;
     }
@@ -306,7 +311,7 @@ void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up) {
         mad_clock_lose_link(&bridge->clock);
         mad_exchange_lose_link(bridge);
         mad_events_lose_link(bridge);
-        mad_peers_lose_link(bridge);
+        mad_peers_lose_link(&bridge->peers);
     }
     mad_coordinator_change_link(bridge, now);
 }
@@ -365,7 +370,7 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
     }
 
     // Any frame shows that a known bridge is there, whatever it holds.
-    mad_peer *peer = mad_peers_find(bridge, frame.source);
+    mad_peer *peer = mad_peers_find(&bridge->peers, frame.source);
     if (peer != nullptr) {
         hear(bridge, now, peer);
     }
@@ -421,7 +426,7 @@ static void count_introduction(mad_bridge *bridge, mad_instant now) {
  *
  */
 bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
-    mad_peers_poll(bridge, now);
+    mad_peers_poll(&bridge->peers, now);
     mad_clock_poll(&bridge->clock, now);
     mad_follower_poll(bridge, now);
     pass_on(bridge, now, mad_exchange_poll(bridge, now));
@@ -482,7 +487,7 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge) {
     next = mad_instant_earlier(next, bridge->regular_due);
     next = mad_instant_earlier(next, bridge->change_due);
     next = mad_instant_earlier(next, bridge->reports.due);
-    next = mad_instant_earlier(next, mad_peers_next_poll(bridge));
+    next = mad_instant_earlier(next, mad_peers_next_poll(&bridge->peers));
     next = mad_instant_earlier(next, mad_clock_next_poll(&bridge->clock));
     next = mad_instant_earlier(next, mad_follower_next_poll(bridge));
     next = mad_instant_earlier(next, mad_exchange_next_poll(bridge));

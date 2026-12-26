@@ -127,8 +127,8 @@ void mad_memory_begin_to_follow(mad_bridge *bridge) {
         bridge->memory.cards[i].reported = false;
         bridge->memory.cards[i].give_back = false;
     }
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        bridge->peers[i].is_compared = false;
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        bridge->peers.list[i].is_compared = false;
     }
 }
 
@@ -197,7 +197,7 @@ static bool is_owed(const mad_bridge *bridge, const mad_state_card *card,
         return is_better && mad_card_knows_settings(&bridge->card) &&
                bridge->card.identity.id == card->card.id;
     }
-    const mad_peer *peer = mad_bridge_find_peer(bridge, card->bridge);
+    const mad_peer *peer = mad_peers_get(&bridge->peers, card->bridge);
     if (peer == nullptr || !mad_choice_is_behind(bridge, peer)) {
         return false;
     }
@@ -214,8 +214,8 @@ static bool is_owed(const mad_bridge *bridge, const mad_state_card *card,
 void mad_memory_take_reply(mad_bridge *bridge, bool is_better) {
     const mad_assembly *reply = &bridge->store.assembly;
     // A coordinator gives back what the reply says, and nothing else.
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         peer->is_compared = mad_choice_is_behind(bridge, peer);
     }
     mad_handle handle;

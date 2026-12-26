@@ -29,8 +29,8 @@ static mad_state_kind kind_of(const mad_sender *sender) {
 static const mad_peer *find_newer(const mad_bridge *bridge, mad_state_kind kind,
                                   mad_state_version than) {
     const mad_peer *newest = nullptr;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_counts(peer) && !mad_peer_is_too_small(bridge, peer) &&
             kind_of(&peer->message.sender) == kind &&
             mad_state_version_newer(peer->message.held, than)) {
@@ -129,8 +129,8 @@ static bool lists_all(const card_list *chosen, const card_list *other) {
  */
 static bool fits_everyone(const mad_bridge *bridge) {
     const mad_assembly *arrived = &bridge->store.assembly;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_counts(peer) && peer->described &&
             !mad_peer_is_too_small(bridge, peer) &&
             !mad_state_data_fits(arrived->bytes, arrived->size,
@@ -202,7 +202,7 @@ bool mad_choice_is_behind(const mad_bridge *bridge, const mad_peer *peer) {
 bool mad_choice_introduces_itself(const mad_bridge *bridge) {
     const mad_coordination *coordination = &bridge->coordination;
     const mad_peer *coordinator =
-        mad_bridge_find_peer(bridge, coordination->follows);
+        mad_peers_get(&bridge->peers, coordination->follows);
     return coordinator != nullptr &&
            coordination->introductions < INTRODUCTIONS &&
            !mad_state_version_is_none(
@@ -250,7 +250,7 @@ static const mad_peer *find_better(const mad_bridge *bridge) {
 const mad_peer *mad_choice_find_state(const mad_bridge *bridge) {
     const mad_peer *holder = bridge->link_up ? find_better(bridge) : nullptr;
     const bool has_to_wait =
-        holder != nullptr && mad_peer_is_elsewhere(bridge, holder) &&
+        holder != nullptr && mad_peer_is_elsewhere(holder, bridge->config.id) &&
         kind_of(&holder->message.sender) > mad_choice_own_kind(bridge);
     return has_to_wait ? nullptr : holder;
 }

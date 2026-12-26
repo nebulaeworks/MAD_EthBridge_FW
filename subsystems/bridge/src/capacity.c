@@ -24,8 +24,8 @@ static bool is_listed_as_too_small(const mad_state_card *entry,
  */
 static size_t count_bridges(const mad_bridge *bridge) {
     size_t count = 1;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        count += mad_peer_counts(&bridge->peers[i]) ? 1 : 0;
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        count += mad_peer_counts(&bridge->peers.list[i]) ? 1 : 0;
     }
     return count;
 }
@@ -126,7 +126,7 @@ static void count_absent(const mad_bridge *bridge, const mad_state *state,
         const mad_state_card *entry = &state->cards[i];
         const uint8_t capacity = entry->abilities.capacity;
         if (!mad_same_bridge(entry->bridge, bridge->config.id) &&
-            !is_described(mad_bridge_find_peer(bridge, entry->bridge)) &&
+            !is_described(mad_peers_get(&bridge->peers, entry->bridge)) &&
             (entry->faults & (1U << (unsigned)MAD_FAULT_VERSION)) == 0 &&
             mad_capacity_allows(capacity, size->bridges + 1, size->cards,
                                 size->routes)) {
@@ -236,8 +236,8 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state) {
                         .bridges = 1,
                         .cards = state->card_count,
                         .routes = state->route_count};
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         peer->place = MAD_PLACE_UNDECIDED;
         if (is_described(peer) && is_member(state, &peer->message)) {
             peer->place = MAD_PLACE_IN;
@@ -247,14 +247,14 @@ void mad_capacity_assign_places(mad_bridge *bridge, const mad_state *state) {
     count_absent(bridge, state, &size);
     bridge->coordination.coordinator.own_place =
         place_own_card(&own, state, &size);
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         if (is_described(peer) && peer->place == MAD_PLACE_UNDECIDED) {
             peer->place = place_newcomer(&peer->message, state, &size);
         }
     }
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        mad_peer *peer = &bridge->peers.list[i];
         if (mad_peer_is_foreign(peer)) {
             peer->place = place_foreigner(&peer->message.sender, state, &size);
         }
@@ -280,8 +280,8 @@ bool mad_bridge_is_too_small(const mad_bridge *bridge) {
         return false;
     }
     const mad_state_version unfit = bridge->coordination.unfit;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (!mad_state_version_is_none(unfit) && mad_peer_counts(peer) &&
             !mad_state_version_newer(unfit, peer->message.held)) {
             return true;

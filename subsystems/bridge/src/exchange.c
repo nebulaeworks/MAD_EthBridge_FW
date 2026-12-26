@@ -35,7 +35,7 @@ static mad_instant keeps_until(const mad_bridge *bridge, mad_instant now) {
     const mad_instant end =
         mad_instant_after(bridge->coordination.follows_since, KEEP_CHOSEN);
     const mad_peer *coordinator =
-        mad_bridge_find_peer(bridge, bridge->coordination.follows);
+        mad_peers_get(&bridge->peers, bridge->coordination.follows);
     const bool keeps = mad_store_held(&bridge->store)->is_chosen &&
                        coordinator != nullptr &&
                        !coordinator->announcement.sender.state_is_chosen &&
@@ -111,7 +111,7 @@ static bool misses_settings(const mad_bridge *bridge) {
  */
 static bool has_to_ask(const mad_bridge *bridge) {
     const mad_peer *coordinator =
-        mad_bridge_find_peer(bridge, bridge->coordination.follows);
+        mad_peers_get(&bridge->peers, bridge->coordination.follows);
     if (coordinator == nullptr || mad_choice_introduces_itself(bridge)) {
         return false;
     }
@@ -173,7 +173,7 @@ static bool keeps_own(mad_bridge *bridge, mad_instant now) {
  */
 static bool can_do_without(const mad_bridge *bridge) {
     const mad_peer *peer =
-        mad_bridge_find_peer(bridge, bridge->coordination.request.target);
+        mad_peers_get(&bridge->peers, bridge->coordination.request.target);
     return mad_bridge_is_coordinator(bridge) && peer != nullptr &&
            peer->message.sender.state_is_chosen &&
            mad_store_is_established(&bridge->store) &&
@@ -429,7 +429,7 @@ mad_exchange_outcome mad_exchange_take_reply(mad_bridge *bridge,
  */
 bool mad_exchange_keeps_state(const mad_bridge *bridge, mad_instant now) {
     const mad_peer *coordinator =
-        mad_bridge_find_peer(bridge, bridge->coordination.follows);
+        mad_peers_get(&bridge->peers, bridge->coordination.follows);
     return keeps_until(bridge, now).ns != now.ns ||
            (coordinator != nullptr && refuses_state(bridge, coordinator));
 }

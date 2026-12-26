@@ -32,8 +32,8 @@ static void count_bridge(version_group *group, const mad_sender *sender) {
  */
 bool mad_versions_has_to_yield(const mad_bridge *bridge) {
     bool is_mixed = false;
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        is_mixed |= mad_peer_is_foreign(&bridge->peers[i]);
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        is_mixed |= mad_peer_is_foreign(&bridge->peers.list[i]);
     }
     if (!is_mixed) {
         return false;
@@ -42,8 +42,8 @@ bool mad_versions_has_to_yield(const mad_bridge *bridge) {
     version_group groups[VERSIONS] = {};
     const mad_bridge_message own = mad_bridge_describe(bridge);
     count_bridge(&groups[MAD_PROTOCOL_VERSION], &own.sender);
-    for (size_t i = 0; i < bridge->peer_count; ++i) {
-        const mad_peer *peer = &bridge->peers[i];
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
         if (peer->present) {
             count_bridge(&groups[peer->version], &peer->message.sender);
         }

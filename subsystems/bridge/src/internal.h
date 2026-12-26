@@ -40,19 +40,9 @@
 
 #include "bridge_struct.h"
 #include "commands/commands.h"
+#include "peers/peers.h"
 #include "writes/queue.h"
 #include "writes/writes.h"
-
-/**
- * Whether two bridge IDs are the same.
- *
- * @param a The first ID.
- * @param b The second ID.
- * @return Whether they are equal.
- */
-static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
-    return mad_bridge_id_compare(a, b) == 0;
-}
 
 /**
  * Whether two states were made by the same coordinator, without a restart in
@@ -363,94 +353,6 @@ void mad_changes_end_defaults(mad_state *state);
  * @return When to send the message.
  */
 [[nodiscard]] mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now);
-
-/** @}
- * @name peers.c
- * @{ */
-
-/**
- * Finds a peer that has been heard before.
- *
- * @param bridge The bridge.
- * @param id The peer's bridge ID.
- * @return The peer, or nullptr.
- */
-[[nodiscard]] mad_peer *mad_peers_find(mad_bridge *bridge, mad_bridge_id id);
-
-/**
- * Finds a peer, or makes room for a new one. Once the list is full, it takes
- * the place of one that has gone, or else of one that is less important.
- *
- * @param bridge The bridge.
- * @param sender What the peer says about itself.
- * @param coordinates Whether the peer acts as coordinator.
- * @return The peer, or nullptr if there is no room.
- */
-[[nodiscard]] mad_peer *mad_peers_find_or_add(mad_bridge *bridge,
-                                              const mad_sender *sender,
-                                              bool coordinates);
-
-/**
- * Notes that a peer has just been heard. If it counts, mad_follower_hear()
- * has to be told as well.
- *
- * @param bridge The bridge that heard it.
- * @param now The current time.
- * @param peer The peer.
- */
-void mad_peers_hear(mad_bridge *bridge, mad_instant now, mad_peer *peer);
-
-/**
- * Forgets which coordinators the peers follow, because that may change while
- * the link is down.
- *
- * @param bridge The bridge.
- */
-void mad_peers_lose_link(mad_bridge *bridge);
-
-/**
- * Notices peers that have not been heard for too long.
- *
- * @param bridge The bridge.
- * @param now The current time.
- */
-void mad_peers_poll(mad_bridge *bridge, mad_instant now);
-
-/**
- * When mad_peers_poll() next has something to do.
- *
- * @param bridge The bridge.
- * @return That time, or MAD_NEVER.
- */
-[[nodiscard]] mad_instant mad_peers_next_poll(const mad_bridge *bridge);
-
-/**
- * Whether a peer is there and speaks this library's version, so that the
- * rules for choosing a coordinator include it.
- *
- * @param peer The peer.
- * @return Whether it counts.
- */
-[[nodiscard]] bool mad_peer_counts(const mad_peer *peer);
-
-/**
- * Whether a peer is there, but speaks another version.
- *
- * @param peer The peer.
- * @return Whether that is so.
- */
-[[nodiscard]] bool mad_peer_is_foreign(const mad_peer *peer);
-
-/**
- * Whether a peer follows a different coordinator, so that its card is part of
- * another system.
- *
- * @param bridge The coordinator.
- * @param peer The peer.
- * @return Whether it does.
- */
-[[nodiscard]] bool mad_peer_is_elsewhere(const mad_bridge *bridge,
-                                         const mad_peer *peer);
 
 /** @}
  * @name versions.c
