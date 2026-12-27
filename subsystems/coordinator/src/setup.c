@@ -1,4 +1,4 @@
-#include "setup/setup.h"
+#include "setup.h"
 
 #include "base/registers.h"
 #include "base/time_units.h"

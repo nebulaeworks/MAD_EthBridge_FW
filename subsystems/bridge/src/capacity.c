@@ -11,7 +11,8 @@ static bool is_too_small_with(const mad_bridge *bridge, bool has_coordinator) {
     if (mad_bridge_is_coordinator(bridge)) {
         return false;
     }
-    const mad_state_version unfit = mad_sync_unfit(&bridge->coordination.sync);
+    const mad_state_version unfit =
+        mad_sync_get_status(&bridge->coordination.sync, &bridge->store).unfit;
     for (size_t i = 0; i < bridge->peers.count; ++i) {
         const mad_peer *peer = &bridge->peers.list[i];
         if (!mad_state_version_is_none(unfit) && mad_peer_counts(peer) &&

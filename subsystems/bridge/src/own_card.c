@@ -13,13 +13,14 @@
  * @return Whether it is.
  */
 static bool has_looked_up(const mad_bridge *bridge) {
-    const mad_coordination *coordination = &bridge->coordination;
+    const mad_sync_status status =
+        mad_sync_get_status(&bridge->coordination.sync, &bridge->store);
     if (mad_bridge_is_coordinator(bridge)) {
         return mad_store_is_established(&bridge->store) &&
-               !mad_choice_is_adopting(&coordination->choice) &&
-               !mad_sync_is_asking(&coordination->sync);
+               !status.is_adopting && !status.is_asking;
     }
-    return mad_sync_looked_up(&coordination->sync, bridge->card.identity.id);
+    return status.has_looked_up &&
+           status.looked_up_card == bridge->card.identity.id;
 }
 
 /**

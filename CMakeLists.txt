@@ -50,7 +50,7 @@ include(architecture_policies.cmake)
 # Each has a directory of its own in subsystems. Its include is for whoever
 # uses the library, shared is for the other subsystems, and src is private. New
 # files there are found by themselves.
-foreach(NAME base wire audio card state rules writes commands peers memory choice sync follower places rate changes setup bridge)
+foreach(NAME base wire audio card state rules writes commands peers memory sync follower coordinator bridge)
     file(GLOB_RECURSE ${NAME}_SOURCES CONFIGURE_DEPENDS subsystems/${NAME}/src/*.c)
     file(GLOB_RECURSE ${NAME}_HEADERS CONFIGURE_DEPENDS subsystems/${NAME}/include/*.h)
     file(GLOB_RECURSE ${NAME}_SHARED CONFIGURE_DEPENDS subsystems/${NAME}/shared/*.h)
@@ -151,22 +151,13 @@ add_subsystem(memory
     DEPENDS base card peers rules state wire
 )
 
-add_subsystem(choice
-    LIBRARY mad_bridge
-    PURPOSE "Decides which state a bridge holds, and when to fetch another"
-    SOURCES ${choice_SOURCES}
-    SHARED_HEADERS ${choice_SHARED}
-    INCLUDE_DIRS subsystems/choice/shared
-    DEPENDS base peers state
-)
-
 add_subsystem(sync
     LIBRARY mad_bridge
-    PURPOSE "Asks other bridges for the shared state, and sends it to those who ask"
+    PURPOSE "Asks other bridges for the shared state and the settings of cards, and sends them to those who ask"
     SOURCES ${sync_SOURCES}
     SHARED_HEADERS ${sync_SHARED}
     INCLUDE_DIRS subsystems/sync/shared
-    DEPENDS base card choice commands memory peers state wire
+    DEPENDS base card commands memory peers state wire
 )
 
 add_subsystem(follower
@@ -178,39 +169,12 @@ add_subsystem(follower
     DEPENDS base peers state wire
 )
 
-add_subsystem(places
+add_subsystem(coordinator
     LIBRARY mad_bridge
-    PURPOSE "Decides which bridges and cards have room in the system"
-    SOURCES ${places_SOURCES}
-    SHARED_HEADERS ${places_SHARED}
-    INCLUDE_DIRS subsystems/places/shared
-    DEPENDS base peers state wire
-)
-
-add_subsystem(rate
-    LIBRARY mad_bridge
-    PURPOSE "Picks the sample rate that the cards of the system can share"
-    SOURCES ${rate_SOURCES}
-    SHARED_HEADERS ${rate_SHARED}
-    INCLUDE_DIRS subsystems/rate/shared
-    DEPENDS base memory peers rules state wire writes
-)
-
-add_subsystem(changes
-    LIBRARY mad_bridge
-    PURPOSE "Decides whether a write to a card or the host is accepted, and makes the changes it asks for"
-    SOURCES ${changes_SOURCES}
-    SHARED_HEADERS ${changes_SHARED}
-    INCLUDE_DIRS subsystems/changes/shared
-    DEPENDS base rules state wire writes
-)
-
-add_subsystem(setup
-    LIBRARY mad_bridge
-    PURPOSE "Gives the cards the settings that they should have"
-    SOURCES ${setup_SOURCES}
-    SHARED_HEADERS ${setup_SHARED}
-    INCLUDE_DIRS subsystems/setup/shared
+    PURPOSE "Runs the system while a bridge leads it"
+    SOURCES ${coordinator_SOURCES}
+    SHARED_HEADERS ${coordinator_SHARED}
+    INCLUDE_DIRS subsystems/coordinator/shared
     DEPENDS base card commands memory peers rules state wire writes
 )
 
@@ -221,7 +185,7 @@ add_subsystem(bridge
     PURPOSE "Makes a card part of a system of bridges"
     SOURCES ${bridge_SOURCES}
     PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
-    DEPENDS audio base card changes choice commands follower memory peers places rate rules setup state sync wire writes
+    DEPENDS audio base card commands coordinator follower memory peers rules state sync wire writes
 )
 
 target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})

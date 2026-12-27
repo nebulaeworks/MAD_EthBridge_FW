@@ -1,4 +1,4 @@
-#include "rate/rate.h"
+#include "rate.h"
 
 #include "base/rates.h"
 #include "base/registers.h"

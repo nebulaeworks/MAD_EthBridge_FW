@@ -1,4 +1,4 @@
-#include "places/places.h"
+#include "places.h"
 
 #include "base/registers.h"
 

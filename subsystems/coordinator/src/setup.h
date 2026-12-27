@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+#include "coordinator/coordinator.h"
+
 #include "base/types.h"
 #include "card/card.h"
 #include "commands/commands.h"
@@ -20,22 +22,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * What the coordinator remembers about writing to cards.
- */
-typedef struct mad_setup {
-    /** Whether a command from the queue is on its way, as the request of
-     * MAD_USER_SETUP. */
-    bool sends_queued;
-
-    /** The place of that command in the queue. */
-    uint8_t sent_at;
-
-    /** Whether its own card has been added to the state, and has not been
-     * looked at since. */
-    bool own_is_newcomer;
-} mad_setup;
 
 /**
  * What the setup depends on in the bridge, which it puts together when it

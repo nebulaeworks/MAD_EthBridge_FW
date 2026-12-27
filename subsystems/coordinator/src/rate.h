@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+#include "coordinator/coordinator.h"
+
 #include "base/types.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
@@ -18,20 +20,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * What the coordinator remembers about the sample rate.
- */
-typedef struct mad_rate {
-    /** Whether a user has asked for a rate, so that it is picked again. */
-    bool requested;
-
-    /** Whether the current rate has been applied by every bridge yet. */
-    bool applies;
-
-    /** When the current rate began to apply. */
-    mad_instant since;
-} mad_rate;
 
 /**
  * What the sample rate depends on in the bridge, which it puts together when

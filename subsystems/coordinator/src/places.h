@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+#include "coordinator/coordinator.h"
+
 #include "peers/peers.h"
 #include "state/state.h"
 #include "wire/wire.h"
@@ -15,18 +17,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * What the coordinator has decided about its own card, and about the size of
- * the system.
- */
-typedef struct mad_places {
-    /** Whether there is room for its own card. */
-    mad_place own;
-
-    /** The smallest CAPACITY in the system. */
-    uint8_t capacity;
-} mad_places;
 
 /**
  * Gives every bridge and every card a place in the system, or none if there is

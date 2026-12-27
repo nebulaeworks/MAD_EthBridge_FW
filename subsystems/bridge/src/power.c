@@ -38,7 +38,7 @@ static bool has_to_ask(const mad_bridge *bridge) {
 void mad_power_poll(mad_bridge *bridge, mad_instant now) {
     if (bridge->power.turns_on && is_off(&bridge->store.current) &&
         mad_bridge_is_coordinator(bridge)) {
-        bridge->coordination.coordinator.power_on_due = true;
+        mad_coordinator_ask_power_on(&bridge->coordination.coordinator);
     }
     if (has_to_ask(bridge) && mad_instant_reached(bridge->power.ask_due, now)) {
         const mad_command command = {.target = {MAD_HOST_HANDLE},
