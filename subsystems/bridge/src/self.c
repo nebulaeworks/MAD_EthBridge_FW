@@ -123,6 +123,26 @@ mad_streams_world mad_bridge_streams_world(const mad_bridge *bridge,
 /**
  *
  */
+mad_controller_world mad_bridge_controller_world(mad_bridge *bridge,
+                                                 mad_instant now) {
+    return (mad_controller_world){
+        .store = &bridge->store,
+        .peers = &bridge->peers,
+        .memory = &bridge->memory,
+        .memory_world = mad_bridge_memory_world(bridge),
+        .streams = &bridge->streams,
+        .card = &bridge->card,
+        .requests = &bridge->requests,
+        .abilities = &bridge->config.abilities,
+        .firmware_version = bridge->config.firmware_version,
+        .host_status = mad_bridge_host_status(bridge),
+        .follows = mad_follower_follows(&bridge->coordination.follower),
+        .now = now};
+}
+
+/**
+ *
+ */
 const mad_card_settings *mad_bridge_find_settings(const mad_bridge *bridge,
                                                   mad_bridge_id id,
                                                   uint16_t card_id) {

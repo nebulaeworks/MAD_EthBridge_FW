@@ -19,6 +19,7 @@
 #include "contract/host_registers.h"
 #include "contract/rates.h"
 #include "contract/registers.h"
+#include "controller/controller.h"
 #include "mad_bridge/mad_bridge.h"
 #include "rules/defaults.h"
 #include "rules/routes.h"
