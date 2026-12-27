@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "audio/audio_frame.h"
-#include "base/registers.h"
+#include "contract/registers.h"
 
 #include "mad_sim/mailbox.h"
 #include "mad_sim/recording.h"

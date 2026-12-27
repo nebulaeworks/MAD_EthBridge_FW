@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "base/clock.h"
@@ -15,16 +16,31 @@
 #include "card/action.h"
 #include "card/card.h"
 #include "commands/commands.h"
+#include "contract/command.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
 #include "state/state.h"
 #include "state/store.h"
 #include "wire/wire.h"
-#include "writes/queue.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** Commands to cards that a coordinator can have accepted and not sent yet. */
+constexpr size_t MAD_QUEUE_MAX = 16;
+
+/**
+ * Commands in the order in which they were accepted. Only the coordinator
+ * changes it.
+ */
+typedef struct mad_command_queue {
+    /** The commands. */
+    mad_command commands[MAD_QUEUE_MAX];
+
+    /** How many there are. */
+    uint8_t count;
+} mad_command_queue;
 
 /**
  * What the coordinator has decided about its own card, and about the size of

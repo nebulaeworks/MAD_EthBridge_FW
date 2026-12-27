@@ -1,7 +1,7 @@
 #include <string.h>
 
-#include "base/registers.h"
 #include "base/time_units.h"
+#include "contract/registers.h"
 #include "internal.h"
 
 /** How long to wait for a reply before sending an EVENT message again. */

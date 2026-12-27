@@ -10,6 +10,8 @@
 #include <stdint.h>
 
 #include "base/types.h"
+#include "contract/card_registers.h"
+#include "contract/command.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,12 +47,6 @@ constexpr size_t MAD_SENDER_SIZE = 8;
 /** The longest control frame, without the 4-byte checksum that the
  * Ethernet hardware adds. */
 constexpr size_t MAD_CONTROL_FRAME_MAX = 508;
-
-/** Mixer inputs that have a gain and a pan. */
-constexpr size_t MAD_MIXER_INPUTS = 15;
-
-/** Registers that can be written in one transfer. */
-constexpr size_t MAD_VALUES_MAX = 16;
 
 /**
  * The TYPE field of a frame.
@@ -91,24 +87,6 @@ typedef enum mad_message : uint8_t {
     /** How the inputs of a card are doing. */
     MAD_MESSAGE_REPORT = 7
 } mad_message;
-
-/**
- * The RESULT field of a reply, which is also what MBOX_RESULT holds. A bus
- * error counts as no answer here, because bridges can't tell them apart.
- */
-typedef enum mad_result : uint8_t {
-    /** The request was carried out, or will be. */
-    MAD_RESULT_SUCCESS = 0,
-
-    /** Whoever has to carry it out can't be reached. */
-    MAD_RESULT_NO_ANSWER = 1,
-
-    /** The card that it is for is not there. */
-    MAD_RESULT_UNKNOWN_TARGET = 3,
-
-    /** The request was wrong, or was refused. */
-    MAD_RESULT_REFUSED = 4
-} mad_result;
 
 /**
  * An Ethernet frame, taken apart.
@@ -243,26 +221,6 @@ typedef struct mad_state_version {
                                            mad_state_version b);
 
 /**
- * A card's identity registers. All 0 until the card has been identified.
- */
-typedef struct mad_card_identity {
-    /** The type of card. */
-    uint16_t id;
-
-    /** The contract version it follows. */
-    uint16_t contract;
-
-    /** Its capability flags. */
-    uint16_t caps;
-
-    /** The sample rates it supports. */
-    uint16_t rates;
-
-    /** How many inputs it has. */
-    uint16_t input_count;
-} mad_card_identity;
-
-/**
  * What a bridge says it can do, whatever its card.
  */
 typedef struct mad_bridge_abilities {
@@ -299,33 +257,6 @@ typedef struct mad_bridge_abilities {
     /** How large a system it can be part of, 1-45. */
     uint8_t capacity;
 } mad_bridge_abilities;
-
-/**
- * The card settings that survive a restart, as their card registers hold
- * them.
- */
-typedef struct mad_card_settings {
-    /** 1 = enabled. */
-    uint16_t enable;
-
-    /** 1 = muted. */
-    uint16_t mute;
-
-    /** One bit per input. */
-    uint16_t input_enable;
-
-    /** Left gain. */
-    uint16_t gain_left;
-
-    /** Right gain. */
-    uint16_t gain_right;
-
-    /** Gain of each mixer input. 0 unless the card is a mixer. */
-    uint16_t input_gain[MAD_MIXER_INPUTS];
-
-    /** Pan of each mixer input. 0 unless the card is a mixer. */
-    uint16_t input_pan[MAD_MIXER_INPUTS];
-} mad_card_settings;
 
 /**
  * Everything in a BRIDGE message.
@@ -475,49 +406,6 @@ size_t mad_write_get_state_frame(mad_bridge_id from, mad_bridge_id to,
                                  uint16_t request_id, uint8_t *bytes);
 
 /**
- * What a COMMAND message does.
- */
-typedef enum mad_opcode : uint8_t {
-    /** Writes registers. */
-    MAD_OPCODE_WRITE = 0,
-
-    /** Reads registers. */
-    MAD_OPCODE_READ = 1
-} mad_opcode;
-
-/**
- * A COMMAND message: a request to write or read registers.
- */
-typedef struct mad_command {
-    /** The controller that it comes from, or 0 if a bridge made it itself. */
-    mad_handle controller;
-
-    /** The card whose registers they are, or MAD_HOST_HANDLE. */
-    mad_handle target;
-
-    /** The first register. */
-    uint8_t address;
-
-    /** Whether to write or to read. */
-    mad_opcode opcode;
-
-    /** How many registers, up to MAD_VALUES_MAX. */
-    uint8_t count;
-
-    /** The controller's selected destination. */
-    uint16_t route_dest;
-
-    /** The controller's selected input. */
-    uint16_t route_input;
-
-    /** The controller's selected source. */
-    uint16_t route_source;
-
-    /** What to write. */
-    uint16_t values[MAD_VALUES_MAX];
-} mad_command;
-
-/**
  * Reads a whole COMMAND request.
  *
  * @param body What follows the control header.
@@ -541,20 +429,6 @@ typedef struct mad_command {
 size_t mad_write_command_frame(const mad_command *command, mad_bridge_id from,
                                mad_bridge_id to, uint16_t request_id,
                                uint8_t *bytes);
-
-/**
- * What comes back after a COMMAND.
- */
-typedef struct mad_command_reply {
-    /** How it went. */
-    mad_result result;
-
-    /** How many registers were read. 0 after a write, or if it failed. */
-    uint8_t count;
-
-    /** What was read. */
-    uint16_t values[MAD_VALUES_MAX];
-} mad_command_reply;
 
 /**
  * Reads a whole reply to a COMMAND.

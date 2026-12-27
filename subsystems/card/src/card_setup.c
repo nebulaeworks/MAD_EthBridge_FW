@@ -2,9 +2,9 @@
 
 #include <string.h>
 
-#include "base/rates.h"
-#include "base/registers.h"
 #include "base/time_units.h"
+#include "contract/rates.h"
+#include "contract/registers.h"
 
 /** How long a card may take to finish muting. */
 static constexpr uint64_t MUTE_TIME = 20 * MAD_MS;

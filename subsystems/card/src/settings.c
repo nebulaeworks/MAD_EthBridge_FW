@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#include "base/registers.h"
+#include "contract/registers.h"
 
 /** The address after the last register that holds a setting. */
 static constexpr uint8_t SETTINGS_END =

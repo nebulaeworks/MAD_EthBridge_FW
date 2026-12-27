@@ -3,8 +3,6 @@
 
 new-subsystem | commands |  | Sending commands to other bridges, and answering theirs, is a job of its own, and the bridge subsystem is being split into parts like this one.
 new-dependency | bridge | commands | The bridge hands commands to this subsystem, and takes what it receives from it.
-new-subsystem | writes |  | What a command writes to a card, and the commands that wait to be written, is needed by the coordinator and the controller alike, and has nothing to do with the bridge itself.
-new-dependency | bridge | writes | The bridge looks at what commands write, and keeps the coordinator's queue in this subsystem's type.
 new-subsystem | peers |  | What a bridge knows about the other bridges it hears is needed by the choice of a coordinator, the exchange of state and the card setup alike, so it has to sit below them.
 new-dependency | bridge | peers | The bridge keeps its list of peers in this subsystem's type, and tells it what it hears.
 new-subsystem | sync |  | Asking other bridges for the shared state, and sending it to those who ask, is a job of its own that sits between the choice of a state and the bridge.
@@ -13,3 +11,12 @@ new-subsystem | follower |  | Which coordinator a bridge follows, and when it ta
 new-dependency | bridge | follower | The bridge keeps what the follower remembers in its own struct, and does what the follower decides.
 new-subsystem | coordinator |  | Everything a bridge does while it leads the system works on the shared state and the cards in it, and has nothing to do with how the bridge receives or sends frames, so the bridge only has to call it.
 new-dependency | bridge | coordinator | The bridge keeps the coordinator's work in its own struct, and hands it what it needs in one world struct for each call.
+new-subsystem | contract |  | What the card contract defines does not depend on how cards are connected to a network, so it has to sit below everything that carries it, and nothing in it may know of the network.
+new-dependency | wire | contract | A message carries the commands and the card settings that the card contract defines, so the code that reads and writes messages has to know their types.
+new-dependency | audio | contract | The sample rates that audio works with are those of the RATES register, which the card contract defines.
+new-dependency | card | contract | A card is set up and watched through the registers that the card contract defines.
+new-dependency | rules | contract | The default setup writes registers and chooses rates as the card contract defines them.
+new-dependency | peers | contract | What a bridge says about its card is made of the identity registers and the settings that the card contract defines.
+new-dependency | memory | contract | What is remembered about a card is the value of the registers that the card contract defines.
+new-dependency | coordinator | contract | The coordinator decides which values are written to which registers of a card, and so has to know what the card contract says about them.
+new-dependency | bridge | contract | The bridge reads and writes the registers of a card and of the Host for controllers, as the card contract defines them.

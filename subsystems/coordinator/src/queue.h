@@ -1,34 +1,15 @@
 /**
  * @file
  * The commands that a coordinator has accepted, and that wait for their cards.
+ * The queue is part of mad_coordinator.
  */
 
 #pragma once
 
-#include <stddef.h>
 #include <stdint.h>
 
-#include "base/types.h"
-#include "wire/wire.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/** Commands to cards that a coordinator can have accepted and not sent yet. */
-constexpr size_t MAD_QUEUE_MAX = 16;
-
-/**
- * Commands in the order in which they were accepted. Only the functions below
- * change it.
- */
-typedef struct mad_command_queue {
-    /** The commands. */
-    mad_command commands[MAD_QUEUE_MAX];
-
-    /** How many there are. */
-    uint8_t count;
-} mad_command_queue;
+#include "contract/command.h"
+#include "coordinator/coordinator.h"
 
 /**
  * Adds a command at the end.
@@ -84,7 +65,3 @@ void mad_queue_clear(mad_command_queue *queue);
  */
 bool mad_queue_find(const mad_command_queue *queue, mad_handle handle,
                     uint8_t address, uint16_t *value);
-
-#ifdef __cplusplus
-}
-#endif

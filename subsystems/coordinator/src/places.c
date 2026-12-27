@@ -1,6 +1,6 @@
 #include "places.h"
 
-#include "base/registers.h"
+#include "contract/registers.h"
 
 /**
  * How large a system is, and how large it may become.

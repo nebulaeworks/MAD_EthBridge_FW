@@ -1,6 +1,6 @@
 #include <string.h>
 
-#include "base/registers.h"
+#include "contract/registers.h"
 #include "internal.h"
 
 /** Bits of INT_ENABLE that the bridge relies on. */

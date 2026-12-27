@@ -1,8 +1,8 @@
 #include "host.h"
 
 #include "audio/audio.h"
-#include "base/host_registers.h"
-#include "base/registers.h"
+#include "contract/host_registers.h"
+#include "contract/registers.h"
 #include "internal.h"
 #include "rules/defaults.h"
 

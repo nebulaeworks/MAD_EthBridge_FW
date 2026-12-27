@@ -8,8 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "base/host_registers.h"
 #include "base/types.h"
+#include "contract/host_registers.h"
 #include "wire/wire.h"
 
 #ifdef __cplusplus

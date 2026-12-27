@@ -33,10 +33,9 @@
 
 #include "bridge_struct.h"
 #include "commands/commands.h"
+#include "contract/writes.h"
 #include "coordinator/coordinator.h"
 #include "peers/peers.h"
-#include "writes/queue.h"
-#include "writes/writes.h"
 
 /** @name power.c
  * @{ */

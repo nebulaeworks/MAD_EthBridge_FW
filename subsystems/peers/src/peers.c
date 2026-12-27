@@ -1,7 +1,7 @@
 #include <string.h>
 
-#include "base/registers.h"
 #include "base/time_units.h"
+#include "contract/registers.h"
 #include "peers/peers.h"
 
 /** A bridge not heard for this long is treated as removed. */

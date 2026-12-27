@@ -10,10 +10,10 @@
 
 #include "base/types.h"
 #include "card/card.h"
+#include "contract/card_registers.h"
 #include "peers/peers.h"
 #include "state/state.h"
 #include "state/store.h"
-#include "wire/wire.h"
 
 #ifdef __cplusplus
 extern "C" {
