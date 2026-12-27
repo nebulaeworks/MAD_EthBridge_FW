@@ -1,8 +1,8 @@
 #include "rate.h"
 
-#include "base/rates.h"
-#include "base/registers.h"
 #include "base/time_units.h"
+#include "contract/rates.h"
+#include "contract/registers.h"
 #include "rules/defaults.h"
 
 /** How long after a new rate applies the coordinator begins to look whether

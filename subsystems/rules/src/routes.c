@@ -2,8 +2,8 @@
 
 #include <stddef.h>
 
-#include "base/rates.h"
-#include "base/registers.h"
+#include "contract/rates.h"
+#include "contract/registers.h"
 
 /** The largest frame size, in base samples. */
 static constexpr uint8_t LARGEST_SIZE = 6;

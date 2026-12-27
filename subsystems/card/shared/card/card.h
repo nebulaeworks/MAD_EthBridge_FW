@@ -9,11 +9,12 @@
 
 #include <stdint.h>
 
-#include "base/registers.h"
 #include "base/types.h"
 #include "card/action.h"
 #include "card/settings.h"
-#include "wire/wire.h"
+#include "contract/card_registers.h"
+#include "contract/command.h"
+#include "contract/registers.h"
 
 #ifdef __cplusplus
 extern "C" {

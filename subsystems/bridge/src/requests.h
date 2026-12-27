@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #include "card/card.h"
-#include "wire/wire.h"
+#include "contract/command.h"
 
 #ifdef __cplusplus
 extern "C" {

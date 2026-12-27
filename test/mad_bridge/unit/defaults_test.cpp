@@ -11,7 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "base/registers.h"
+#include "contract/registers.h"
 #include "rules/defaults.h"
 
 namespace mad::bridge::test::unit {

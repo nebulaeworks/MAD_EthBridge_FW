@@ -1,10 +1,10 @@
 #include "changes.h"
 
-#include "base/host_registers.h"
-#include "base/registers.h"
+#include "contract/host_registers.h"
+#include "contract/registers.h"
+#include "contract/writes.h"
 #include "rules/defaults.h"
 #include "rules/routes.h"
-#include "writes/writes.h"
 
 /** The largest frame size, in base samples. */
 static constexpr uint16_t LARGEST_SIZE = 6;

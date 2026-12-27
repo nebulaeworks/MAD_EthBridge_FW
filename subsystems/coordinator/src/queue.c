@@ -1,6 +1,6 @@
-#include "writes/queue.h"
+#include "queue.h"
 
-#include "writes/writes.h"
+#include "contract/writes.h"
 
 /**
  *

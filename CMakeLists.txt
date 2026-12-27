@@ -50,7 +50,7 @@ include(architecture_policies.cmake)
 # Each has a directory of its own in subsystems. Its include is for whoever
 # uses the library, shared is for the other subsystems, and src is private. New
 # files there are found by themselves.
-foreach(NAME base wire audio card state rules writes commands peers memory sync follower coordinator bridge)
+foreach(NAME base contract wire audio card state rules commands peers memory sync follower coordinator bridge)
     file(GLOB_RECURSE ${NAME}_SOURCES CONFIGURE_DEPENDS subsystems/${NAME}/src/*.c)
     file(GLOB_RECURSE ${NAME}_HEADERS CONFIGURE_DEPENDS subsystems/${NAME}/include/*.h)
     file(GLOB_RECURSE ${NAME}_SHARED CONFIGURE_DEPENDS subsystems/${NAME}/shared/*.h)
@@ -59,11 +59,21 @@ endforeach()
 
 add_subsystem(base
     LIBRARY mad_bridge
-    PURPOSE "Defines what every other part shares, such as IDs, times and registers"
+    PURPOSE "Defines what every other part shares, such as IDs, times and random numbers"
     SOURCES ${base_SOURCES}
     PUBLIC_HEADERS ${base_HEADERS}
     SHARED_HEADERS ${base_SHARED}
     INCLUDE_DIRS subsystems/base/include subsystems/base/shared
+)
+
+add_subsystem(contract
+    LIBRARY mad_bridge
+    PURPOSE "Defines what the card contract says: registers, rates, settings and commands"
+    SOURCES ${contract_SOURCES}
+    PUBLIC_HEADERS ${contract_HEADERS}
+    SHARED_HEADERS ${contract_SHARED}
+    INCLUDE_DIRS subsystems/contract/include subsystems/contract/shared
+    DEPENDS base
 )
 
 add_subsystem(wire
@@ -73,7 +83,7 @@ add_subsystem(wire
     PUBLIC_HEADERS ${wire_HEADERS}
     SHARED_HEADERS ${wire_SHARED}
     INCLUDE_DIRS subsystems/wire/include subsystems/wire/shared
-    DEPENDS base
+    DEPENDS base contract
 )
 
 add_subsystem(audio
@@ -83,7 +93,7 @@ add_subsystem(audio
     PUBLIC_HEADERS ${audio_HEADERS}
     SHARED_HEADERS ${audio_SHARED}
     INCLUDE_DIRS subsystems/audio/include subsystems/audio/shared
-    DEPENDS base wire
+    DEPENDS base contract wire
 )
 
 add_subsystem(card
@@ -93,7 +103,7 @@ add_subsystem(card
     PUBLIC_HEADERS ${card_HEADERS}
     SHARED_HEADERS ${card_SHARED}
     INCLUDE_DIRS subsystems/card/include subsystems/card/shared
-    DEPENDS audio base wire
+    DEPENDS audio base contract wire
 )
 
 add_subsystem(state
@@ -112,16 +122,7 @@ add_subsystem(rules
     SHARED_HEADERS ${rules_SHARED}
     INCLUDE_DIRS subsystems/rules/shared
     DEPENDS state
-    PRIVATE_DEPENDS base
-)
-
-add_subsystem(writes
-    LIBRARY mad_bridge
-    PURPOSE "Knows what commands write to cards, and holds those that wait"
-    SOURCES ${writes_SOURCES}
-    SHARED_HEADERS ${writes_SHARED}
-    INCLUDE_DIRS subsystems/writes/shared
-    DEPENDS base wire
+    PRIVATE_DEPENDS base contract
 )
 
 add_subsystem(commands
@@ -139,7 +140,7 @@ add_subsystem(peers
     SOURCES ${peers_SOURCES}
     SHARED_HEADERS ${peers_SHARED}
     INCLUDE_DIRS subsystems/peers/shared
-    DEPENDS base state wire
+    DEPENDS base contract state wire
 )
 
 add_subsystem(memory
@@ -148,7 +149,7 @@ add_subsystem(memory
     SOURCES ${memory_SOURCES}
     SHARED_HEADERS ${memory_SHARED}
     INCLUDE_DIRS subsystems/memory/shared
-    DEPENDS base card peers rules state wire
+    DEPENDS base card contract peers rules state
 )
 
 add_subsystem(sync
@@ -175,7 +176,7 @@ add_subsystem(coordinator
     SOURCES ${coordinator_SOURCES}
     SHARED_HEADERS ${coordinator_SHARED}
     INCLUDE_DIRS subsystems/coordinator/shared
-    DEPENDS base card commands memory peers rules state wire writes
+    DEPENDS base card commands contract memory peers rules state wire
 )
 
 # Most of its parts belong in subsystems of their own, but they all work on the
@@ -185,7 +186,7 @@ add_subsystem(bridge
     PURPOSE "Makes a card part of a system of bridges"
     SOURCES ${bridge_SOURCES}
     PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
-    DEPENDS audio base card commands coordinator follower memory peers rules state sync wire writes
+    DEPENDS audio base card commands contract coordinator follower memory peers rules state sync wire
 )
 
 target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})

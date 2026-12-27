@@ -1,8 +1,8 @@
-#include "base/rates.h"
+#include "contract/rates.h"
 
 #include <stddef.h>
 
-#include "base/registers.h"
+#include "contract/registers.h"
 
 /**
  * What the library knows about one sample rate.

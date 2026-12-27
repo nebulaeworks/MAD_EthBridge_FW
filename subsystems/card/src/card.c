@@ -3,9 +3,9 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "base/registers.h"
 #include "base/time_units.h"
 #include "card_setup.h"
+#include "contract/registers.h"
 
 /** How long a card is held in reset with its power on. */
 static constexpr uint64_t RESET_TIME = 10 * MAD_MS;
