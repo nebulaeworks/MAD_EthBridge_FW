@@ -50,7 +50,7 @@ include(architecture_policies.cmake)
 # Each has a directory of its own in subsystems. Its include is for whoever
 # uses the library, shared is for the other subsystems, and src is private. New
 # files there are found by themselves.
-foreach(NAME base contract wire audio card state rules peers requests memory streams sync follower coordinator bridge)
+foreach(NAME base contract wire audio card state rules peers requests memory streams sync follower coordinator controller bridge)
     file(GLOB_RECURSE ${NAME}_SOURCES CONFIGURE_DEPENDS subsystems/${NAME}/src/*.c)
     file(GLOB_RECURSE ${NAME}_HEADERS CONFIGURE_DEPENDS subsystems/${NAME}/include/*.h)
     file(GLOB_RECURSE ${NAME}_SHARED CONFIGURE_DEPENDS subsystems/${NAME}/shared/*.h)
@@ -188,6 +188,15 @@ add_subsystem(coordinator
     DEPENDS base card contract memory peers requests rules state streams wire
 )
 
+add_subsystem(controller
+    LIBRARY mad_bridge
+    PURPOSE "Gives a controller card what it sees of the system, such as the Host registers"
+    SOURCES ${controller_SOURCES}
+    SHARED_HEADERS ${controller_SHARED}
+    INCLUDE_DIRS subsystems/controller/shared
+    DEPENDS audio base card contract memory peers requests rules state streams wire
+)
+
 # Most of its parts belong in subsystems of their own, but they all work on the
 # one mad_bridge struct, so they can't be told apart yet.
 add_subsystem(bridge
@@ -195,7 +204,7 @@ add_subsystem(bridge
     PURPOSE "Makes a card part of a system of bridges"
     SOURCES ${bridge_SOURCES}
     PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
-    DEPENDS audio base card contract coordinator follower memory peers requests rules state streams sync wire
+    DEPENDS audio base card contract controller coordinator follower memory peers requests rules state streams sync wire
 )
 
 target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})
@@ -231,6 +240,7 @@ add_library(mad_sim ${SIM_SOURCES})
 # shared between its subsystems, and at those of the bridge. The test directory
 # is there for what they share.
 set(INSIDE_DIRS ${SHARED_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/subsystems/bridge/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/subsystems/controller/src
     ${CMAKE_CURRENT_SOURCE_DIR}/test)
 target_include_directories(mad_sim PUBLIC test/mad_sim/include ${INSIDE_DIRS})
 target_include_directories(mad_sim PRIVATE test/mad_sim/src)

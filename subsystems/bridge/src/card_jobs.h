@@ -55,13 +55,6 @@ typedef struct mad_card_jobs {
 
     /** The commands, in order. */
     mad_card_job jobs[MAD_JOBS_MAX];
-
-    /** Whether a command from the bridge's own controller has ended, and the
-     * controller has not been told. */
-    bool has_own_reply;
-
-    /** How that one went. */
-    mad_command_reply own_reply;
 } mad_card_jobs;
 
 #ifdef __cplusplus

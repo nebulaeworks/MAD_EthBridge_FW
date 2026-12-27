@@ -100,7 +100,12 @@ TEST_CASE("The Host registers show the shared state") {
 
         mad_selection selection{};
         const auto read = [&](mad_host_register address) {
-            return mad_host_read(bench.bridge.get(), &selection, address);
+            const mad_controller_world world = bench.controller_world();
+            return mad_host_read(&world, &selection, address);
+        };
+        const auto select = [&](std::uint16_t index) {
+            const mad_controller_world world = bench.controller_world();
+            return mad_host_select_card(&world, &selection, index);
         };
 
         WHEN("it reads what is about the whole system") {
@@ -157,22 +162,19 @@ TEST_CASE("The Host registers show the shared state") {
             }
 
             THEN("absent cards are passed over") {
-                REQUIRE(
-                    mad_host_select_card(bench.bridge.get(), &selection, 1));
+                REQUIRE(select(1));
                 REQUIRE(read(MAD_HOST_REG_CARD_HANDLE) == last_handle);
                 REQUIRE(read(MAD_HOST_REG_CARD_INDEX) == 1);
                 REQUIRE(read(MAD_HOST_REG_T_INPUTS) == 9);
                 REQUIRE(read(MAD_HOST_REG_T_RATES) ==
                         (MAD_RATE_48000 | MAD_RATE_96000));
                 REQUIRE(read(MAD_HOST_REG_CARD_FAULT) == 3);
-                REQUIRE_FALSE(
-                    mad_host_select_card(bench.bridge.get(), &selection, 2));
+                REQUIRE_FALSE(select(2));
                 REQUIRE(read(MAD_HOST_REG_CARD_HANDLE) == last_handle);
             }
 
             THEN("the same card stays selected when another one returns") {
-                REQUIRE(
-                    mad_host_select_card(bench.bridge.get(), &selection, 1));
+                REQUIRE(select(1));
                 state->version.change = 2;
                 state->cards[1].present = true;
                 bench.hear_coordinator(*state);

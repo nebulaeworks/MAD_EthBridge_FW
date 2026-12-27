@@ -19,8 +19,7 @@ static void finish(mad_bridge *bridge, mad_asker asker,
         mad_requests_reply(&bridge->requests, asker.record, reply);
         return;
     }
-    bridge->card_jobs.has_own_reply = true;
-    bridge->card_jobs.own_reply = *reply;
+    mad_controller_take_reply(&bridge->controller, reply);
 }
 
 /**
@@ -226,14 +225,18 @@ void mad_card_jobs_finish(mad_bridge *bridge) {
 /**
  *
  */
-bool mad_card_jobs_take_own_reply(mad_bridge *bridge,
-                                  mad_command_reply *reply) {
-    if (!bridge->card_jobs.has_own_reply) {
-        return false;
-    }
-    bridge->card_jobs.has_own_reply = false;
-    *reply = bridge->card_jobs.own_reply;
-    return true;
+void mad_card_jobs_serve_controller(mad_bridge *bridge, mad_instant now) {
+    const mad_asker asker = {MAD_OWN_CONTROLLER};
+    const mad_command *command = nullptr;
+    do {
+        const mad_controller_world world =
+            mad_bridge_controller_world(bridge, now);
+        command = mad_controller_poll(&bridge->controller, &world);
+        if (command != nullptr) {
+            mad_card_jobs_carry_out(bridge, now, asker, bridge->config.id,
+                                    command);
+        }
+    } while (command != nullptr);
 }
 
 /**

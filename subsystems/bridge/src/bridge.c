@@ -417,7 +417,7 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
     } else if (header.message == MAD_MESSAGE_COMMAND) {
         take_command_message(bridge, now, frame.source, &header, body);
     } else if (header.message == MAD_MESSAGE_EVENT) {
-        mad_events_take_message(bridge, now, frame.source, &header, body);
+        mad_interrupts_take_message(bridge, now, frame.source, &header, body);
     } else if (header.message == MAD_MESSAGE_REPORT) {
         const mad_streams_world world = mad_bridge_streams_world(bridge, now);
         mad_streams_take_message(&bridge->streams, &world, frame.source,
@@ -496,14 +496,14 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
     mad_requests_poll(&bridge->requests, now);
     mad_bridge_poll_setup(bridge, now);
     mad_card_jobs_finish(bridge);
-    mad_controller_poll(bridge, now);
+    mad_card_jobs_serve_controller(bridge, now);
     mad_own_card_poll(bridge);
     mad_bridge_coordinator_poll(bridge, now);
     if (bridge->store.next_waiting && time_to_apply(bridge, now) == 0) {
         mad_power_apply_state(bridge, now);
     }
     mad_power_poll(bridge, now);
-    mad_events_poll(bridge, now);
+    mad_interrupts_poll(bridge, now);
     mad_card_jobs_begin(bridge, now);
     mad_own_card_give_orders(bridge);
     announce_changes(bridge, now);
@@ -550,7 +550,8 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge) {
     next = mad_instant_earlier(next,
                                mad_sync_next_poll(&bridge->coordination.sync));
     next = mad_instant_earlier(next, mad_requests_next_poll(&bridge->requests));
-    next = mad_instant_earlier(next, mad_controller_next_poll(bridge));
+    next = mad_instant_earlier(next,
+                               mad_controller_next_poll(&bridge->controller));
     next = mad_instant_earlier(next, mad_power_next_poll(bridge));
     next = mad_instant_earlier(next, mad_bridge_coordinator_next_poll(bridge));
     if (bridge->store.next_waiting) {

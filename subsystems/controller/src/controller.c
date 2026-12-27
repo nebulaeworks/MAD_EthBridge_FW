@@ -1,9 +1,12 @@
+#include "controller/controller.h"
+
 #include <string.h>
 
 #include "base/time_units.h"
 #include "contract/registers.h"
+#include "contract/writes.h"
 #include "host.h"
-#include "internal.h"
+#include "written.h"
 
 /** How long a route may take until it counts as refused. */
 static constexpr uint64_t ROUTE_LIMIT = 2 * MAD_SECOND;
@@ -15,21 +18,22 @@ static constexpr uint64_t ROUTE_LIMIT = 2 * MAD_SECOND;
  * A route that the state shows as refused may still be the one from before, so
  * it gets the full time as well.
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  */
-static void follow_route(mad_bridge *bridge, mad_instant now) {
-    mad_applied_route *applied = &bridge->controller.applied;
+static void follow_route(mad_controller *controller,
+                         const mad_controller_world *world) {
+    mad_applied_route *applied = &controller->applied;
     if (applied->progress != MAD_ROUTE_BUSY) {
         return;
     }
     if (mad_instant_reached(mad_instant_after(applied->since, ROUTE_LIMIT),
-                            now)) {
+                            world->now)) {
         applied->progress = MAD_ROUTE_REFUSED;
         return;
     }
     const mad_state_route *route = mad_state_find_route(
-        &bridge->store.current, applied->dest, applied->input);
+        &world->store->current, applied->dest, applied->input);
     const uint16_t source = route != nullptr ? route->source.value : 0;
     if (source == applied->source.value &&
         (route == nullptr || !route->refused)) {
@@ -41,19 +45,19 @@ static void follow_route(mad_bridge *bridge, mad_instant now) {
  * Compares what the controller has written with the shared state, if that has
  * changed.
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  */
-static void notice_state(mad_bridge *bridge, mad_instant now) {
-    mad_controller *controller = &bridge->controller;
-    const mad_store *store = &bridge->store;
+static void notice_state(mad_controller *controller,
+                         const mad_controller_world *world) {
+    const mad_store *store = world->store;
     const mad_state_version held = mad_store_held(store)->version;
     if (!mad_state_version_equal(held, controller->compared) ||
         store->next_waiting != controller->was_waiting) {
         controller->compared = held;
         controller->was_waiting = store->next_waiting;
-        follow_route(bridge, now);
-        mad_written_compare(bridge, now);
+        follow_route(controller, world);
+        mad_written_compare(controller, world);
     }
 }
 
@@ -61,13 +65,13 @@ static void notice_state(mad_bridge *bridge, mad_instant now) {
  * Ends the controller's command, so that the outcome can be written to its
  * mailbox.
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  * @param reply How it went.
  */
-static void complete(mad_bridge *bridge, mad_instant now,
+static void complete(mad_controller *controller,
+                     const mad_controller_world *world,
                      const mad_command_reply *reply) {
-    mad_controller *controller = &bridge->controller;
     const mad_command *command = &controller->command;
     const bool is_success = reply->result == MAD_RESULT_SUCCESS;
     const bool is_host = command->target.value == MAD_HOST_HANDLE;
@@ -81,14 +85,14 @@ static void complete(mad_bridge *bridge, mad_instant now,
             applied->dest.value = command->route_dest;
             applied->input = command->route_input;
             applied->source.value = command->route_source;
-            applied->since = now;
+            applied->since = world->now;
         }
         if (is_success) {
-            mad_written_note(bridge, now, command);
+            mad_written_note(controller, world, command);
         }
-        follow_route(bridge, now);
+        follow_route(controller, world);
     } else if (!is_host) {
-        mad_written_show(bridge, command, &controller->reply);
+        mad_written_show(controller, command, &controller->reply);
     }
     controller->stage =
         reply->count > 0 ? MAD_MAILBOX_WRITE_DATA : MAD_MAILBOX_WRITE_RESULT;
@@ -97,52 +101,55 @@ static void complete(mad_bridge *bridge, mad_instant now,
 /**
  * Ends the controller's command without any values.
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  * @param result How it went.
  */
-static void complete_with(mad_bridge *bridge, mad_instant now,
+static void complete_with(mad_controller *controller,
+                          const mad_controller_world *world,
                           mad_result result) {
     const mad_command_reply reply = {.result = result};
-    complete(bridge, now, &reply);
+    complete(controller, world, &reply);
 }
 
 /**
- * Has a bridge carry out the controller's command.
+ * Has a bridge carry out the controller's command. If that is this one, it is
+ * handed over by mad_controller_poll().
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  * @param target The bridge that has to, which can be this one, or none.
  */
-static void pass_on(mad_bridge *bridge, mad_instant now, mad_bridge_id target) {
-    mad_controller *controller = &bridge->controller;
-    const mad_asker asker = {MAD_OWN_CONTROLLER};
+static void pass_on(mad_controller *controller,
+                    const mad_controller_world *world, mad_bridge_id target) {
     if (mad_bridge_id_is_none(target)) {
-        complete_with(bridge, now, MAD_RESULT_NO_ANSWER);
+        complete_with(controller, world, MAD_RESULT_NO_ANSWER);
         return;
     }
     controller->stage = MAD_MAILBOX_WORK;
-    if (mad_same_bridge(target, bridge->config.id)) {
-        mad_card_jobs_carry_out(bridge, now, asker, target,
-                                &controller->command);
+    if (mad_same_bridge(target, world->memory_world.own)) {
+        controller->own.stage = MAD_OWN_TO_DO;
     } else {
-        mad_requests_ask(&bridge->requests, now, MAD_USER_CONTROLLER, target,
-                         &controller->command);
+        mad_requests_ask(world->requests, world->now, MAD_USER_CONTROLLER,
+                         target, &controller->command);
     }
 }
 
 /**
  * Keeps the selections that a command writes, and leaves only the rest in it.
  *
- * @param bridge The bridge.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  * @param command The command, which writes Host registers.
  * @return Whether it could be done. If not, nothing has changed.
  */
-static bool take_selections(mad_bridge *bridge, mad_command *command) {
-    mad_selection *selection = &bridge->controller.selection;
+static bool take_selections(mad_controller *controller,
+                            const mad_controller_world *world,
+                            mad_command *command) {
+    mad_selection *selection = &controller->selection;
     uint16_t index = 0;
     if (mad_write_find(command, MAD_HOST_REG_CARD_INDEX, &index) &&
-        !mad_host_select_card(bridge, selection, index)) {
+        !mad_host_select_card(world, selection, index)) {
         return false;
     }
     mad_write_find(command, MAD_HOST_REG_ROUTE_DEST,
@@ -174,71 +181,69 @@ static bool take_selections(mad_bridge *bridge, mad_command *command) {
 /**
  * Carries out a command for the Host, or passes it on.
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  */
-static void use_host(mad_bridge *bridge, mad_instant now) {
-    mad_controller *controller = &bridge->controller;
+static void use_host(mad_controller *controller,
+                     const mad_controller_world *world) {
     mad_command *command = &controller->command;
     if (command->opcode == MAD_OPCODE_READ) {
         mad_selection *selection = &controller->selection;
         if (!selection->has_card) {
             // From now on, this one stays selected.
-            (void)mad_host_select_card(bridge, selection, 0);
+            (void)mad_host_select_card(world, selection, 0);
         }
         mad_command_reply reply = {.count = command->count};
         for (uint8_t i = 0; i < command->count; ++i) {
             reply.values[i] = mad_written_read_host(
-                bridge, (uint8_t)(command->address + 2 * i));
+                controller, world, (uint8_t)(command->address + 2 * i));
         }
-        complete(bridge, now, &reply);
-    } else if (!take_selections(bridge, command)) {
-        complete_with(bridge, now, MAD_RESULT_REFUSED);
+        complete(controller, world, &reply);
+    } else if (!take_selections(controller, world, command)) {
+        complete_with(controller, world, MAD_RESULT_REFUSED);
     } else if (command->count == 0) {
-        complete_with(bridge, now, MAD_RESULT_SUCCESS);
+        complete_with(controller, world, MAD_RESULT_SUCCESS);
     } else {
-        pass_on(bridge, now,
-                mad_follower_follows(&bridge->coordination.follower));
+        pass_on(controller, world, world->follows);
     }
 }
 
 /**
  * Has a command for a card carried out.
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  */
-static void use_card(mad_bridge *bridge, mad_instant now) {
-    const mad_command *command = &bridge->controller.command;
+static void use_card(mad_controller *controller,
+                     const mad_controller_world *world) {
+    const mad_command *command = &controller->command;
     const mad_state_card *entry =
-        mad_state_find_handle(mad_store_held(&bridge->store), command->target);
+        mad_state_find_handle(mad_store_held(world->store), command->target);
     if (entry == nullptr) {
-        complete_with(bridge, now, MAD_RESULT_UNKNOWN_TARGET);
+        complete_with(controller, world, MAD_RESULT_UNKNOWN_TARGET);
         return;
     }
     const mad_write_use use = mad_write_examine(command, entry->card.caps);
     if (use.is_refused) {
-        complete_with(bridge, now, MAD_RESULT_REFUSED);
+        complete_with(controller, world, MAD_RESULT_REFUSED);
     } else if (!entry->present) {
-        complete_with(bridge, now, MAD_RESULT_NO_ANSWER);
+        complete_with(controller, world, MAD_RESULT_NO_ANSWER);
     } else {
-        pass_on(bridge, now,
-                use.needs_coordinator
-                    ? mad_follower_follows(&bridge->coordination.follower)
-                    : entry->bridge);
+        pass_on(controller, world,
+                use.needs_coordinator ? world->follows : entry->bridge);
     }
 }
 
 /**
  * Takes a command from the controller's mailbox.
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  * @param mailbox The registers from MBOX_STATUS on.
  */
-static void take_command(mad_bridge *bridge, mad_instant now,
+static void take_command(mad_controller *controller,
+                         const mad_controller_world *world,
                          const uint16_t *mailbox) {
-    mad_controller *controller = &bridge->controller;
     mad_command *command = &controller->command;
     controller->stage = MAD_MAILBOX_IDLE;
     if (mailbox[0] != MAD_MAILBOX_PENDING) {
@@ -251,7 +256,7 @@ static void take_command(mad_bridge *bridge, mad_instant now,
     const uint16_t opcode =
         mailbox[(MAD_REG_MBOX_OPCODE - MAD_REG_MBOX_STATUS) / 2];
     const mad_state_card *own =
-        mad_state_find_card(&bridge->store.current, bridge->config.id);
+        mad_state_find_card(&world->store->current, world->memory_world.own);
     const mad_command empty = {};
     *command = empty;
     command->target.value =
@@ -261,7 +266,7 @@ static void take_command(mad_bridge *bridge, mad_instant now,
     }
     if (address > UINT8_MAX || length == 0 || length > MAD_VALUES_MAX ||
         opcode > MAD_OPCODE_READ) {
-        complete_with(bridge, now, MAD_RESULT_REFUSED);
+        complete_with(controller, world, MAD_RESULT_REFUSED);
         return;
     }
     command->address = (uint8_t)address;
@@ -273,22 +278,21 @@ static void take_command(mad_bridge *bridge, mad_instant now,
         command->values[i] = data[i];
     }
     if (!mad_write_is_in_range(command)) {
-        complete_with(bridge, now, MAD_RESULT_REFUSED);
+        complete_with(controller, world, MAD_RESULT_REFUSED);
     } else if (command->target.value == MAD_HOST_HANDLE) {
-        use_host(bridge, now);
+        use_host(controller, world);
     } else {
-        use_card(bridge, now);
+        use_card(controller, world);
     }
 }
 
 /**
  * Asks the card for what the current stage needs.
  *
- * @param bridge The bridge, which is reading or writing the mailbox.
- * @param now The current time.
+ * @param controller The controller, which is reading or writing the mailbox.
+ * @param world What the bridge knows.
  */
-static void ask(mad_bridge *bridge, mad_instant now) {
-    mad_controller *controller = &bridge->controller;
+static void ask(mad_controller *controller, const mad_controller_world *world) {
     const mad_command_reply *reply = &controller->reply;
     mad_transfer transfer = {
         .user = MAD_USER_MAILBOX, .is_write = true, .count = 1};
@@ -317,21 +321,21 @@ static void ask(mad_bridge *bridge, mad_instant now) {
         transfer.values[0] = MAD_MAILBOX_COMPLETE;
         break;
     }
-    mad_card_ask(&bridge->card, now, &transfer);
+    mad_card_ask(world->card, world->now, &transfer);
     controller->is_asked = true;
 }
 
 /**
  * Goes on once the card has done what the current stage needs.
  *
- * @param bridge The bridge, which is reading or writing the mailbox.
- * @param now The current time.
+ * @param controller The controller, which is reading or writing the mailbox.
+ * @param world What the bridge knows.
  */
-static void advance(mad_bridge *bridge, mad_instant now) {
-    mad_controller *controller = &bridge->controller;
+static void advance(mad_controller *controller,
+                    const mad_controller_world *world) {
     switch (controller->stage) {
     case MAD_MAILBOX_READ:
-        take_command(bridge, now, bridge->card.transfer.values);
+        take_command(controller, world, world->card->transfer.values);
         break;
     case MAD_MAILBOX_WRITE_DATA:
         controller->stage = MAD_MAILBOX_WRITE_RESULT;
@@ -352,37 +356,61 @@ static void advance(mad_bridge *bridge, mad_instant now) {
  * Finds out how the command went that another bridge, or the card, is carrying
  * out.
  *
- * @param bridge The bridge.
- * @param now The current time.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  * @return Whether it has ended.
  */
-static bool finish_work(mad_bridge *bridge, mad_instant now) {
-    mad_command_reply reply;
-    if (mad_card_jobs_take_own_reply(bridge, &reply)) {
-        complete(bridge, now, &reply);
+static bool finish_work(mad_controller *controller,
+                        const mad_controller_world *world) {
+    if (controller->own.stage == MAD_OWN_REPLIED) {
+        controller->own.stage = MAD_OWN_NONE;
+        complete(controller, world, &controller->own.reply);
         return true;
     }
     const mad_command_request *request =
-        mad_requests_take_ended(&bridge->requests, MAD_USER_CONTROLLER);
+        mad_requests_take_ended(world->requests, MAD_USER_CONTROLLER);
     if (request == nullptr) {
         return false;
     }
-    complete(bridge, now, &request->reply);
+    complete(controller, world, &request->reply);
+    return true;
+}
+
+/**
+ * Begins to read the next command from the mailbox, if there is one and
+ * there is room for what it may write.
+ *
+ * @param controller The controller, which waits for a command.
+ * @param world What the bridge knows.
+ * @return Whether it has begun.
+ */
+static bool begin_reading(mad_controller *controller,
+                          const mad_controller_world *world) {
+    if (!controller->has_command) {
+        return false;
+    }
+    follow_route(controller, world);
+    mad_written_compare(controller, world);
+    if (!mad_written_has_room(controller)) {
+        return false;
+    }
+    controller->has_command = false;
+    controller->stage = MAD_MAILBOX_READ;
     return true;
 }
 
 /**
  * Takes the next step with the mailbox.
  *
- * @param bridge The bridge, whose card is a controller that runs.
- * @param now The current time.
+ * @param controller The controller, whose card is a controller that runs.
+ * @param world What the bridge knows.
  * @return Whether there may be another one at once.
  */
-static bool take_step(mad_bridge *bridge, mad_instant now) {
-    mad_controller *controller = &bridge->controller;
-    mad_card *card = &bridge->card;
+static bool take_step(mad_controller *controller,
+                      const mad_controller_world *world) {
+    mad_card *card = world->card;
     if (controller->stage == MAD_MAILBOX_WORK) {
-        return finish_work(bridge, now);
+        return finish_work(controller, world);
     }
     if (controller->is_asked) {
         // It only fails if the card stops, and then all of this starts again.
@@ -391,25 +419,17 @@ static bool take_step(mad_bridge *bridge, mad_instant now) {
             return false;
         }
         controller->is_asked = false;
-        advance(bridge, now);
+        advance(controller, world);
         return true;
     }
     if (card->transfer_stage != MAD_TRANSFER_NONE) {
         return false;
     }
-    if (controller->stage == MAD_MAILBOX_IDLE) {
-        if (!controller->has_command) {
-            return false;
-        }
-        follow_route(bridge, now);
-        mad_written_compare(bridge, now);
-        if (!mad_written_has_room(bridge)) {
-            return false;
-        }
-        controller->has_command = false;
-        controller->stage = MAD_MAILBOX_READ;
+    if (controller->stage == MAD_MAILBOX_IDLE &&
+        !begin_reading(controller, world)) {
+        return false;
     }
-    ask(bridge, now);
+    ask(controller, world);
     return false;
 }
 
@@ -418,9 +438,9 @@ static bool take_step(mad_bridge *bridge, mad_instant now) {
  * A card may have shown a command before the bridge looked at its interrupts,
  * so the mailbox is read once in any case.
  */
-void mad_controller_poll(mad_bridge *bridge, mad_instant now) {
-    mad_controller *controller = &bridge->controller;
-    mad_card *card = &bridge->card;
+const mad_command *mad_controller_poll(mad_controller *controller,
+                                       const mad_controller_world *world) {
+    mad_card *card = world->card;
     const bool is_active = card->phase == MAD_CARD_RUNNING &&
                            (card->identity.caps & MAD_CAP_HID) != 0;
     if (is_active != controller->is_active ||
@@ -429,34 +449,50 @@ void mad_controller_poll(mad_bridge *bridge, mad_instant now) {
         // Whatever it was doing with the card has failed. Without this, nobody
         // else could use the card again.
         (void)mad_card_take_transfer(card, MAD_USER_MAILBOX);
-        mad_requests_cancel(&bridge->requests, MAD_USER_CONTROLLER);
-        bridge->card_jobs.has_own_reply = false;
+        mad_requests_cancel(world->requests, MAD_USER_CONTROLLER);
         controller->is_active = is_active;
         controller->restarts = card->restarts;
         controller->has_command = is_active;
     }
     if (!is_active) {
-        return;
+        return nullptr;
     }
     if (mad_card_take_interrupts(card, MAD_INT_MAILBOX) != 0) {
         controller->has_command = true;
     }
-    notice_state(bridge, now);
+    notice_state(controller, world);
     bool goes_on = true;
     while (goes_on) {
-        goes_on = take_step(bridge, now);
+        goes_on = take_step(controller, world);
+        if (controller->own.stage == MAD_OWN_TO_DO) {
+            controller->own.stage = MAD_OWN_RUNNING;
+            return &controller->command;
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * @internal
+ * A reply only counts while the controller waits for one. Otherwise it is from
+ * before the controller restarted, and is dropped.
+ */
+void mad_controller_take_reply(mad_controller *controller,
+                               const mad_command_reply *reply) {
+    if (controller->own.stage == MAD_OWN_RUNNING) {
+        controller->own.stage = MAD_OWN_REPLIED;
+        controller->own.reply = *reply;
     }
 }
 
 /**
  *
  */
-mad_instant mad_controller_next_poll(const mad_bridge *bridge) {
-    const mad_controller *controller = &bridge->controller;
+mad_instant mad_controller_next_poll(const mad_controller *controller) {
     const mad_instant never = {MAD_NEVER};
     return controller->is_active && controller->has_command &&
                    controller->stage == MAD_MAILBOX_IDLE &&
-                   !mad_written_has_room(bridge)
-               ? mad_written_next_end(bridge)
+                   !mad_written_has_room(controller)
+               ? mad_written_next_end(controller)
                : never;
 }
