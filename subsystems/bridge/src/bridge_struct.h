@@ -15,14 +15,14 @@
 #include "bridge/action.h"
 #include "bridge/bridge.h"
 #include "card/card.h"
-#include "commands/commands.h"
+#include "card_jobs.h"
 #include "controller.h"
 #include "coordination.h"
 #include "events.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
 #include "reports.h"
-#include "requests.h"
+#include "requests/requests.h"
 #include "state/store.h"
 #include "wire/wire.h"
 
@@ -61,13 +61,13 @@ struct mad_bridge {
     mad_coordination coordination;
 
     /** The commands it has sent and received. */
-    mad_commands commands;
+    mad_requests requests;
 
     /** What it remembers about the settings of other cards. */
     mad_memory memory;
 
     /** The commands that wait for its own card. */
-    mad_requests requests;
+    mad_card_jobs card_jobs;
 
     /** What it remembers about its own card if that is a controller. */
     mad_controller controller;

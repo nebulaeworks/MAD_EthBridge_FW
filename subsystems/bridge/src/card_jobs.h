@@ -46,7 +46,7 @@ typedef struct mad_card_job {
 /**
  * The commands that wait for the card.
  */
-typedef struct mad_requests {
+typedef struct mad_card_jobs {
     /** How many there are. */
     uint8_t count;
 
@@ -62,7 +62,7 @@ typedef struct mad_requests {
 
     /** How that one went. */
     mad_command_reply own_reply;
-} mad_requests;
+} mad_card_jobs;
 
 #ifdef __cplusplus
 }

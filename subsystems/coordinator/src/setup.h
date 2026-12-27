@@ -12,10 +12,10 @@
 
 #include "base/types.h"
 #include "card/card.h"
-#include "commands/commands.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
 #include "queue.h"
+#include "requests/requests.h"
 #include "state/state.h"
 #include "wire/wire.h"
 
@@ -35,7 +35,7 @@ typedef struct mad_setup_world {
     mad_peers *peers;
 
     /** The commands that wait for an answer. */
-    mad_commands *commands;
+    mad_requests *requests;
 
     /** What is remembered about cards. */
     mad_memory *memory;

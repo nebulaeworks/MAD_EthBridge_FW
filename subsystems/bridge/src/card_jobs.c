@@ -16,11 +16,11 @@ static constexpr uint16_t KEPT_INTERRUPTS = MAD_INT_READY | MAD_INT_MAILBOX;
 static void finish(mad_bridge *bridge, mad_asker asker,
                    const mad_command_reply *reply) {
     if (asker.record != MAD_OWN_CONTROLLER) {
-        mad_commands_reply(&bridge->commands, asker.record, reply);
+        mad_requests_reply(&bridge->requests, asker.record, reply);
         return;
     }
-    bridge->requests.has_own_reply = true;
-    bridge->requests.own_reply = *reply;
+    bridge->card_jobs.has_own_reply = true;
+    bridge->card_jobs.own_reply = *reply;
 }
 
 /**
@@ -36,15 +36,15 @@ static void finish(mad_bridge *bridge, mad_asker asker,
  */
 static void add_job(mad_bridge *bridge, mad_asker asker,
                     const mad_command *command) {
-    mad_requests *requests = &bridge->requests;
+    mad_card_jobs *queue = &bridge->card_jobs;
     const bool is_own = asker.record == MAD_OWN_CONTROLLER;
-    if (requests->count >= (is_own ? MAD_JOBS_MAX : MAD_JOBS_MAX - 1)) {
+    if (queue->count >= (is_own ? MAD_JOBS_MAX : MAD_JOBS_MAX - 1)) {
         if (!is_own) {
-            mad_commands_forget(&bridge->commands, asker.record);
+            mad_requests_forget(&bridge->requests, asker.record);
         }
         return;
     }
-    mad_card_job *job = &requests->jobs[requests->count++];
+    mad_card_job *job = &queue->jobs[queue->count++];
     memset(job, 0, sizeof *job);
     job->asker = asker;
     job->transfer.user = MAD_USER_COMMANDS;
@@ -166,9 +166,9 @@ static mad_progress use_host(mad_bridge *bridge, mad_instant now,
 /**
  *
  */
-void mad_requests_carry_out(mad_bridge *bridge, mad_instant now,
-                            mad_asker asker, mad_bridge_id source,
-                            const mad_command *command) {
+void mad_card_jobs_carry_out(mad_bridge *bridge, mad_instant now,
+                             mad_asker asker, mad_bridge_id source,
+                             const mad_command *command) {
     const mad_progress progress =
         command->target.value == MAD_HOST_HANDLE
             ? use_host(bridge, now, command)
@@ -187,7 +187,7 @@ void mad_requests_carry_out(mad_bridge *bridge, mad_instant now,
  * @param is_done Whether the card has carried it out.
  */
 static void finish_job(mad_bridge *bridge, bool is_done) {
-    mad_requests *requests = &bridge->requests;
+    mad_card_jobs *queue = &bridge->card_jobs;
     const mad_transfer *transfer = &bridge->card.transfer;
     mad_command_reply reply = {.result = MAD_RESULT_NO_ANSWER};
     if (is_done) {
@@ -197,11 +197,11 @@ static void finish_job(mad_bridge *bridge, bool is_done) {
     for (uint8_t i = 0; i < reply.count; ++i) {
         reply.values[i] = transfer->values[i];
     }
-    finish(bridge, requests->jobs[0].asker, &reply);
-    requests->is_begun = false;
-    --requests->count;
-    for (uint8_t i = 0; i < requests->count; ++i) {
-        requests->jobs[i] = requests->jobs[i + 1];
+    finish(bridge, queue->jobs[0].asker, &reply);
+    queue->is_begun = false;
+    --queue->count;
+    for (uint8_t i = 0; i < queue->count; ++i) {
+        queue->jobs[i] = queue->jobs[i + 1];
     }
 }
 
@@ -210,15 +210,15 @@ static void finish_job(mad_bridge *bridge, bool is_done) {
  * If the card stops, every command fails at once, so that none of them reaches
  * another card that is plugged in next.
  */
-void mad_requests_finish(mad_bridge *bridge) {
-    const mad_requests *requests = &bridge->requests;
+void mad_card_jobs_finish(mad_bridge *bridge) {
+    const mad_card_jobs *queue = &bridge->card_jobs;
     mad_card *card = &bridge->card;
     const mad_transfer_stage stage =
         mad_card_take_transfer(card, MAD_USER_COMMANDS);
     if (stage == MAD_TRANSFER_DONE || stage == MAD_TRANSFER_FAILED) {
         finish_job(bridge, stage == MAD_TRANSFER_DONE);
     }
-    while (requests->count > 0 && card->phase != MAD_CARD_RUNNING) {
+    while (queue->count > 0 && card->phase != MAD_CARD_RUNNING) {
         finish_job(bridge, false);
     }
 }
@@ -226,24 +226,25 @@ void mad_requests_finish(mad_bridge *bridge) {
 /**
  *
  */
-bool mad_requests_take_own_reply(mad_bridge *bridge, mad_command_reply *reply) {
-    if (!bridge->requests.has_own_reply) {
+bool mad_card_jobs_take_own_reply(mad_bridge *bridge,
+                                  mad_command_reply *reply) {
+    if (!bridge->card_jobs.has_own_reply) {
         return false;
     }
-    bridge->requests.has_own_reply = false;
-    *reply = bridge->requests.own_reply;
+    bridge->card_jobs.has_own_reply = false;
+    *reply = bridge->card_jobs.own_reply;
     return true;
 }
 
 /**
  *
  */
-void mad_requests_begin(mad_bridge *bridge, mad_instant now) {
-    mad_requests *requests = &bridge->requests;
+void mad_card_jobs_begin(mad_bridge *bridge, mad_instant now) {
+    mad_card_jobs *queue = &bridge->card_jobs;
     mad_card *card = &bridge->card;
-    if (requests->count > 0 && !requests->is_begun &&
+    if (queue->count > 0 && !queue->is_begun &&
         card->transfer_stage == MAD_TRANSFER_NONE) {
-        requests->is_begun = true;
-        mad_card_ask(card, now, &requests->jobs[0].transfer);
+        queue->is_begun = true;
+        mad_card_ask(card, now, &queue->jobs[0].transfer);
     }
 }

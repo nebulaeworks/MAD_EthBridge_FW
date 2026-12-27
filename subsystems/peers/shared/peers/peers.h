@@ -40,30 +40,6 @@ typedef enum mad_place : uint8_t {
 } mad_place;
 
 /**
- * The interrupts of a bridge's own card, on their way to one other controller.
- */
-typedef struct mad_event_delivery {
-    /** What to send next. Its flags are 0 if there is nothing. */
-    mad_card_event waiting;
-
-    /** Whether an EVENT message has been sent, or is about to be, that has not
-     * been replied to. */
-    bool is_active;
-
-    /** What that one says. */
-    mad_card_event event;
-
-    /** Its REQUEST_ID, which stays the same if it is repeated. */
-    uint16_t id;
-
-    /** How many times it has been sent. */
-    uint8_t sent;
-
-    /** When to send it again, or give up. */
-    mad_instant due;
-} mad_event_delivery;
-
-/**
  * What a bridge knows about another one.
  */
 typedef struct mad_peer {
@@ -106,9 +82,6 @@ typedef struct mad_peer {
 
     /** When this bridge, as coordinator, may next write to its card. */
     mad_instant write_from;
-
-    /** What its controller is being told about this bridge's card. */
-    mad_event_delivery delivery;
 } mad_peer;
 
 /**

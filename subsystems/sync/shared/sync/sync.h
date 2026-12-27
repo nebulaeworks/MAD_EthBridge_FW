@@ -12,9 +12,9 @@
 #include "base/random.h"
 #include "base/types.h"
 #include "card/card.h"
-#include "commands/commands.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
+#include "requests/requests.h"
 #include "state/state.h"
 #include "state/store.h"
 #include "wire/wire.h"
@@ -141,7 +141,7 @@ typedef struct mad_sync_context {
     mad_memory *memory;
 
     /** Its commands, which hand out request IDs. */
-    mad_commands *commands;
+    mad_requests *requests;
 
     /** Spreads its messages out in time. */
     mad_random *random;

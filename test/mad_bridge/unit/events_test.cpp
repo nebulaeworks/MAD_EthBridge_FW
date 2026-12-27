@@ -270,6 +270,15 @@ TEST_CASE("Interrupts reach every controller") {
                 REQUIRE(event_frames(bench, MAD_FRAME_REQUEST).size() == 4);
             }
 
+            THEN("losing the link drops the message, and those that wait") {
+                bench.raise(MAD_INT_READY);
+                panel.run_for(1 * ms);
+                mad_bridge_set_link(bench.bridge.get(), {bench.now}, false);
+                mad_bridge_set_link(bench.bridge.get(), {bench.now}, true);
+                panel.run_for(300 * ms);
+                REQUIRE(event_frames(bench, MAD_FRAME_REQUEST).size() == 1);
+            }
+
             THEN("more interrupts wait for their turn, in one message") {
                 bench.raise(MAD_INT_READY);
                 panel.run_for(1 * ms);

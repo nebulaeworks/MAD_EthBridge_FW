@@ -29,7 +29,7 @@ static mad_coordinator_world make_world(mad_bridge *bridge, mad_instant now,
     return (mad_coordinator_world){
         .store = &bridge->store,
         .peers = &bridge->peers,
-        .commands = &bridge->commands,
+        .requests = &bridge->requests,
         .memory = &bridge->memory,
         .memory_world = mad_bridge_memory_world(bridge),
         .card = &bridge->card,
