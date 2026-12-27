@@ -87,6 +87,9 @@ typedef struct mad_controller_world {
      * coordinator go there. */
     mad_bridge_id follows;
 
+    /** An interrupt that the bridge's own card has just raised, or nullptr. */
+    const mad_card_event *interrupt;
+
     /** The current time. */
     mad_instant now;
 } mad_controller_world;
@@ -196,6 +199,91 @@ typedef struct mad_own_work {
     mad_command_reply reply;
 } mad_own_work;
 
+/** Interrupts of other cards that can wait for a bridge's own controller. */
+constexpr size_t MAD_INTERRUPTS_MAX = 16;
+
+/**
+ * An event, as a controller's registers hold it.
+ */
+typedef struct mad_event {
+    /** What has happened, see mad_event_type. */
+    uint16_t type;
+
+    /** The card that it is about, or MAD_HOST_HANDLE. */
+    mad_handle card;
+
+    /** The details. */
+    uint16_t flags;
+} mad_event;
+
+/**
+ * What a controller knows about a card that is there.
+ */
+typedef struct mad_told_card {
+    /** The bridge that the card is plugged into. */
+    mad_bridge_id bridge;
+
+    /** Its card ID. */
+    uint16_t id;
+
+    /** Its handle. */
+    mad_handle handle;
+
+    /** Its restart count. */
+    uint16_t restarts;
+
+    /** Bit n is set for card fault reason n. */
+    uint16_t faults;
+
+    /** Whether the controller knows that it is READY. */
+    bool is_added;
+} mad_told_card;
+
+/**
+ * What a bridge's own controller has been told, and what it still has to be.
+ */
+typedef struct mad_events {
+    /** Whether there was a controller that ran when this was last looked at. */
+    bool is_active;
+
+    /** The controller's restart count then. If it changes, everything here
+     * starts again from what is there at the time. */
+    uint16_t restarts;
+
+    /** Whether there is an event to send. */
+    bool has_event;
+
+    /** Whether the card has been asked to take it. */
+    bool is_asked;
+
+    /** The event. */
+    mad_event event;
+
+    /** Whether the controller knows everything about one state. */
+    bool is_settled;
+
+    /** That state. */
+    mad_state_version settled;
+
+    /** The sample rate that it knows. */
+    uint16_t rate;
+
+    /** The HOST_STATUS that it knows. */
+    uint16_t host_status;
+
+    /** How many cards it knows. */
+    uint16_t told_count;
+
+    /** Those cards. */
+    mad_told_card told[MAD_CARDS_MAX];
+
+    /** How many interrupts wait for it. */
+    uint8_t interrupt_count;
+
+    /** Those interrupts, at most one entry for each card. */
+    mad_card_event interrupts[MAD_INTERRUPTS_MAX];
+} mad_events;
+
 /**
  * What a bridge remembers about its own card if that is a controller.
  */
@@ -242,6 +330,9 @@ typedef struct mad_controller {
 
     /** Whether that state was still waiting to be applied. */
     bool was_waiting;
+
+    /** What it has been told, and what it still has to be. */
+    mad_events events;
 } mad_controller;
 
 /**
@@ -281,6 +372,40 @@ void mad_controller_take_reply(mad_controller *controller,
  */
 [[nodiscard]] mad_instant
 mad_controller_next_poll(const mad_controller *controller);
+
+/**
+ * Finds out what the controller has to be told, and tells it one thing at a
+ * time through the bridge's own card.
+ *
+ * @internal
+ * It starts again when the controller has restarted. An interrupt in the world
+ * waits for the controller, if there is one.
+ *
+ * @param controller The controller.
+ * @param world What the bridge knows.
+ */
+void mad_controller_poll_events(mad_controller *controller,
+                                const mad_controller_world *world);
+
+/**
+ * Adds an interrupt to those that wait for the controller. If the card has one
+ * already, the flags are added to it.
+ *
+ * @param controller The controller, which runs.
+ * @param interrupt The interrupt.
+ * @return Whether there was room. If not, the interrupt is lost.
+ */
+[[nodiscard]] bool
+mad_controller_add_interrupt(mad_controller *controller,
+                             const mad_card_event *interrupt);
+
+/**
+ * Whether there is a controller that runs.
+ *
+ * @param controller The controller.
+ * @return Whether it does.
+ */
+[[nodiscard]] bool mad_controller_is_active(const mad_controller *controller);
 
 #ifdef __cplusplus
 }

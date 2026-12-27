@@ -417,7 +417,7 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
     } else if (header.message == MAD_MESSAGE_COMMAND) {
         take_command_message(bridge, now, frame.source, &header, body);
     } else if (header.message == MAD_MESSAGE_EVENT) {
-        mad_events_take_message(bridge, now, frame.source, &header, body);
+        mad_interrupts_take_message(bridge, now, frame.source, &header, body);
     } else if (header.message == MAD_MESSAGE_REPORT) {
         const mad_streams_world world = mad_bridge_streams_world(bridge, now);
         mad_streams_take_message(&bridge->streams, &world, frame.source,
@@ -503,7 +503,7 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
         mad_power_apply_state(bridge, now);
     }
     mad_power_poll(bridge, now);
-    mad_events_poll(bridge, now);
+    mad_interrupts_poll(bridge, now);
     mad_card_jobs_begin(bridge, now);
     mad_own_card_give_orders(bridge);
     announce_changes(bridge, now);

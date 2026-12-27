@@ -5,7 +5,7 @@
  *
  * - bridge.c takes what happens and hands it to the others.
  * - power.c turns the system on, and starts again when that has happened.
- * - events.c tells controllers what has happened.
+ * - interrupts.c passes on the interrupts of cards, and takes those of others.
  * - card_jobs.c carries out commands from controllers, and from other bridges.
  * - own_card.c fits the bridge's own card into the system.
  * - following.c decides which coordinator to follow, and when to take over.
@@ -62,16 +62,18 @@ void mad_power_poll(mad_bridge *bridge, mad_instant now);
 void mad_power_apply_state(mad_bridge *bridge, mad_instant now);
 
 /** @}
- * @name events.c
+ * @name interrupts.c
  * @{ */
 
 /**
- * Finds out what controllers have to be told, and tells the bridge's own.
+ * Passes on the interrupts that the bridge's own card has raised, to the
+ * other bridges that have a controller and to its own, and has the controller
+ * told what it has to be.
  *
  * @param bridge The bridge.
  * @param now The current time.
  */
-void mad_events_poll(mad_bridge *bridge, mad_instant now);
+void mad_interrupts_poll(mad_bridge *bridge, mad_instant now);
 
 /**
  * Takes an EVENT message, or hands a reply to one to the requests.
@@ -82,10 +84,10 @@ void mad_events_poll(mad_bridge *bridge, mad_instant now);
  * @param header Its control header.
  * @param body What follows that.
  */
-void mad_events_take_message(mad_bridge *bridge, mad_instant now,
-                             mad_bridge_id source,
-                             const mad_control_header *header,
-                             const uint8_t *body);
+void mad_interrupts_take_message(mad_bridge *bridge, mad_instant now,
+                                 mad_bridge_id source,
+                                 const mad_control_header *header,
+                                 const uint8_t *body);
 
 /** @}
  * @name card_jobs.c

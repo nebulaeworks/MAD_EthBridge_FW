@@ -18,7 +18,6 @@
 #include "card_jobs.h"
 #include "controller/controller.h"
 #include "coordination.h"
-#include "events.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
 #include "requests/requests.h"
@@ -71,9 +70,6 @@ struct mad_bridge {
 
     /** What it remembers about its own card if that is a controller. */
     mad_controller controller;
-
-    /** What that controller has been told. */
-    mad_events events;
 
     /** What it has to send and receive, and what it knows about the inputs of
      * every card. */

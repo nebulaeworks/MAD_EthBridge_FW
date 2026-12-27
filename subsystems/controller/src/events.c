@@ -1,8 +1,7 @@
 #include <string.h>
 
-#include "base/time_units.h"
 #include "contract/registers.h"
-#include "internal.h"
+#include "controller/controller.h"
 
 /** The registers that hold an event. */
 static constexpr uint8_t EVENT_REGISTERS = 3;
@@ -117,47 +116,63 @@ static bool tell_changed(mad_events *events, const mad_state_card *entry) {
 }
 
 /**
- * Compares what the controller knows with the state in effect, and tells it
- * about the first difference.
+ * Tells the controller about the first difference between what it knows and
+ * the state in effect.
  *
  * @internal
  * Handles can move to other cards, so the controller first hears about all
  * those that are gone.
  *
- * @param bridge The bridge.
+ * @param events What the controller knows.
+ * @param state The state in effect.
+ * @return Whether there was one.
  */
-static void compare(mad_bridge *bridge) {
-    mad_events *events = &bridge->events;
-    const mad_state *state = &bridge->store.current;
-    const mad_handle host = {MAD_HOST_HANDLE};
+static bool tell_difference(mad_events *events, const mad_state *state) {
+    if (tell_removed(events, state)) {
+        return true;
+    }
+    for (size_t i = 0; i < state->card_count; ++i) {
+        const mad_state_card *entry = &state->cards[i];
+        // A coordinator that is not working properly could list a handle
+        // twice. Going back and forth between the two would never end.
+        if (entry->present &&
+            mad_state_find_handle(state, entry->handle) == entry &&
+            tell_changed(events, entry)) {
+            return true;
+        }
+    }
+    if (events->rate != state->rate) {
+        events->rate = state->rate;
+        tell(events, MAD_EVENT_RATE_CHANGED, (mad_handle){MAD_HOST_HANDLE},
+             state->rate);
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Compares what the controller knows with the state in effect, and tells it
+ * about the first difference.
+ *
+ * @param events What the controller knows.
+ * @param state The state in effect.
+ * @param host_status What the Host's STATUS register reads.
+ */
+static void compare(mad_events *events, const mad_state *state,
+                    uint16_t host_status) {
     if (!events->is_settled ||
         !mad_state_version_equal(events->settled, state->version)) {
         events->is_settled = false;
-        if (tell_removed(events, state)) {
-            return;
-        }
-        for (size_t i = 0; i < state->card_count; ++i) {
-            const mad_state_card *entry = &state->cards[i];
-            // A coordinator that is not working properly could list a handle
-            // twice. Going back and forth between the two would never end.
-            if (entry->present &&
-                mad_state_find_handle(state, entry->handle) == entry &&
-                tell_changed(events, entry)) {
-                return;
-            }
-        }
-        if (events->rate != state->rate) {
-            events->rate = state->rate;
-            tell(events, MAD_EVENT_RATE_CHANGED, host, state->rate);
+        if (tell_difference(events, state)) {
             return;
         }
         events->is_settled = true;
         events->settled = state->version;
     }
-    const uint16_t status = mad_bridge_host_status(bridge);
-    if (events->host_status != status) {
-        events->host_status = status;
-        tell(events, MAD_EVENT_HOST_STATUS, host, status);
+    if (events->host_status != host_status) {
+        events->host_status = host_status;
+        tell(events, MAD_EVENT_HOST_STATUS, (mad_handle){MAD_HOST_HANDLE},
+             host_status);
     }
 }
 
@@ -165,11 +180,12 @@ static void compare(mad_bridge *bridge) {
  * Starts with a controller that has just become READY. It reads for itself
  * what is there.
  *
- * @param bridge The bridge.
+ * @param events What the controller knows.
+ * @param state The state in effect.
+ * @param host_status What the Host's STATUS register reads.
  */
-static void begin(mad_bridge *bridge) {
-    mad_events *events = &bridge->events;
-    const mad_state *state = &bridge->store.current;
+static void begin(mad_events *events, const mad_state *state,
+                  uint16_t host_status) {
     for (size_t i = 0; i < state->card_count; ++i) {
         const mad_state_card *entry = &state->cards[i];
         if (entry->present) {
@@ -179,28 +195,7 @@ static void begin(mad_bridge *bridge) {
         }
     }
     events->rate = state->rate;
-    events->host_status = mad_bridge_host_status(bridge);
-}
-
-/**
- * Adds an interrupt to those that wait for the bridge's own controller.
- *
- * @param events What the controller knows.
- * @param interrupt The interrupt.
- * @return Whether there was room.
- */
-static bool add_interrupt(mad_events *events, const mad_card_event *interrupt) {
-    for (uint8_t i = 0; i < events->interrupt_count; ++i) {
-        if (events->interrupts[i].card.value == interrupt->card.value) {
-            events->interrupts[i].flags |= interrupt->flags;
-            return true;
-        }
-    }
-    if (events->interrupt_count == MAD_INTERRUPTS_MAX) {
-        return false;
-    }
-    events->interrupts[events->interrupt_count++] = *interrupt;
-    return true;
+    events->host_status = host_status;
 }
 
 /**
@@ -223,12 +218,11 @@ static void tell_interrupt(mad_events *events) {
 /**
  * Hands events to the bridge's own controller, one after another.
  *
- * @param bridge The bridge, whose controller runs.
- * @param now The current time.
+ * @param events What the controller knows.
+ * @param world What the bridge knows.
  */
-static void hand_over(mad_bridge *bridge, mad_instant now) {
-    mad_events *events = &bridge->events;
-    mad_card *card = &bridge->card;
+static void hand_over(mad_events *events, const mad_controller_world *world) {
+    mad_card *card = world->card;
     if (events->is_asked) {
         // It only fails if the card stops, and then all of this starts again.
         if (mad_card_take_transfer(card, MAD_USER_EVENTS) !=
@@ -239,7 +233,7 @@ static void hand_over(mad_bridge *bridge, mad_instant now) {
         events->has_event = false;
     }
     if (!events->has_event) {
-        compare(bridge);
+        compare(events, &world->store->current, world->host_status);
     }
     if (!events->has_event) {
         tell_interrupt(events);
@@ -252,105 +246,72 @@ static void hand_over(mad_bridge *bridge, mad_instant now) {
                                        .values = {events->event.type,
                                                   events->event.card.value,
                                                   events->event.flags}};
-        mad_card_ask(card, now, &transfer);
+        mad_card_ask(card, world->now, &transfer);
         events->is_asked = true;
     }
 }
 
 /**
- * Whether a peer has a controller.
+ * Starts again if the controller has stopped, started or restarted since the
+ * events were last handled.
  *
- * @param peer The peer.
- * @return Whether it has, as far as this bridge knows.
+ * @param controller The controller.
+ * @param world What the bridge knows.
  */
-static bool has_controller(const mad_peer *peer) {
-    return mad_peer_counts(peer) && peer->described &&
-           peer->message.sender.has_card &&
-           (peer->message.card.caps & MAD_CAP_HID) != 0;
-}
-
-/**
- * Passes on the interrupts that the bridge's own card has raised.
- *
- * @internal
- * They wait until the card is listed, because it has no handle before that.
- *
- * @param bridge The bridge.
- * @param now The current time.
- */
-static void pass_on_interrupts(mad_bridge *bridge, mad_instant now) {
-    const mad_state_card *own =
-        mad_state_find_card(&bridge->store.current, bridge->config.id);
-    if (own == nullptr || !own->present ||
-        own->card.id != bridge->card.identity.id) {
+static void follow_restart(mad_controller *controller,
+                           const mad_controller_world *world) {
+    mad_events *events = &controller->events;
+    if (events->is_active == controller->is_active &&
+        events->restarts == controller->restarts) {
         return;
     }
-    const uint16_t flags =
-        mad_card_take_interrupts(&bridge->card, (uint16_t)~MAD_INT_MAILBOX);
-    if (flags == 0) {
-        return;
-    }
-    const mad_card_event event = {.card = own->handle, .flags = flags};
-    if (bridge->events.is_active) {
-        (void)add_interrupt(&bridge->events, &event);
-    }
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        const mad_peer *peer = &bridge->peers.list[i];
-        if (has_controller(peer)) {
-            mad_requests_notify(&bridge->requests, now, peer->id, &event);
-        }
-    }
-}
-
-/**
- *
- */
-void mad_events_poll(mad_bridge *bridge, mad_instant now) {
-    mad_events *events = &bridge->events;
-    const mad_controller *controller = &bridge->controller;
-    if (events->is_active != controller->is_active ||
-        events->restarts != controller->restarts) {
-        memset(events, 0, sizeof *events);
-        (void)mad_card_take_transfer(&bridge->card, MAD_USER_EVENTS);
-        events->is_active = controller->is_active;
-        events->restarts = controller->restarts;
-        if (events->is_active) {
-            begin(bridge);
-        }
-    }
-    pass_on_interrupts(bridge, now);
+    memset(events, 0, sizeof *events);
+    (void)mad_card_take_transfer(world->card, MAD_USER_EVENTS);
+    events->is_active = controller->is_active;
+    events->restarts = controller->restarts;
     if (events->is_active) {
-        hand_over(bridge, now);
+        begin(events, &world->store->current, world->host_status);
     }
 }
 
 /**
- * @internal
- * If there is no room, the message is forgotten, as if it had been lost. Its
- * sender then repeats it.
+ *
  */
-void mad_events_take_message(mad_bridge *bridge, mad_instant now,
-                             mad_bridge_id source,
-                             const mad_control_header *header,
-                             const uint8_t *body) {
-    if (header->type == MAD_FRAME_REPLY) {
-        mad_requests_take_reply(&bridge->requests, source, header, body);
+void mad_controller_poll_events(mad_controller *controller,
+                                const mad_controller_world *world) {
+    follow_restart(controller, world);
+    mad_events *events = &controller->events;
+    if (!events->is_active) {
         return;
     }
-    mad_card_event event;
-    if (!mad_read_event(body, header->length, &event)) {
-        return;
+    if (world->interrupt != nullptr) {
+        (void)mad_controller_add_interrupt(controller, world->interrupt);
     }
-    uint8_t place;
-    if (!mad_requests_take_request(&bridge->requests, now, source, header,
-                                   &place)) {
-        return;
+    hand_over(events, world);
+}
+
+/**
+ *
+ */
+bool mad_controller_add_interrupt(mad_controller *controller,
+                                  const mad_card_event *interrupt) {
+    mad_events *events = &controller->events;
+    for (uint8_t i = 0; i < events->interrupt_count; ++i) {
+        if (events->interrupts[i].card.value == interrupt->card.value) {
+            events->interrupts[i].flags |= interrupt->flags;
+            return true;
+        }
     }
-    if (bridge->events.is_active && event.flags != 0 &&
-        !add_interrupt(&bridge->events, &event)) {
-        mad_requests_forget(&bridge->requests, place);
-        return;
+    if (events->interrupt_count == MAD_INTERRUPTS_MAX) {
+        return false;
     }
-    const mad_command_reply reply = {.result = MAD_RESULT_SUCCESS};
-    mad_requests_reply(&bridge->requests, place, &reply);
+    events->interrupts[events->interrupt_count++] = *interrupt;
+    return true;
+}
+
+/**
+ *
+ */
+bool mad_controller_is_active(const mad_controller *controller) {
+    return controller->is_active;
 }
