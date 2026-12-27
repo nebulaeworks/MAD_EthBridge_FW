@@ -71,7 +71,7 @@ void mad_card_expect_write(mad_card *card, const mad_transfer *transfer);
  * @param action Where to put what the hardware has to do.
  */
 void mad_card_begin_task(mad_card *card, mad_instant now, mad_card_work work,
-                         mad_action *action);
+                         mad_card_action *action);
 
 /**
  * Takes the result of a task that used the bus, if the card answered.

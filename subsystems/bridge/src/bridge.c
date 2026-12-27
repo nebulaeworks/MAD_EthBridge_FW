@@ -212,12 +212,12 @@ static void poll_sync(mad_bridge *bridge, mad_instant now) {
  *
  * @param bridge The bridge.
  * @param now The current time.
- * @param action Where to put it.
+ * @param frame Where to put it.
  * @return Whether there was anything to send.
  */
-static bool send_sync(mad_bridge *bridge, mad_instant now, mad_action *action) {
+static bool send_sync(mad_bridge *bridge, mad_instant now, mad_frame *frame) {
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
-    return mad_sync_send(&sync, now, action);
+    return mad_sync_send(&sync, now, frame);
 }
 
 /**
@@ -439,6 +439,45 @@ static void count_introduction(mad_bridge *bridge, mad_instant now) {
 }
 
 /**
+ * Finds the next thing to do for the bridge's audio or card.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param action Where to put it.
+ * @return Whether there was anything to do.
+ */
+static bool poll_local(mad_bridge *bridge, mad_instant now,
+                       mad_action *action) {
+    if (mad_streams_poll(bridge, action) ||
+        mad_reports_poll(bridge, now, action)) {
+        return true;
+    }
+    if (mad_card_poll(&bridge->card, now, &action->card)) {
+        action->kind = MAD_ACTION_CARD;
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Writes the next frame that one of the parts of the bridge has to send, other
+ * than the BRIDGE message.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param frame Where to put it.
+ * @return Whether there was one.
+ */
+static bool write_frame(mad_bridge *bridge, mad_instant now, mad_frame *frame) {
+    return mad_bridge_coordinator_send(bridge, now, frame) ||
+           send_sync(bridge, now, frame) ||
+           mad_commands_send(&bridge->commands, bridge->config.id, now,
+                             frame) ||
+           mad_events_send(bridge, now, frame) ||
+           mad_reports_send(bridge, frame);
+}
+
+/**
  *
  */
 bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
@@ -461,19 +500,14 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
     mad_own_card_give_orders(bridge);
     announce_changes(bridge, now);
 
-    if (mad_streams_poll(bridge, action) ||
-        mad_reports_poll(bridge, now, action) ||
-        mad_card_poll(&bridge->card, now, action)) {
+    if (poll_local(bridge, now, action)) {
         return true;
     }
     if (!bridge->link_up) {
         return false;
     }
-    if (mad_bridge_coordinator_send(bridge, now, action) ||
-        send_sync(bridge, now, action) ||
-        mad_commands_send(&bridge->commands, bridge->config.id, now, action) ||
-        mad_events_send(bridge, now, action) ||
-        mad_reports_send(bridge, action)) {
+    action->kind = MAD_ACTION_SEND_FRAME;
+    if (write_frame(bridge, now, &action->frame)) {
         return true;
     }
 
@@ -490,8 +524,7 @@ bool mad_bridge_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
 
     const mad_bridge_message message = mad_bridge_describe(bridge);
     write_urgent_parts(message, bridge->announced);
-    action->kind = MAD_ACTION_SEND_FRAME;
-    action->frame_size = mad_write_bridge_frame(&message, action->frame);
+    action->frame.size = mad_write_bridge_frame(&message, action->frame.bytes);
     return true;
 }
 

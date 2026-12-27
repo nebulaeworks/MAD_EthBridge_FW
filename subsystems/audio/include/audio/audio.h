@@ -271,7 +271,7 @@ void mad_audio_start(mad_audio *audio, const mad_audio_config *config);
 
 /**
  * Forgets every sample, because the audio clocks have been started. Call it
- * whenever MAD_ACTION_CARD_CLOCKS does that.
+ * whenever a MAD_ACTION_CARD does that.
  *
  * @param audio The audio.
  * @param now The time of the audio clocks.

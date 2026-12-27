@@ -13,7 +13,6 @@
 
 #include "base/clock.h"
 #include "base/types.h"
-#include "card/action.h"
 #include "card/card.h"
 #include "commands/commands.h"
 #include "contract/command.h"
@@ -296,12 +295,12 @@ void mad_coordinator_review(mad_coordinator *coordinator,
  * @param coordinator The coordinator's work.
  * @param world What it depends on, with what the bridge says about its own
  * card.
- * @param action Where to put what to send.
+ * @param frame Where to put what to send.
  * @return Whether there is anything to send.
  */
 [[nodiscard]] bool mad_coordinator_send(mad_coordinator *coordinator,
                                         const mad_coordinator_world *world,
-                                        mad_action *action);
+                                        mad_frame *frame);
 
 /**
  * What the coordinator announces, or would announce now.

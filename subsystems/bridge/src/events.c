@@ -360,17 +360,16 @@ void mad_events_poll(mad_bridge *bridge, mad_instant now) {
 /**
  *
  */
-bool mad_events_send(mad_bridge *bridge, mad_instant now, mad_action *action) {
+bool mad_events_send(mad_bridge *bridge, mad_instant now, mad_frame *frame) {
     for (size_t i = 0; i < bridge->peers.count; ++i) {
         mad_peer *peer = &bridge->peers.list[i];
         mad_event_delivery *delivery = &peer->delivery;
         if (delivery->is_active && mad_instant_reached(delivery->due, now)) {
             ++delivery->sent;
             delivery->due = mad_instant_after(now, REPLY_TIMEOUT);
-            action->kind = MAD_ACTION_SEND_FRAME;
-            action->frame_size =
+            frame->size =
                 mad_write_event_frame(&delivery->event, bridge->config.id,
-                                      peer->id, delivery->id, action->frame);
+                                      peer->id, delivery->id, frame->bytes);
             return true;
         }
     }

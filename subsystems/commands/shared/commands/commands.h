@@ -14,7 +14,6 @@
 #include <stdint.h>
 
 #include "base/types.h"
-#include "card/action.h"
 #include "wire/wire.h"
 
 #ifdef __cplusplus
@@ -248,11 +247,11 @@ void mad_commands_poll(mad_commands *commands, mad_instant now);
  * @param commands The commands.
  * @param own The bridge itself, which they come from.
  * @param now The current time.
- * @param action Where to put it.
+ * @param frame Where to put it.
  * @return Whether there was one.
  */
 [[nodiscard]] bool mad_commands_send(mad_commands *commands, mad_bridge_id own,
-                                     mad_instant now, mad_action *action);
+                                     mad_instant now, mad_frame *frame);
 
 /**
  * When the two functions above next have something to do.

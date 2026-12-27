@@ -230,6 +230,13 @@ class Node {
     void carry_out(const mad_action &action);
 
     /**
+     * Carries out one action that is for the card.
+     *
+     * @param action What to do.
+     */
+    void carry_out_card(const mad_card_action &action);
+
+    /**
      * Reads the card's registers, which takes as long as it would on a real
      * I2C bus.
      *

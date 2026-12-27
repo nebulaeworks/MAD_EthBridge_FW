@@ -437,8 +437,8 @@ TEST_CASE("A bridge passes on what it does not look after itself") {
             send(bench, command, peer_id, 1);
 
             THEN("they reach the card together") {
-                const mad_action action =
-                    bench.held_back.value_or(mad_action{});
+                const mad_card_action action =
+                    bench.held_back.value_or(mad_card_action{});
                 REQUIRE(action.count == 2);
                 REQUIRE(action.values[1] == 0x2222);
             }

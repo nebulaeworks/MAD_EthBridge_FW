@@ -409,21 +409,21 @@ static void check_state_survives(const mad_bridge *bridge) {
  *
  * @param network The network.
  * @param from Which bridge sent it.
- * @param action The action that asked for it.
+ * @param frame The frame.
  */
-static void send(fuzz_network *network, size_t from, const mad_action *action) {
-    if (action->frame_size < MAD_ETHERNET_HEADER_SIZE ||
-        action->frame_size > sizeof action->frame) {
+static void send(fuzz_network *network, size_t from, const mad_frame *frame) {
+    if (frame->size < MAD_ETHERNET_HEADER_SIZE ||
+        frame->size > sizeof frame->bytes) {
         abort();
     }
 #ifdef CHECKS_INITIALIZED
-    __msan_check_mem_is_initialized(action->frame, action->frame_size);
+    __msan_check_mem_is_initialized(frame->bytes, frame->size);
 #endif
-    check_readable(action->frame, action->frame_size);
+    check_readable(frame->bytes, frame->size);
     sent_frame *last = &network->last[from];
     last->from = from;
-    last->size = action->frame_size;
-    memcpy(last->bytes, action->frame, action->frame_size);
+    last->size = frame->size;
+    memcpy(last->bytes, frame->bytes, frame->size);
     if (network->queued < QUEUE_SIZE) {
         network->queue[network->queued++] = *last;
     }
@@ -466,7 +466,8 @@ static void update_interrupt(fuzz_network *network, size_t at) {
  * @param card The card.
  * @param action What to write.
  */
-static void write_controller(controller_card *card, const mad_action *action) {
+static void write_controller(controller_card *card,
+                             const mad_card_action *action) {
     for (size_t i = 0; i < action->count; ++i) {
         const size_t at = action->address / 2 + i;
         const uint16_t value = action->values[i];
@@ -493,10 +494,11 @@ static void write_controller(controller_card *card, const mad_action *action) {
  * @param at Which bridge asks.
  * @param action What it asks for.
  */
-static void answer(fuzz_network *network, size_t at, const mad_action *action) {
+static void answer(fuzz_network *network, size_t at,
+                   const mad_card_action *action) {
     controller_card *card = &network->controllers[at];
     const size_t count =
-        action->kind == MAD_ACTION_CARD_READ ? action->count : 0;
+        action->kind == MAD_CARD_ACTION_READ ? action->count : 0;
     const bool answered = card->is_used || (take(&network->input) & 1U) != 0;
     uint16_t *values = nullptr;
     if (answered && count > 0) {
@@ -539,7 +541,7 @@ static mad_shared_time audio_time(const fuzz_network *network, size_t at) {
  * @param action What it asks for.
  */
 static void switch_clocks(fuzz_network *network, size_t at,
-                          const mad_action *action) {
+                          const mad_card_action *action) {
     audio_side *side = network->audio[at];
     side->rate = action->on ? action->rate : 0;
     if (action->on) {
@@ -566,6 +568,30 @@ static void report_audio(fuzz_network *network, size_t at) {
 }
 
 /**
+ * Has a card do what a bridge asks of it.
+ *
+ * @param network The network.
+ * @param at Which bridge.
+ * @param action What it asks for.
+ */
+static void run_card(fuzz_network *network, size_t at,
+                     const mad_card_action *action) {
+    switch (action->kind) {
+    case MAD_CARD_ACTION_READ:
+    case MAD_CARD_ACTION_WRITE:
+        answer(network, at, action);
+        break;
+    case MAD_CARD_ACTION_POWER:
+    case MAD_CARD_ACTION_RESET:
+        reset_controller(&network->controllers[at]);
+        break;
+    case MAD_CARD_ACTION_CLOCKS:
+        switch_clocks(network, at, action);
+        break;
+    }
+}
+
+/**
  * Has a bridge do everything that it wants to do now.
  *
  * @param network The network.
@@ -579,19 +605,11 @@ static void run(fuzz_network *network, size_t at) {
             return;
         }
         switch (action.kind) {
+        case MAD_ACTION_CARD:
+            run_card(network, at, &action.card);
+            break;
         case MAD_ACTION_SEND_FRAME:
-            send(network, at, &action);
-            break;
-        case MAD_ACTION_CARD_READ:
-        case MAD_ACTION_CARD_WRITE:
-            answer(network, at, &action);
-            break;
-        case MAD_ACTION_CARD_POWER:
-        case MAD_ACTION_CARD_RESET:
-            reset_controller(&network->controllers[at]);
-            break;
-        case MAD_ACTION_CARD_CLOCKS:
-            switch_clocks(network, at, &action);
+            send(network, at, &action.frame);
             break;
         case MAD_ACTION_AUDIO_PLAN:
             mad_audio_set_plan(&network->audio[at]->audio,

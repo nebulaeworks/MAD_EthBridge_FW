@@ -71,7 +71,7 @@ struct Bench {
     std::vector<std::uint8_t> last_frame;
 
     /** Everything it asked for that concerns its card, in order. */
-    std::vector<mad_action> card_actions;
+    std::vector<mad_card_action> card_actions;
 
     /**
      * Starts the bridge.
@@ -95,12 +95,12 @@ struct Bench {
                 action.kind == MAD_ACTION_AUDIO_REPORT) {
                 continue;
             }
-            if (action.kind != MAD_ACTION_SEND_FRAME) {
-                card_actions.push_back(action);
-            } else if (action.frame[message] == MAD_MESSAGE_BRIDGE) {
+            if (action.kind == MAD_ACTION_CARD) {
+                card_actions.push_back(action.card);
+            } else if (action.frame.bytes[message] == MAD_MESSAGE_BRIDGE) {
                 sent.push_back(now);
-                last_frame.assign(action.frame,
-                                  action.frame + action.frame_size);
+                last_frame.assign(action.frame.bytes,
+                                  action.frame.bytes + action.frame.size);
             }
         }
     }
@@ -127,7 +127,7 @@ struct Bench {
      */
     void answer(const std::uint16_t *values) {
         REQUIRE_FALSE(card_actions.empty());
-        REQUIRE(card_actions.back().kind == MAD_ACTION_CARD_READ);
+        REQUIRE(card_actions.back().kind == MAD_CARD_ACTION_READ);
         card_actions.clear();
         mad_bridge_card_done(&bridge, {now}, true, values);
     }
@@ -135,7 +135,7 @@ struct Bench {
     /** Lets the read that the bridge last asked for fail. */
     void miss() {
         REQUIRE_FALSE(card_actions.empty());
-        REQUIRE(card_actions.back().kind == MAD_ACTION_CARD_READ);
+        REQUIRE(card_actions.back().kind == MAD_CARD_ACTION_READ);
         card_actions.clear();
         mad_bridge_card_done(&bridge, {now}, false, nullptr);
     }
@@ -363,7 +363,7 @@ TEST_CASE("A card is powered and reset and then identified") {
         const std::uint64_t plugged_in = bench.now;
         bench.collect();
         REQUIRE(bench.card_actions.size() == 1);
-        REQUIRE(bench.card_actions[0].kind == MAD_ACTION_CARD_POWER);
+        REQUIRE(bench.card_actions[0].kind == MAD_CARD_ACTION_POWER);
         REQUIRE(bench.card_actions[0].on);
 
         while (bench.card_actions.size() < 3) {
@@ -371,9 +371,9 @@ TEST_CASE("A card is powered and reset and then identified") {
             bench.collect();
         }
         REQUIRE(bench.now >= plugged_in + 10 * ms);
-        REQUIRE(bench.card_actions[1].kind == MAD_ACTION_CARD_RESET);
+        REQUIRE(bench.card_actions[1].kind == MAD_CARD_ACTION_RESET);
         REQUIRE_FALSE(bench.card_actions[1].on);
-        REQUIRE(bench.card_actions[2].kind == MAD_ACTION_CARD_READ);
+        REQUIRE(bench.card_actions[2].kind == MAD_CARD_ACTION_READ);
 
         WHEN("the card answers and is READY") {
             bench.answer(ready_card().data());
@@ -412,7 +412,7 @@ TEST_CASE("A card is powered and reset and then identified") {
 
                 bench.collect();
                 REQUIRE(bench.card_actions.size() == 1);
-                REQUIRE(bench.card_actions[0].kind == MAD_ACTION_CARD_WRITE);
+                REQUIRE(bench.card_actions[0].kind == MAD_CARD_ACTION_WRITE);
                 REQUIRE(bench.card_actions[0].address == MAD_REG_INT_FLAGS);
                 REQUIRE(bench.card_actions[0].count == 1);
                 REQUIRE(bench.card_actions[0].values[0] == MAD_INT_READY);
@@ -452,11 +452,11 @@ TEST_CASE("A card is powered and reset and then identified") {
 
                 bench.run_for(10 * ms - 1);
                 REQUIRE(bench.card_actions.size() == 1);
-                REQUIRE(bench.card_actions[0].kind == MAD_ACTION_CARD_RESET);
+                REQUIRE(bench.card_actions[0].kind == MAD_CARD_ACTION_RESET);
                 REQUIRE(bench.card_actions[0].on);
                 bench.run_for(1);
                 REQUIRE(bench.card_actions.size() == 3);
-                REQUIRE(bench.card_actions[1].kind == MAD_ACTION_CARD_RESET);
+                REQUIRE(bench.card_actions[1].kind == MAD_CARD_ACTION_RESET);
                 REQUIRE_FALSE(bench.card_actions[1].on);
 
                 bench.answer(ready_card().data());
@@ -469,7 +469,7 @@ TEST_CASE("A card is powered and reset and then identified") {
                 mad_bridge_set_card_present(&bench.bridge, {bench.now}, false);
                 bench.collect();
                 REQUIRE(bench.card_actions.size() == 1);
-                REQUIRE(bench.card_actions[0].kind == MAD_ACTION_CARD_POWER);
+                REQUIRE(bench.card_actions[0].kind == MAD_CARD_ACTION_POWER);
                 REQUIRE_FALSE(bench.card_actions[0].on);
                 REQUIRE(bench.bridge.card.identity.id == 0);
             }

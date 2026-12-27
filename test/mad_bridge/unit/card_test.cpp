@@ -41,7 +41,7 @@ constexpr std::uint16_t own_gain = 0x7000;
  */
 struct Step {
     /** What it was. */
-    mad_action action;
+    mad_card_action action;
 
     /** When, in nanoseconds. */
     std::uint64_t at;
@@ -153,27 +153,27 @@ struct Bench {
      *
      * @param action What it asks for.
      */
-    void carry_out(const mad_action &action) {
-        if (action.kind != MAD_ACTION_CARD_READ) {
+    void carry_out(const mad_card_action &action) {
+        if (action.kind != MAD_CARD_ACTION_READ) {
             steps.push_back({action, now});
         }
         const std::span held = std::span(registers).subspan(
-            action.kind == MAD_ACTION_CARD_READ ||
-                    action.kind == MAD_ACTION_CARD_WRITE
+            action.kind == MAD_CARD_ACTION_READ ||
+                    action.kind == MAD_CARD_ACTION_WRITE
                 ? action.address / 2
                 : 0);
         switch (action.kind) {
-        case MAD_ACTION_CARD_RESET:
-        case MAD_ACTION_CARD_POWER:
+        case MAD_CARD_ACTION_RESET:
+        case MAD_CARD_ACTION_POWER:
             reset();
             break;
-        case MAD_ACTION_CARD_CLOCKS:
+        case MAD_CARD_ACTION_CLOCKS:
             clocks = action.on;
             break;
-        case MAD_ACTION_CARD_READ:
+        case MAD_CARD_ACTION_READ:
             mad_card_done(&card, {now}, answers, held.data());
             return;
-        case MAD_ACTION_CARD_WRITE:
+        case MAD_CARD_ACTION_WRITE:
             if (answers && action.address == MAD_REG_INT_FLAGS) {
                 held[0] = 0;
             } else if (answers) {
@@ -183,10 +183,6 @@ struct Bench {
             lock();
             mad_card_done(&card, {now}, answers, nullptr);
             return;
-        case MAD_ACTION_AUDIO_PLAN:
-        case MAD_ACTION_AUDIO_REPORT:
-        case MAD_ACTION_SEND_FRAME:
-            FAIL("that is not up to a card");
         }
         lock();
     }
@@ -200,7 +196,7 @@ struct Bench {
         const std::uint64_t end = now + duration;
         int left = 10000;
         do {
-            mad_action action;
+            mad_card_action action;
             while (mad_card_poll(&card, {now}, &action)) {
                 REQUIRE(--left > 0);
                 carry_out(action);
@@ -256,9 +252,10 @@ struct Bench {
      * @return Its place among the steps, or their number if there is none.
      */
     [[nodiscard]] std::size_t
-    find(mad_action_kind kind, std::uint8_t address = MAD_REG_CONTROL) const {
+    find(mad_card_action_kind kind,
+         std::uint8_t address = MAD_REG_CONTROL) const {
         const auto found = std::ranges::find_if(steps, [&](const Step &step) {
-            return step.action.kind == kind && (kind != MAD_ACTION_CARD_WRITE ||
+            return step.action.kind == kind && (kind != MAD_CARD_ACTION_WRITE ||
                                                 step.action.address == address);
         });
         return static_cast<std::size_t>(found - steps.begin());
@@ -300,9 +297,9 @@ TEST_CASE("A card is unmuted once it has locked to its clocks") {
             THEN("it has its rate and clocks first, and is unmuted last") {
                 REQUIRE(bench.is_heard());
                 const auto rate =
-                    bench.find(MAD_ACTION_CARD_WRITE, MAD_REG_RATE);
-                const auto clocks = bench.find(MAD_ACTION_CARD_CLOCKS);
-                const auto enable = bench.find(MAD_ACTION_CARD_WRITE);
+                    bench.find(MAD_CARD_ACTION_WRITE, MAD_REG_RATE);
+                const auto clocks = bench.find(MAD_CARD_ACTION_CLOCKS);
+                const auto enable = bench.find(MAD_CARD_ACTION_WRITE);
                 REQUIRE(rate < clocks);
                 REQUIRE(clocks < enable);
                 REQUIRE(bench.steps[clocks].action.on);
@@ -374,10 +371,10 @@ TEST_CASE("A card is unmuted once it has locked to its clocks") {
                 REQUIRE(mute.action.values[0] ==
                         (MAD_CONTROL_ENABLE | MAD_CONTROL_MUTE));
                 const Step &stopped = bench.steps[1];
-                REQUIRE(stopped.action.kind == MAD_ACTION_CARD_CLOCKS);
+                REQUIRE(stopped.action.kind == MAD_CARD_ACTION_CLOCKS);
                 REQUIRE_FALSE(stopped.action.on);
                 REQUIRE(stopped.at == jump + 20 * ms);
-                REQUIRE(bench.steps[2].action.kind == MAD_ACTION_CARD_CLOCKS);
+                REQUIRE(bench.steps[2].action.kind == MAD_CARD_ACTION_CLOCKS);
                 REQUIRE(bench.steps[2].action.on);
                 REQUIRE(bench.steps[3].action.values[0] == MAD_CONTROL_ENABLE);
                 REQUIRE(bench.is_heard());
@@ -414,7 +411,7 @@ TEST_CASE("A card is unmuted once it has locked to its clocks") {
             THEN("they are started once, and never stopped") {
                 const auto count =
                     std::ranges::count_if(bench.steps, [](const Step &step) {
-                        return step.action.kind == MAD_ACTION_CARD_CLOCKS;
+                        return step.action.kind == MAD_CARD_ACTION_CLOCKS;
                     });
                 REQUIRE(count == 1);
                 REQUIRE(bench.clocks);
@@ -490,8 +487,8 @@ TEST_CASE("A card has its settings back before it is heard") {
                      {MAD_REG_INPUT_GAIN_1, MAD_REG_INPUT_PAN_1,
                       MAD_REG_INPUT_ENABLE}) {
                     CAPTURE(address);
-                    REQUIRE(bench.find(MAD_ACTION_CARD_WRITE, address) <
-                            bench.find(MAD_ACTION_CARD_WRITE));
+                    REQUIRE(bench.find(MAD_CARD_ACTION_WRITE, address) <
+                            bench.find(MAD_CARD_ACTION_WRITE));
                 }
             }
         }
@@ -566,7 +563,7 @@ TEST_CASE("A card is muted while its sample rate changes") {
                 REQUIRE(bench.steps.size() == 5);
                 REQUIRE(bench.steps[0].action.values[0] ==
                         (MAD_CONTROL_ENABLE | MAD_CONTROL_MUTE));
-                REQUIRE(bench.steps[1].action.kind == MAD_ACTION_CARD_CLOCKS);
+                REQUIRE(bench.steps[1].action.kind == MAD_CARD_ACTION_CLOCKS);
                 REQUIRE_FALSE(bench.steps[1].action.on);
                 REQUIRE(bench.steps[1].at - bench.steps[0].at == 20 * ms);
                 REQUIRE(bench.steps[2].action.address == MAD_REG_RATE);
@@ -633,7 +630,7 @@ TEST_CASE("A card is shut down before its power goes off") {
                 REQUIRE(bench.steps[0].action.values[0] ==
                         (MAD_CONTROL_ENABLE | MAD_CONTROL_MUTE |
                          MAD_CONTROL_SHUTDOWN));
-                REQUIRE(bench.steps[1].action.kind == MAD_ACTION_CARD_POWER);
+                REQUIRE(bench.steps[1].action.kind == MAD_CARD_ACTION_POWER);
                 REQUIRE_FALSE(bench.steps[1].action.on);
                 REQUIRE(bench.card.phase == MAD_CARD_OFF);
                 REQUIRE(mad_card_next_poll(&bench.card).ns == MAD_NEVER);
@@ -646,7 +643,7 @@ TEST_CASE("A card is shut down before its power goes off") {
 
             THEN("it loses its power after half a second") {
                 REQUIRE(bench.steps.back().action.kind ==
-                        MAD_ACTION_CARD_POWER);
+                        MAD_CARD_ACTION_POWER);
                 REQUIRE(bench.steps.back().at == began + 500 * ms);
                 // It is told again as long as it has not answered.
                 REQUIRE((bench.steps.size() > 2) == !bench.answers);
@@ -674,7 +671,7 @@ TEST_CASE("A card is shut down before its power goes off") {
             THEN("it still goes off first, and then has forgotten its volume") {
                 REQUIRE(bench.steps.size() >= 3);
                 REQUIRE_FALSE(bench.steps[1].action.on);
-                REQUIRE(bench.steps[2].action.kind == MAD_ACTION_CARD_POWER);
+                REQUIRE(bench.steps[2].action.kind == MAD_CARD_ACTION_POWER);
                 REQUIRE(bench.steps[2].action.on);
                 REQUIRE(bench.card.phase == MAD_CARD_RUNNING);
                 REQUIRE(bench.reg(MAD_REG_GAIN_L) == own_gain);
@@ -696,7 +693,7 @@ TEST_CASE("A card is shut down before its power goes off") {
             bench.run_for(1 * second);
 
             THEN("it is reset, and has forgotten its volume") {
-                REQUIRE(bench.steps[0].action.kind == MAD_ACTION_CARD_RESET);
+                REQUIRE(bench.steps[0].action.kind == MAD_CARD_ACTION_RESET);
                 REQUIRE(bench.card.phase == MAD_CARD_RUNNING);
                 REQUIRE(bench.reg(MAD_REG_GAIN_L) == own_gain);
                 REQUIRE(bench.card.own.values.gain_left == own_gain);
@@ -726,9 +723,9 @@ TEST_CASE("A card's interrupts are noticed at once") {
             bench.reg(MAD_REG_INT_FLAGS) = MAD_INT_MAILBOX | MAD_INT_BAD_RATE;
             mad_card_set_interrupt(&bench.card, {bench.now}, true);
             REQUIRE(mad_card_next_poll(&bench.card).ns <= bench.now);
-            mad_action action;
+            mad_card_action action;
             REQUIRE(mad_card_poll(&bench.card, {bench.now}, &action));
-            REQUIRE(action.kind == MAD_ACTION_CARD_READ);
+            REQUIRE(action.kind == MAD_CARD_ACTION_READ);
             bench.carry_out(action);
 
             THEN("nothing is passed on before the flags are cleared") {
@@ -851,7 +848,7 @@ TEST_CASE("Any registers of a card can be read and written") {
             bench.run_for(500 * ms);
 
             THEN("the card restarts, and gets its settings back") {
-                REQUIRE(bench.find(MAD_ACTION_CARD_RESET) == 0);
+                REQUIRE(bench.find(MAD_CARD_ACTION_RESET) == 0);
                 REQUIRE(bench.is_heard());
                 REQUIRE(bench.reg(MAD_REG_GAIN_L) == 77);
                 REQUIRE(bench.card.faults == 0);

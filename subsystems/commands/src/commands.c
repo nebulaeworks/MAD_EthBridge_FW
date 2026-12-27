@@ -260,23 +260,22 @@ void mad_commands_poll(mad_commands *commands, mad_instant now) {
  *
  * @param commands The commands.
  * @param own The bridge itself, which it comes from.
- * @param action Where to put it.
+ * @param frame Where to put it.
  * @return Whether there was one.
  */
 static bool send_reply(mad_commands *commands, mad_bridge_id own,
-                       mad_action *action) {
+                       mad_frame *frame) {
     for (size_t i = 0; i < MAD_RECORDS_MAX; ++i) {
         mad_request_record *record = &commands->records[i];
         if (record->reply_due) {
             record->reply_due = false;
-            action->kind = MAD_ACTION_SEND_FRAME;
-            action->frame_size =
+            frame->size =
                 record->is_event
                     ? mad_write_event_reply_frame(own, record->source,
-                                                  record->id, action->frame)
+                                                  record->id, frame->bytes)
                     : mad_write_command_reply_frame(&record->reply, own,
                                                     record->source, record->id,
-                                                    action->frame);
+                                                    frame->bytes);
             return true;
         }
     }
@@ -287,8 +286,8 @@ static bool send_reply(mad_commands *commands, mad_bridge_id own,
  *
  */
 bool mad_commands_send(mad_commands *commands, mad_bridge_id own,
-                       mad_instant now, mad_action *action) {
-    if (send_reply(commands, own, action)) {
+                       mad_instant now, mad_frame *frame) {
+    if (send_reply(commands, own, frame)) {
         return true;
     }
     for (size_t i = 0; i < MAD_USER_COUNT; ++i) {
@@ -296,10 +295,9 @@ bool mad_commands_send(mad_commands *commands, mad_bridge_id own,
         if (request->active && mad_instant_reached(request->due, now)) {
             ++request->sent;
             request->due = mad_instant_after(now, REPLY_TIMEOUT);
-            action->kind = MAD_ACTION_SEND_FRAME;
-            action->frame_size =
+            frame->size =
                 mad_write_command_frame(&request->command, own, request->target,
-                                        request->id, action->frame);
+                                        request->id, frame->bytes);
             return true;
         }
     }
