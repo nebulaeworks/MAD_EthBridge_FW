@@ -132,7 +132,7 @@ struct Bench {
     std::optional<std::uint8_t> slow_address;
 
     /** The read or write that it has not answered yet. */
-    std::optional<mad_action> held_back;
+    std::optional<mad_card_action> held_back;
 
     /**
      * Starts the bridge.
@@ -176,25 +176,37 @@ struct Bench {
      * @param action What it asks for.
      */
     void carry_out(const mad_action &action) {
-        const std::size_t first = action.address / 2;
         if (action.kind == MAD_ACTION_SEND_FRAME) {
-            sent.emplace_back(action.frame, action.frame + action.frame_size);
+            sent.emplace_back(action.frame.bytes,
+                              action.frame.bytes + action.frame.size);
         } else if (action.kind == MAD_ACTION_AUDIO_PLAN) {
             plans.push_back(action.plan);
         } else if (action.kind == MAD_ACTION_AUDIO_REPORT) {
             mad_bridge_audio_report(bridge.get(), {now}, &audio_report);
-        } else if (!has_card) {
+        } else if (action.kind == MAD_ACTION_CARD) {
+            carry_out_card(action.card);
+        }
+    }
+
+    /**
+     * Does what the bridge asks of the card.
+     *
+     * @param action What it asks for.
+     */
+    void carry_out_card(const mad_card_action &action) {
+        const std::size_t first = action.address / 2;
+        if (!has_card) {
             return;
-        } else if (action.kind == MAD_ACTION_CARD_POWER ||
-                   (action.kind == MAD_ACTION_CARD_RESET && action.on)) {
+        } else if (action.kind == MAD_CARD_ACTION_POWER ||
+                   (action.kind == MAD_CARD_ACTION_RESET && action.on)) {
             registers = reset_values;
         } else if (slow_address == action.address &&
-                   (action.kind == MAD_ACTION_CARD_READ ||
-                    action.kind == MAD_ACTION_CARD_WRITE)) {
+                   (action.kind == MAD_CARD_ACTION_READ ||
+                    action.kind == MAD_CARD_ACTION_WRITE)) {
             held_back = action;
-        } else if (action.kind == MAD_ACTION_CARD_READ) {
+        } else if (action.kind == MAD_CARD_ACTION_READ) {
             mad_bridge_card_done(bridge.get(), {now}, true, &registers[first]);
-        } else if (action.kind == MAD_ACTION_CARD_WRITE) {
+        } else if (action.kind == MAD_CARD_ACTION_WRITE) {
             for (std::size_t i = 0; i < action.count; ++i) {
                 registers.at(first + i) = action.address == MAD_REG_INT_FLAGS
                                               ? std::uint16_t{0}
@@ -219,7 +231,7 @@ struct Bench {
     void answer_now() {
         slow_address.reset();
         if (held_back) {
-            carry_out(*held_back);
+            carry_out_card(*held_back);
             held_back.reset();
         }
         run_for(0);

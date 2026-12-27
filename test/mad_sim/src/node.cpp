@@ -281,38 +281,12 @@ void Node::run() {
  */
 void Node::carry_out(const mad_action &action) {
     switch (action.kind) {
+    case MAD_ACTION_CARD:
+        carry_out_card(action.card);
+        break;
     case MAD_ACTION_SEND_FRAME:
-        network_.send(port_,
-                      Frame(action.frame, action.frame + action.frame_size));
-        break;
-    case MAD_ACTION_CARD_POWER:
-        if (card_) {
-            card_->set_reset(true);
-            card_->set_clocks(false);
-            card_->set_power(action.on);
-        }
-        if (audio_) {
-            audio_->set_clocks(false, 0);
-        }
-        break;
-    case MAD_ACTION_CARD_RESET:
-        if (card_) {
-            card_->set_reset(action.on);
-        }
-        break;
-    case MAD_ACTION_CARD_CLOCKS:
-        if (card_) {
-            card_->set_clocks(action.on);
-        }
-        if (audio_) {
-            audio_->set_clocks(action.on, action.rate);
-        }
-        break;
-    case MAD_ACTION_CARD_READ:
-        read_card(action.address, action.count);
-        break;
-    case MAD_ACTION_CARD_WRITE:
-        write_card(action.address, std::span(action.values, action.count));
+        network_.send(port_, Frame(action.frame.bytes,
+                                   action.frame.bytes + action.frame.size));
         break;
     case MAD_ACTION_AUDIO_PLAN:
         if (audio_) {
@@ -324,6 +298,43 @@ void Node::carry_out(const mad_action &action) {
             const mad_audio_report report = audio_->take_report();
             mad_bridge_audio_report(bridge_, local_now(), &report);
         }
+        break;
+    }
+}
+
+/**
+ *
+ */
+void Node::carry_out_card(const mad_card_action &action) {
+    switch (action.kind) {
+    case MAD_CARD_ACTION_POWER:
+        if (card_) {
+            card_->set_reset(true);
+            card_->set_clocks(false);
+            card_->set_power(action.on);
+        }
+        if (audio_) {
+            audio_->set_clocks(false, 0);
+        }
+        break;
+    case MAD_CARD_ACTION_RESET:
+        if (card_) {
+            card_->set_reset(action.on);
+        }
+        break;
+    case MAD_CARD_ACTION_CLOCKS:
+        if (card_) {
+            card_->set_clocks(action.on);
+        }
+        if (audio_) {
+            audio_->set_clocks(action.on, action.rate);
+        }
+        break;
+    case MAD_CARD_ACTION_READ:
+        read_card(action.address, action.count);
+        break;
+    case MAD_CARD_ACTION_WRITE:
+        write_card(action.address, std::span(action.values, action.count));
         break;
     }
 }

@@ -11,7 +11,6 @@
 #include "coordinator/coordinator.h"
 
 #include "base/types.h"
-#include "card/action.h"
 #include "state/state.h"
 #include "wire/wire.h"
 
@@ -64,11 +63,11 @@ void mad_broadcast_change_link(mad_broadcast *broadcast, bool link_up,
  * @param broadcast What the coordinator remembers about what it sends.
  * @param now The current time.
  * @param message What the coordinator says about itself.
- * @param action Where to put what to send.
+ * @param frame Where to put what to send.
  */
 void mad_broadcast_announce(mad_broadcast *broadcast, mad_instant now,
                             const mad_coordinator_message *message,
-                            mad_action *action);
+                            mad_frame *frame);
 
 /**
  * Makes the next part of the state, if one is due.
@@ -77,14 +76,14 @@ void mad_broadcast_announce(mad_broadcast *broadcast, mad_instant now,
  * @param now The current time.
  * @param state The state that is held.
  * @param from The bridge that sends it.
- * @param action Where to put what to send.
+ * @param frame Where to put what to send.
  * @return Whether there is anything to send.
  */
 [[nodiscard]] bool mad_broadcast_send_state(mad_broadcast *broadcast,
                                             mad_instant now,
                                             const mad_state *state,
                                             mad_bridge_id from,
-                                            mad_action *action);
+                                            mad_frame *frame);
 
 /**
  * The last announcement.

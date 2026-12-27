@@ -147,16 +147,16 @@ mad_coordinator_announcement(const mad_coordinator *coordinator,
  */
 bool mad_coordinator_send(mad_coordinator *coordinator,
                           const mad_coordinator_world *world,
-                          mad_action *action) {
+                          mad_frame *frame) {
     mad_broadcast *broadcast = &coordinator->broadcast;
     if (mad_broadcast_is_announcing(broadcast, world->now)) {
         const mad_coordinator_message message = describe(world);
-        mad_broadcast_announce(broadcast, world->now, &message, action);
+        mad_broadcast_announce(broadcast, world->now, &message, frame);
         return true;
     }
     return mad_broadcast_send_state(broadcast, world->now,
                                     mad_store_held(world->store),
-                                    world->memory_world.own, action);
+                                    world->memory_world.own, frame);
 }
 
 /**

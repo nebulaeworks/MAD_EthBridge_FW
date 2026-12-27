@@ -286,14 +286,13 @@ bool mad_reports_poll(mad_bridge *bridge, mad_instant now, mad_action *action) {
 /**
  *
  */
-bool mad_reports_send(mad_bridge *bridge, mad_action *action) {
+bool mad_reports_send(mad_bridge *bridge, mad_frame *frame) {
     if (!bridge->reports.is_waiting) {
         return false;
     }
     bridge->reports.is_waiting = false;
-    action->kind = MAD_ACTION_SEND_FRAME;
-    action->frame_size = mad_write_report_frame(
-        &bridge->reports.own, bridge->config.id, action->frame);
+    frame->size = mad_write_report_frame(&bridge->reports.own,
+                                         bridge->config.id, frame->bytes);
     return true;
 }
 

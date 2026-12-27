@@ -225,9 +225,9 @@ static mad_card_work next_settings_work(const mad_card *card) {
  * @param values What to write.
  * @param count How many registers, up to MAD_VALUES_MAX.
  */
-static void put_write(mad_action *action, uint8_t address,
+static void put_write(mad_card_action *action, uint8_t address,
                       const uint16_t *values, uint8_t count) {
-    action->kind = MAD_ACTION_CARD_WRITE;
+    action->kind = MAD_CARD_ACTION_WRITE;
     action->address = address;
     action->count = count;
     for (uint8_t i = 0; i < count; ++i) {
@@ -242,7 +242,8 @@ static void put_write(mad_action *action, uint8_t address,
  * @param now The current time.
  * @param action Where to put the write.
  */
-static void write_levels(mad_card *card, mad_instant now, mad_action *action) {
+static void write_levels(mad_card *card, mad_instant now,
+                         mad_card_action *action) {
     const mad_card_settings *wanted = settings_for(card);
     mad_card_registers *held = &card->registers;
     const uint16_t control = control_for(card);
@@ -400,13 +401,13 @@ mad_card_task mad_card_next_task(const mad_card *card) {
  *
  */
 void mad_card_begin_task(mad_card *card, mad_instant now, mad_card_work work,
-                         mad_action *action) {
+                         mad_card_action *action) {
     const mad_card_settings *wanted = settings_for(card);
     mad_card_registers *held = &card->registers;
     card->doing = work;
     switch (work) {
     case MAD_WORK_READ_MIXER:
-        action->kind = MAD_ACTION_CARD_READ;
+        action->kind = MAD_CARD_ACTION_READ;
         action->address = MAD_REG_INPUT_GAIN_1;
         action->count = 2 * MAD_MIXER_INPUTS;
         break;
@@ -417,7 +418,7 @@ void mad_card_begin_task(mad_card *card, mad_instant now, mad_card_work work,
         card->is_misaligned = false;
         card->status = (uint16_t)(card->status & ~MAD_STATUS_CLOCK_LOCK);
         card->lock_from = now;
-        action->kind = MAD_ACTION_CARD_CLOCKS;
+        action->kind = MAD_CARD_ACTION_CLOCKS;
         action->on = card->clocks_on;
         action->rate = card->orders.rate;
         break;

@@ -58,16 +58,15 @@ bool mad_broadcast_is_announcing(const mad_broadcast *broadcast,
  */
 void mad_broadcast_announce(mad_broadcast *broadcast, mad_instant now,
                             const mad_coordinator_message *message,
-                            mad_action *action) {
+                            mad_frame *frame) {
     while (mad_instant_reached(broadcast->announce_due, now)) {
         broadcast->announce_due =
             mad_instant_after(broadcast->announce_due, ANNOUNCE_INTERVAL);
     }
     broadcast->announced = *message;
     broadcast->has_announced = true;
-    action->kind = MAD_ACTION_SEND_FRAME;
-    action->frame_size =
-        mad_write_coordinator_frame(&broadcast->announced, action->frame);
+    frame->size =
+        mad_write_coordinator_frame(&broadcast->announced, frame->bytes);
 }
 
 /**
@@ -75,15 +74,14 @@ void mad_broadcast_announce(mad_broadcast *broadcast, mad_instant now,
  */
 bool mad_broadcast_send_state(mad_broadcast *broadcast, mad_instant now,
                               const mad_state *state, mad_bridge_id from,
-                              mad_action *action) {
+                              mad_frame *frame) {
     if (broadcast->rounds == 0 ||
         !mad_instant_reached(broadcast->part_due, now)) {
         return false;
     }
     const mad_state_envelope envelope = {.from = from};
-    action->kind = MAD_ACTION_SEND_FRAME;
-    action->frame_size = mad_write_state_frame(state, nullptr, broadcast->part,
-                                               &envelope, action->frame);
+    frame->size = mad_write_state_frame(state, nullptr, broadcast->part,
+                                        &envelope, frame->bytes);
     broadcast->part_due = mad_instant_after(now, PART_INTERVAL);
     if (++broadcast->part == mad_state_part_count(state, nullptr)) {
         --broadcast->rounds;

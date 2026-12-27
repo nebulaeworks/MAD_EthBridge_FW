@@ -103,7 +103,7 @@ add_subsystem(card
     PUBLIC_HEADERS ${card_HEADERS}
     SHARED_HEADERS ${card_SHARED}
     INCLUDE_DIRS subsystems/card/include subsystems/card/shared
-    DEPENDS audio base contract wire
+    DEPENDS base contract
 )
 
 add_subsystem(state
@@ -131,7 +131,7 @@ add_subsystem(commands
     SOURCES ${commands_SOURCES}
     SHARED_HEADERS ${commands_SHARED}
     INCLUDE_DIRS subsystems/commands/shared
-    DEPENDS base card wire
+    DEPENDS base wire
 )
 
 add_subsystem(peers

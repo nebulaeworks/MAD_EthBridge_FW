@@ -15,7 +15,7 @@
 
 #include "base/clock.h"
 #include "base/types.h"
-#include "card/action.h"
+#include "bridge/action.h"
 #include "wire/wire.h"
 
 #ifdef __cplusplus
@@ -120,7 +120,7 @@ void mad_bridge_set_card_interrupt(mad_bridge *bridge, mad_instant now,
                                    bool low);
 
 /**
- * Takes the result of a MAD_ACTION_CARD_READ or MAD_ACTION_CARD_WRITE.
+ * Takes the result of a MAD_CARD_ACTION_READ or MAD_CARD_ACTION_WRITE.
  *
  * @param bridge The bridge.
  * @param now The current time.

@@ -301,18 +301,18 @@ static mad_instant next_shutdown_step(const mad_card *card) {
  * @return Whether there is anything to do yet.
  */
 static bool go_on_shutting_down(mad_card *card, mad_instant now,
-                                mad_action *action) {
+                                mad_card_action *action) {
     if (!mad_instant_reached(next_shutdown_step(card), now)) {
         return false;
     }
     if (card->is_told) {
         card->doing = MAD_WORK_READ;
-        action->kind = MAD_ACTION_CARD_READ;
+        action->kind = MAD_CARD_ACTION_READ;
         action->address = MAD_REG_ID;
         action->count = MAD_COMMON_REGISTERS;
     } else {
         card->doing = MAD_WORK_SHUT_DOWN;
-        action->kind = MAD_ACTION_CARD_WRITE;
+        action->kind = MAD_CARD_ACTION_WRITE;
         action->address = MAD_REG_CONTROL;
         action->count = 1;
         action->values[0] = card->registers.control;
@@ -368,16 +368,16 @@ static void miss(mad_card *card, mad_instant now) {
  * @param now The current time.
  * @param action Where to put it.
  */
-static void power_up(mad_card *card, mad_instant now, mad_action *action) {
+static void power_up(mad_card *card, mad_instant now, mad_card_action *action) {
     if (!card->powered) {
         card->powered = true;
         card->clocks_on = false;
         card->next_step = mad_instant_after(now, RESET_TIME);
-        action->kind = MAD_ACTION_CARD_POWER;
+        action->kind = MAD_CARD_ACTION_POWER;
         action->on = true;
         return;
     }
-    action->kind = MAD_ACTION_CARD_RESET;
+    action->kind = MAD_CARD_ACTION_RESET;
     action->on = card->reset_due;
     if (card->reset_due) {
         card->reset_due = false;
@@ -441,11 +441,11 @@ static void look_for_lock(mad_card *card, mad_instant now) {
  * @param card The card.
  * @param action Where to put it.
  */
-static void begin_transfer(mad_card *card, mad_action *action) {
+static void begin_transfer(mad_card *card, mad_card_action *action) {
     const mad_transfer *transfer = &card->transfer;
     card->doing = MAD_WORK_TRANSFER;
     action->kind =
-        transfer->is_write ? MAD_ACTION_CARD_WRITE : MAD_ACTION_CARD_READ;
+        transfer->is_write ? MAD_CARD_ACTION_WRITE : MAD_CARD_ACTION_READ;
     action->address = transfer->address;
     action->count = transfer->count;
     if (transfer->is_write) {
@@ -523,13 +523,13 @@ void mad_card_start_again(mad_card *card, mad_instant now) {
 /**
  *
  */
-bool mad_card_poll(mad_card *card, mad_instant now, mad_action *action) {
+bool mad_card_poll(mad_card *card, mad_instant now, mad_card_action *action) {
     follow_orders(card, now);
     if (card->power_off_due) {
         card->power_off_due = false;
         card->powered = false;
         card->clocks_on = false;
-        action->kind = MAD_ACTION_CARD_POWER;
+        action->kind = MAD_CARD_ACTION_POWER;
         action->on = false;
         return true;
     }
@@ -553,14 +553,14 @@ bool mad_card_poll(mad_card *card, mad_instant now, mad_action *action) {
     }
     if (task.work == MAD_WORK_CLEAR_FLAGS) {
         card->doing = task.work;
-        action->kind = MAD_ACTION_CARD_WRITE;
+        action->kind = MAD_CARD_ACTION_WRITE;
         action->address = MAD_REG_INT_FLAGS;
         action->count = 1;
         action->values[0] = card->flags_to_clear;
     } else if (task.work == MAD_WORK_READ) {
         card->doing = task.work;
         card->next_step.ns = MAD_NEVER;
-        action->kind = MAD_ACTION_CARD_READ;
+        action->kind = MAD_CARD_ACTION_READ;
         action->address = MAD_REG_ID;
         action->count = MAD_COMMON_REGISTERS;
     } else if (task.work == MAD_WORK_TRANSFER) {
