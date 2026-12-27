@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#include "base/registers.h"
+#include "contract/registers.h"
 #include "rules/routes.h"
 
 /** The highest input that a card can have. */

@@ -1,7 +1,7 @@
 #include "setup.h"
 
-#include "base/registers.h"
 #include "base/time_units.h"
+#include "contract/registers.h"
 #include "rules/defaults.h"
 
 /** How long to leave a card alone after a command to it has failed. */

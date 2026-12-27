@@ -16,8 +16,6 @@
 #include "peers/peers.h"
 #include "state/state.h"
 #include "sync/sync.h"
-#include "wire/wire.h"
-#include "writes/queue.h"
 
 #ifdef __cplusplus
 extern "C" {

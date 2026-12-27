@@ -15,9 +15,9 @@
 #include "commands/commands.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
+#include "queue.h"
 #include "state/state.h"
 #include "wire/wire.h"
-#include "writes/queue.h"
 
 #ifdef __cplusplus
 extern "C" {

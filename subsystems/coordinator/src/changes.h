@@ -8,9 +8,10 @@
 
 #include <stdint.h>
 
+#include "contract/card_registers.h"
+#include "contract/command.h"
+#include "queue.h"
 #include "state/state.h"
-#include "wire/wire.h"
-#include "writes/queue.h"
 
 #ifdef __cplusplus
 extern "C" {

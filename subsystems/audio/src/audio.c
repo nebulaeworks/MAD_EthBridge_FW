@@ -2,8 +2,8 @@
 
 #include <string.h>
 
-#include "base/rates.h"
 #include "base/time_units.h"
+#include "contract/rates.h"
 
 /** Sample rates are in units of this many Hz. */
 static constexpr uint64_t RATE_UNIT = 100;

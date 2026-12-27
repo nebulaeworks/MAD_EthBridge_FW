@@ -6,7 +6,7 @@
 #include <span>
 #include <utility>
 
-#include "base/rates.h"
+#include "contract/rates.h"
 
 namespace mad::sim {
 

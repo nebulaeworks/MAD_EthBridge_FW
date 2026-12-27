@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 
-#include "wire/wire.h"
+#include "contract/command.h"
 
 #ifdef __cplusplus
 extern "C" {
