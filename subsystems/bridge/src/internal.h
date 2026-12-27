@@ -6,9 +6,6 @@
  * - bridge.c takes what happens and hands it to the others.
  * - power.c turns the system on, and starts again when that has happened.
  * - events.c tells controllers what has happened.
- * - controller.c deals with the mailbox of the bridge's own controller.
- * - written.c knows what that controller has written and what has not taken
- *   effect yet.
  * - card_jobs.c carries out commands from controllers, and from other bridges.
  * - own_card.c fits the bridge's own card into the system.
  * - following.c decides which coordinator to follow, and when to take over.
@@ -24,7 +21,8 @@
  * choice of a coordinator, the commands between bridges, what is known about
  * other bridges and about the settings of cards, what the audio has to send and
  * receive and how every input is doing, and what a controller reads from the
- * Host registers. Each one is given what it needs in a struct for the call.
+ * Host registers and does with its mailbox. Each one is given what it needs in
+ * a struct for the call.
  */
 
 #pragma once
@@ -90,85 +88,6 @@ void mad_events_take_message(mad_bridge *bridge, mad_instant now,
                              const uint8_t *body);
 
 /** @}
- * @name controller.c
- * @{ */
-
-/**
- * Goes on with the mailbox, if the bridge's own card is a controller.
- *
- * @param bridge The bridge.
- * @param now The current time.
- */
-void mad_controller_poll(mad_bridge *bridge, mad_instant now);
-
-/**
- * When the function above next has something to do, if nothing else happens.
- *
- * @param bridge The bridge.
- * @return That time, which may be in the past, or MAD_NEVER.
- */
-[[nodiscard]] mad_instant mad_controller_next_poll(const mad_bridge *bridge);
-
-/** @}
- * @name written.c
- * @{ */
-
-/**
- * Notes what the bridge's controller has written, if that takes a while to
- * take effect.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param command The command, which has been accepted.
- */
-void mad_written_note(mad_bridge *bridge, mad_instant now,
-                      const mad_command *command);
-
-/**
- * Forgets the values that have taken effect by now, or that never will.
- *
- * @param bridge The bridge.
- * @param now The current time.
- */
-void mad_written_compare(mad_bridge *bridge, mad_instant now);
-
-/**
- * Whether there is room for everything that a command can write.
- *
- * @param bridge The bridge.
- * @return Whether there is.
- */
-[[nodiscard]] bool mad_written_has_room(const mad_bridge *bridge);
-
-/**
- * When the next value is forgotten, whether or not it has taken effect.
- *
- * @param bridge The bridge.
- * @return That time, or MAD_NEVER.
- */
-[[nodiscard]] mad_instant mad_written_next_end(const mad_bridge *bridge);
-
-/**
- * Reads a Host register for the bridge's controller, with what it has written.
- *
- * @param bridge The bridge.
- * @param address The register.
- * @return Its value.
- */
-[[nodiscard]] uint16_t mad_written_read_host(const mad_bridge *bridge,
-                                             uint8_t address);
-
-/**
- * Puts what the bridge's controller has written to a card into a reply.
- *
- * @param bridge The bridge.
- * @param command The command, which reads registers of a card.
- * @param reply The reply to change.
- */
-void mad_written_show(const mad_bridge *bridge, const mad_command *command,
-                      mad_command_reply *reply);
-
-/** @}
  * @name card_jobs.c
  * @{ */
 
@@ -204,15 +123,13 @@ void mad_card_jobs_carry_out(mad_bridge *bridge, mad_instant now,
 void mad_card_jobs_finish(mad_bridge *bridge);
 
 /**
- * Finds out whether a command from the bridge's own controller has ended since
- * this was last called.
+ * Goes on with the mailbox of the bridge's own controller, and carries out the
+ * commands that it has for the bridge itself.
  *
  * @param bridge The bridge.
- * @param reply Where to put how it went.
- * @return Whether one has.
+ * @param now The current time.
  */
-[[nodiscard]] bool mad_card_jobs_take_own_reply(mad_bridge *bridge,
-                                                mad_command_reply *reply);
+void mad_card_jobs_serve_controller(mad_bridge *bridge, mad_instant now);
 
 /**
  * Has the card carry out the next command that waits for it. The mailbox gets
@@ -276,10 +193,11 @@ mad_bridge_streams_world(const mad_bridge *bridge, mad_instant now);
  * Puts together what the controller has to know about a bridge.
  *
  * @param bridge The bridge.
+ * @param now The current time.
  * @return What it needs.
  */
 [[nodiscard]] mad_controller_world
-mad_bridge_controller_world(const mad_bridge *bridge);
+mad_bridge_controller_world(mad_bridge *bridge, mad_instant now);
 
 /**
  * Looks up a card's settings: those in use if it is the bridge's own card, or

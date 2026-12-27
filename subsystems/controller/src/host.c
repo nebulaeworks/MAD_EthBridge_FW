@@ -1,4 +1,4 @@
-#include "controller/host.h"
+#include "host.h"
 
 #include "audio/audio.h"
 #include "contract/host_registers.h"

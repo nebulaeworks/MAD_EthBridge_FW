@@ -16,7 +16,7 @@
 #include "bridge/bridge.h"
 #include "card/card.h"
 #include "card_jobs.h"
-#include "controller.h"
+#include "controller/controller.h"
 #include "coordination.h"
 #include "events.h"
 #include "memory/memory.h"

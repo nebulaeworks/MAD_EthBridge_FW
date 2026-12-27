@@ -194,7 +194,7 @@ add_subsystem(controller
     SOURCES ${controller_SOURCES}
     SHARED_HEADERS ${controller_SHARED}
     INCLUDE_DIRS subsystems/controller/shared
-    DEPENDS audio base contract memory peers rules state streams wire
+    DEPENDS audio base card contract memory peers requests rules state streams wire
 )
 
 # Most of its parts belong in subsystems of their own, but they all work on the
@@ -240,6 +240,7 @@ add_library(mad_sim ${SIM_SOURCES})
 # shared between its subsystems, and at those of the bridge. The test directory
 # is there for what they share.
 set(INSIDE_DIRS ${SHARED_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/subsystems/bridge/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/subsystems/controller/src
     ${CMAKE_CURRENT_SOURCE_DIR}/test)
 target_include_directories(mad_sim PUBLIC test/mad_sim/include ${INSIDE_DIRS})
 target_include_directories(mad_sim PRIVATE test/mad_sim/src)

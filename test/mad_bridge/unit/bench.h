@@ -144,7 +144,7 @@ struct Bench {
      * @return The world, valid until the bridge changes.
      */
     [[nodiscard]] mad_controller_world controller_world() const {
-        return mad_bridge_controller_world(bridge.get());
+        return mad_bridge_controller_world(bridge.get(), {now});
     }
 
     /**
