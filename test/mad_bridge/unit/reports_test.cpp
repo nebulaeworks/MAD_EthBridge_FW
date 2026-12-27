@@ -298,7 +298,7 @@ TEST_CASE("A bridge reports once a second") {
             const mad_bridge_config config{own_id, seed, {}};
             REQUIRE(mad_bridge_start(bridge.get(), sizeof *bridge, {0},
                                      &config) == bridge.get());
-            return bridge->reports.due.ns;
+            return bridge->streams.due.ns;
         };
 
         THEN("they report at different times") {
@@ -370,7 +370,7 @@ TEST_CASE("Controllers can read how every input is doing") {
                 panel.state->on = true;
                 panel.publish();
                 panel.run_for(200 * ms);
-                REQUIRE(panel.bench.bridge->reports.count == 0);
+                REQUIRE(panel.bench.bridge->streams.count == 0);
             }
 
             THEN("a refused route reads as refused at once") {
@@ -438,7 +438,7 @@ TEST_CASE("Reports about old routes make room for new ones") {
                                    .margin_us = 0});
             }
         };
-        const mad_reports &known = bench.bridge->reports;
+        const mad_streams &known = bench.bridge->streams;
         route_to(0);
         bench.hear_coordinator(*state);
         report(0, MAD_ROUTES_MAX);
@@ -504,8 +504,8 @@ TEST_CASE("Every bridge knows which bad reports count") {
                                          .margin_us = 0});
                 panel.run_for(1 * second);
             }
-            REQUIRE(panel.bench.bridge->reports.count == 1);
-            return panel.bench.bridge->reports.inputs[0];
+            REQUIRE(panel.bench.bridge->streams.count == 1);
+            return panel.bench.bridge->streams.inputs[0];
         };
 
         WHEN("the card is enabled") {

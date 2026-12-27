@@ -1,20 +1,6 @@
 #include "internal.h"
 
 /**
- * Whether a card has an input that has not received its stream for so long
- * that this is a fault.
- *
- * @param context The bridge.
- * @param state The state that lists the card.
- * @param card The card.
- * @return Whether it has.
- */
-static bool has_fault(void *context, const mad_state *state,
-                      const mad_state_card *card) {
-    return mad_reports_has_fault(context, state, card);
-}
-
-/**
  * Puts together what the coordinator has to know about the bridge.
  *
  * @param bridge The bridge.
@@ -39,7 +25,7 @@ static mad_coordinator_world make_world(mad_bridge *bridge, mad_instant now,
         .highest_generation = &coordination->highest_generation,
         .session = coordination->session,
         .last_arrival = &coordination->last_arrival,
-        .check = {.has_fault = has_fault, .context = bridge},
+        .streams = &bridge->streams,
         .link_up = bridge->link_up,
         .now = now};
 }

@@ -304,7 +304,10 @@ mad_bridge *mad_bridge_start(void *memory, size_t size, mad_instant now,
                    (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
     bridge->coordination.session =
         (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX);
-    mad_reports_start(bridge, now);
+    mad_streams_start(
+        &bridge->streams,
+        mad_instant_after(
+            now, mad_random_below(&bridge->random, MAD_REPORT_INTERVAL)));
     return bridge;
 }
 
@@ -317,8 +320,7 @@ void mad_bridge_set_link(mad_bridge *bridge, mad_instant now, bool up) {
     }
     bridge->link_up = up;
     mad_requests_set_link(&bridge->requests, up);
-    // By the time there is a link again, the last report is out of date.
-    bridge->reports.is_waiting = false;
+    mad_streams_change_link(&bridge->streams);
     if (up) {
         bridge->change_due = mad_bridge_soon(bridge, now);
         bridge->regular_due = mad_instant_after(
@@ -373,7 +375,8 @@ void mad_bridge_card_done(mad_bridge *bridge, mad_instant now, bool answered,
  */
 void mad_bridge_audio_report(mad_bridge *bridge, mad_instant now,
                              const mad_audio_report *report) {
-    mad_reports_take_own(bridge, now, report);
+    const mad_streams_world world = mad_bridge_streams_world(bridge, now);
+    mad_streams_take_own(&bridge->streams, &world, report);
 }
 
 /**
@@ -416,7 +419,9 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
     } else if (header.message == MAD_MESSAGE_EVENT) {
         mad_events_take_message(bridge, now, frame.source, &header, body);
     } else if (header.message == MAD_MESSAGE_REPORT) {
-        mad_reports_take_message(bridge, now, frame.source, &header, body);
+        const mad_streams_world world = mad_bridge_streams_world(bridge, now);
+        mad_streams_take_message(&bridge->streams, &world, frame.source,
+                                 &header, body);
     } else {
         take_state_message(bridge, now, frame.source, &header, body);
     }
@@ -447,8 +452,13 @@ static void count_introduction(mad_bridge *bridge, mad_instant now) {
  */
 static bool poll_local(mad_bridge *bridge, mad_instant now,
                        mad_action *action) {
-    if (mad_streams_poll(bridge, action) ||
-        mad_reports_poll(bridge, now, action)) {
+    const mad_streams_world world = mad_bridge_streams_world(bridge, now);
+    if (mad_streams_new_plan(&bridge->streams, &world, &action->plan)) {
+        action->kind = MAD_ACTION_AUDIO_PLAN;
+        return true;
+    }
+    if (mad_streams_report_is_due(&bridge->streams, now)) {
+        action->kind = MAD_ACTION_AUDIO_REPORT;
         return true;
     }
     if (mad_card_poll(&bridge->card, now, &action->card)) {
@@ -472,7 +482,7 @@ static bool write_frame(mad_bridge *bridge, mad_instant now, mad_frame *frame) {
            send_sync(bridge, now, frame) ||
            mad_requests_send(&bridge->requests, bridge->config.id, now,
                              frame) ||
-           mad_reports_send(bridge, frame);
+           mad_streams_send(&bridge->streams, bridge->config.id, frame);
 }
 
 /**
@@ -533,7 +543,7 @@ mad_instant mad_bridge_next_poll(const mad_bridge *bridge) {
     mad_instant next = mad_card_next_poll(&bridge->card);
     next = mad_instant_earlier(next, bridge->regular_due);
     next = mad_instant_earlier(next, bridge->change_due);
-    next = mad_instant_earlier(next, bridge->reports.due);
+    next = mad_instant_earlier(next, mad_streams_next_poll(&bridge->streams));
     next = mad_instant_earlier(next, mad_peers_next_poll(&bridge->peers));
     next = mad_instant_earlier(next, mad_clock_next_poll(&bridge->clock));
     next = mad_instant_earlier(next, mad_following_next_poll(bridge));

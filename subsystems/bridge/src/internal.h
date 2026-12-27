@@ -11,12 +11,10 @@
  *   effect yet.
  * - host.c reads Host registers for controllers.
  * - card_jobs.c carries out commands from controllers, and from other bridges.
- * - streams.c works out what the bridge's audio has to send and receive.
  * - own_card.c fits the bridge's own card into the system.
  * - following.c decides which coordinator to follow, and when to take over.
  * - coordinating.c gives the coordinator what it needs from the bridge, and
  *   carries out what it asks for.
- * - reports.c knows how the inputs of every card are doing.
  * - capacity.c decides whether bridges are large enough for the system.
  * - versions.c decides which version runs the system.
  * - self.c says what the bridge itself is and does.
@@ -24,9 +22,10 @@
  * What a part further up has to know is returned to bridge.c, which passes
  * it on. The rest of what a bridge does is in subsystems of its own, which
  * know nothing of the bridge: the coordinator, the exchange of states, the
- * choice of a coordinator, the commands between bridges, and what is known
- * about other bridges and about the settings of cards. Each one is given what
- * it needs in a struct for the call.
+ * choice of a coordinator, the commands between bridges, what is known about
+ * other bridges and about the settings of cards, and what the audio has to send
+ * and receive and how every input is doing. Each one is given what it needs in
+ * a struct for the call.
  */
 
 #pragma once
@@ -238,17 +237,6 @@ void mad_card_jobs_begin(mad_bridge *bridge, mad_instant now);
 [[nodiscard]] mad_bridge_message mad_bridge_describe(const mad_bridge *bridge);
 
 /**
- * Finds the bridge's own card in a state, as it is now.
- *
- * @param bridge The bridge.
- * @param state The state.
- * @return Its entry, or nullptr if the state does not list it, or lists another
- * card in its place.
- */
-[[nodiscard]] const mad_state_card *mad_own_entry(const mad_bridge *bridge,
-                                                  const mad_state *state);
-
-/**
  * Picks a random time for a message that an event has caused.
  *
  * @param bridge The bridge.
@@ -274,6 +262,16 @@ void mad_card_jobs_begin(mad_bridge *bridge, mad_instant now);
  */
 [[nodiscard]] mad_memory_world
 mad_bridge_memory_world(const mad_bridge *bridge);
+
+/**
+ * Puts together what the streams have to know about a bridge.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @return What they need.
+ */
+[[nodiscard]] mad_streams_world
+mad_bridge_streams_world(const mad_bridge *bridge, mad_instant now);
 
 /**
  * Looks up a card's settings: those in use if it is the bridge's own card, or
@@ -478,118 +476,6 @@ void mad_bridge_poll_setup(mad_bridge *bridge, mad_instant now);
                                                mad_instant now,
                                                const mad_state_card *entry,
                                                const mad_command *command);
-
-/** @}
- * @name streams.c
- * @{ */
-
-/**
- * Tells the bridge's audio what to do, if that has changed.
- *
- * @param bridge The bridge.
- * @param action Where to put that.
- * @return Whether it has.
- */
-[[nodiscard]] bool mad_streams_poll(mad_bridge *bridge, mad_action *action);
-
-/** @}
- * @name reports.c
- * @{ */
-
-/**
- * Picks the time of the first report.
- *
- * @param bridge The bridge, which has just started.
- * @param now The current time.
- */
-void mad_reports_start(mad_bridge *bridge, mad_instant now);
-
-/**
- * Forgets every report, because the whole system starts again.
- *
- * @param bridge The bridge.
- */
-void mad_reports_forget(mad_bridge *bridge);
-
-/**
- * Asks the bridge's audio for a report if it is time for that.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param action Where to put the question.
- * @return Whether it is.
- */
-[[nodiscard]] bool mad_reports_poll(mad_bridge *bridge, mad_instant now,
-                                    mad_action *action);
-
-/**
- * Takes the answer, which is then sent to the other bridges.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param report How the inputs of its card have been doing.
- */
-void mad_reports_take_own(mad_bridge *bridge, mad_instant now,
-                          const mad_audio_report *report);
-
-/**
- * Sends that to the other bridges, if it has not been.
- *
- * @param bridge The bridge.
- * @param frame Where to put the message.
- * @return Whether there was anything to send.
- */
-[[nodiscard]] bool mad_reports_send(mad_bridge *bridge, mad_frame *frame);
-
-/**
- * Takes a REPORT message.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param source Who sent it.
- * @param header Its control header.
- * @param body What follows that.
- */
-void mad_reports_take_message(mad_bridge *bridge, mad_instant now,
-                              mad_bridge_id source,
-                              const mad_control_header *header,
-                              const uint8_t *body);
-
-/**
- * Finds the last report about a route.
- *
- * @param bridge The bridge.
- * @param route The route.
- * @return The report, or nullptr if there has been none since the input was
- * given this source.
- */
-[[nodiscard]] const mad_input_report *
-mad_reports_find(const mad_bridge *bridge, const mad_state_route *route);
-
-/**
- * Whether the source of a route should be sending its stream.
- *
- * @param bridge The bridge.
- * @param state The state that the route is in.
- * @param route The route.
- * @return Whether it is there and enabled, as far as this bridge knows.
- */
-[[nodiscard]] bool mad_reports_is_expected(const mad_bridge *bridge,
-                                           const mad_state *state,
-                                           const mad_state_route *route);
-
-/**
- * Whether a card has an input that has not received its stream for so long that
- * this is a fault.
- *
- * @param bridge The coordinator.
- * @param state The state that lists the card.
- * @param card The card.
- * @return Whether it has.
- */
-[[nodiscard]] bool mad_reports_has_fault(mad_bridge *bridge,
-                                         const mad_state *state,
-                                         const mad_state_card *card);
 
 /** @}
  * @name own_card.c
