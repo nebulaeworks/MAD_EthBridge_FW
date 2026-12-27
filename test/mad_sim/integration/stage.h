@@ -113,7 +113,7 @@ struct Stage : System {
     [[nodiscard]] mad_input_report report(std::size_t index,
                                           std::uint8_t input = 1) const {
         const mad_audio_report &last =
-            nodes.at(index)->bridge().reports.own.audio;
+            nodes.at(index)->bridge().streams.own.audio;
         const auto *const end = last.inputs + last.count;
         const auto *const found = std::find_if(
             last.inputs, end, [input](const mad_input_report &entry) {

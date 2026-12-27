@@ -1,7 +1,7 @@
 /**
  * @file
- * How the inputs of every card are doing: the REPORT messages that bridges
- * send, and what each of them remembers about those of the others.
+ * The REPORT message, which tells every bridge how the inputs of a card are
+ * doing.
  */
 
 #pragma once
@@ -11,7 +11,6 @@
 
 #include "audio/audio.h"
 #include "base/types.h"
-#include "state/state.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -49,43 +48,6 @@ typedef struct mad_card_report {
  */
 size_t mad_write_report_frame(const mad_card_report *report, mad_bridge_id from,
                               uint8_t *bytes);
-
-/**
- * What a bridge knows about one input, which may be on another bridge.
- */
-typedef struct mad_known_input {
-    /** The card that receives. */
-    mad_handle card;
-
-    /** The last report about it. */
-    mad_input_report last;
-
-    /** Whether every report for a while has said that something is wrong. */
-    bool is_failing;
-
-    /** When the first of those came, or MAD_NEVER if the last one was good. */
-    mad_instant bad_since;
-} mad_known_input;
-
-/**
- * What a bridge knows about all inputs.
- */
-typedef struct mad_reports {
-    /** When to report next about the bridge's own card. */
-    mad_instant due;
-
-    /** Whether its last report is still to be sent. */
-    bool is_waiting;
-
-    /** That report. */
-    mad_card_report own;
-
-    /** Entries in use in inputs. */
-    uint16_t count;
-
-    /** The inputs that have been reported. */
-    mad_known_input inputs[MAD_ROUTES_MAX];
-} mad_reports;
 
 #ifdef __cplusplus
 }
