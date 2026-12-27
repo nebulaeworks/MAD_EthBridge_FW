@@ -82,11 +82,11 @@ void mad_events_poll(mad_bridge *bridge, mad_instant now);
  *
  * @param bridge The bridge.
  * @param now The current time.
- * @param action Where to put it.
+ * @param frame Where to put it.
  * @return Whether there was one.
  */
 [[nodiscard]] bool mad_events_send(mad_bridge *bridge, mad_instant now,
-                                   mad_action *action);
+                                   mad_frame *frame);
 
 /**
  * When the functions above next have something to do, if nothing else happens.
@@ -450,12 +450,12 @@ void mad_bridge_coordinator_poll(mad_bridge *bridge, mad_instant now);
  *
  * @param bridge The bridge.
  * @param now The current time.
- * @param action Where to put it.
+ * @param frame Where to put it.
  * @return Whether there was one.
  */
 [[nodiscard]] bool mad_bridge_coordinator_send(mad_bridge *bridge,
                                                mad_instant now,
-                                               mad_action *action);
+                                               mad_frame *frame);
 
 /**
  * When the two functions above next have something to do.
@@ -562,10 +562,10 @@ void mad_reports_take_own(mad_bridge *bridge, mad_instant now,
  * Sends that to the other bridges, if it has not been.
  *
  * @param bridge The bridge.
- * @param action Where to put the message.
+ * @param frame Where to put the message.
  * @return Whether there was anything to send.
  */
-[[nodiscard]] bool mad_reports_send(mad_bridge *bridge, mad_action *action);
+[[nodiscard]] bool mad_reports_send(mad_bridge *bridge, mad_frame *frame);
 
 /**
  * Takes a REPORT message.

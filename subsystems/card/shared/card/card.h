@@ -329,10 +329,10 @@ void mad_card_realign(mad_card *card);
  * @return Whether there was anything to do.
  */
 [[nodiscard]] bool mad_card_poll(mad_card *card, mad_instant now,
-                                 mad_action *action);
+                                 mad_card_action *action);
 
 /**
- * Takes the result of a MAD_ACTION_CARD_READ or MAD_ACTION_CARD_WRITE.
+ * Takes the result of a MAD_CARD_ACTION_READ or MAD_CARD_ACTION_WRITE.
  *
  * @param card The card.
  * @param now The current time.

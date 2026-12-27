@@ -11,7 +11,6 @@
 
 #include "base/random.h"
 #include "base/types.h"
-#include "card/action.h"
 #include "card/card.h"
 #include "commands/commands.h"
 #include "memory/memory.h"
@@ -312,11 +311,11 @@ void mad_sync_begin_following(const mad_sync_context *ctx);
  *
  * @param ctx The parts of the bridge.
  * @param now The current time.
- * @param action Where to put it.
+ * @param frame Where to put it.
  * @return Whether there was anything to send.
  */
 [[nodiscard]] bool mad_sync_send(const mad_sync_context *ctx, mad_instant now,
-                                 mad_action *action);
+                                 mad_frame *frame);
 
 /**
  * When mad_sync_poll() or mad_sync_send() next has something to do.

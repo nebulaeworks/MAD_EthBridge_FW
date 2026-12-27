@@ -124,14 +124,14 @@ void mad_bridge_coordinator_poll(mad_bridge *bridge, mad_instant now) {
  *
  */
 bool mad_bridge_coordinator_send(mad_bridge *bridge, mad_instant now,
-                                 mad_action *action) {
+                                 mad_frame *frame) {
     if (!mad_bridge_is_coordinator(bridge)) {
         return false;
     }
     const mad_bridge_message own = mad_bridge_describe(bridge);
     const mad_coordinator_world world = make_world(bridge, now, &own);
     return mad_coordinator_send(&bridge->coordination.coordinator, &world,
-                                action);
+                                frame);
 }
 
 /**

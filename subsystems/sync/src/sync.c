@@ -312,16 +312,14 @@ static bool list_settings(const mad_sync_context *ctx, mad_state_reply *reply,
  * @param ctx The parts of the bridge.
  * @param now The current time.
  * @param reply The reply, which has parts left to send.
- * @param action Where to put it.
+ * @param frame Where to put it.
  * @return Whether there was anything to send.
  */
 static bool send_reply(const mad_sync_context *ctx, mad_instant now,
-                       mad_state_reply *reply, mad_action *action) {
+                       mad_state_reply *reply, mad_frame *frame) {
     const mad_state *held = mad_store_held(ctx->store);
-    action->kind = MAD_ACTION_SEND_FRAME;
     if (mad_state_version_is_none(held->version)) {
-        action->frame_size =
-            mad_write_no_state_frame(&reply->envelope, action->frame);
+        frame->size = mad_write_no_state_frame(&reply->envelope, frame->bytes);
         reply->active = false;
         return true;
     }
@@ -334,8 +332,8 @@ static bool send_reply(const mad_sync_context *ctx, mad_instant now,
         reply->active = false;
         return false;
     }
-    action->frame_size = mad_write_state_frame(held, &settings, reply->part,
-                                               &reply->envelope, action->frame);
+    frame->size = mad_write_state_frame(held, &settings, reply->part,
+                                        &reply->envelope, frame->bytes);
     reply->due = mad_instant_after(now, PART_INTERVAL);
     reply->active = ++reply->part < mad_state_part_count(held, &settings);
     return true;
@@ -580,23 +578,22 @@ mad_sync_result mad_sync_poll(const mad_sync_context *ctx, mad_instant now) {
  *
  */
 bool mad_sync_send(const mad_sync_context *ctx, mad_instant now,
-                   mad_action *action) {
+                   mad_frame *frame) {
     mad_sync *sync = ctx->sync;
     mad_state_request *request = &sync->request;
     if (request->active && mad_instant_reached(request->due, now)) {
         request->id = mad_commands_next_id(ctx->commands);
         request->due = mad_instant_after(now, REPLY_TIMEOUT);
         ++request->sent;
-        action->kind = MAD_ACTION_SEND_FRAME;
-        action->frame_size = mad_write_get_state_frame(
-            ctx->own, request->target, request->id, action->frame);
+        frame->size = mad_write_get_state_frame(ctx->own, request->target,
+                                                request->id, frame->bytes);
         return true;
     }
 
     for (size_t i = 0; i < MAD_REPLIES_MAX; ++i) {
         mad_state_reply *reply = &sync->replies[i];
         if (reply->active && mad_instant_reached(reply->due, now) &&
-            send_reply(ctx, now, reply, action)) {
+            send_reply(ctx, now, reply, frame)) {
             return true;
         }
     }

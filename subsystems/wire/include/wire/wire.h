@@ -89,6 +89,17 @@ typedef enum mad_message : uint8_t {
 } mad_message;
 
 /**
+ * A frame to send, as written by one of the functions that write frames.
+ */
+typedef struct mad_frame {
+    /** Bytes in bytes. */
+    size_t size;
+
+    /** The Ethernet frame, without its checksum. */
+    uint8_t bytes[MAD_CONTROL_FRAME_MAX];
+} mad_frame;
+
+/**
  * An Ethernet frame, taken apart.
  */
 typedef struct mad_ethernet_frame {
