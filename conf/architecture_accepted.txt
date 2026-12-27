@@ -1,8 +1,10 @@
 # Warnings of check architecture that are right to keep, each with its reason.
 # Copy the line that the check prints, and add why.
 
-new-subsystem | commands |  | Sending commands to other bridges, and answering theirs, is a job of its own, and the bridge subsystem is being split into parts like this one.
-new-dependency | bridge | commands | The bridge hands commands to this subsystem, and takes what it receives from it.
+new-subsystem | requests |  | Sending commands and events to other bridges until they are answered, and answering theirs, is a job of its own, and the bridge subsystem is being split into parts like this one.
+new-dependency | bridge | requests | The bridge hands commands and events to this subsystem, and takes what it receives from it.
+new-dependency | sync | requests | A request for the shared state is a GET_STATE message that sync repeats itself, but the REQUEST_IDs of all requests come from one counter, so that no two are alike.
+new-dependency | coordinator | requests | The coordinator sends the commands that set up cards, and finds out how they went, and this subsystem sends them until they are answered.
 new-subsystem | peers |  | What a bridge knows about the other bridges it hears is needed by the choice of a coordinator, the exchange of state and the card setup alike, so it has to sit below them.
 new-dependency | bridge | peers | The bridge keeps its list of peers in this subsystem's type, and tells it what it hears.
 new-subsystem | sync |  | Asking other bridges for the shared state, and sending it to those who ask, is a job of its own that sits between the choice of a state and the bridge.

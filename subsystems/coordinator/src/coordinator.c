@@ -22,7 +22,7 @@ mad_coordinator_setup_world(mad_coordinator *coordinator,
                             const mad_coordinator_world *world) {
     return (mad_setup_world){.current = &world->store->current,
                              .peers = world->peers,
-                             .commands = world->commands,
+                             .requests = world->requests,
                              .memory = world->memory,
                              .memory_world = world->memory_world,
                              .queue = &coordinator->queue,
@@ -66,7 +66,7 @@ void mad_coordinator_change_link(mad_coordinator *coordinator, bool link_up,
 void mad_coordinator_begin(mad_coordinator *coordinator,
                            const mad_coordinator_world *world,
                            mad_instant first) {
-    mad_commands_cancel(world->commands, MAD_USER_SETUP);
+    mad_requests_cancel(world->requests, MAD_USER_SETUP);
     mad_store_drop_draft(world->store);
     mad_memory_begin_to_follow(world->memory, world->peers);
     memset(coordinator, 0, sizeof *coordinator);
@@ -82,7 +82,7 @@ void mad_coordinator_begin(mad_coordinator *coordinator,
  */
 void mad_coordinator_stop(mad_coordinator *coordinator,
                           const mad_coordinator_world *world) {
-    mad_commands_cancel(world->commands, MAD_USER_SETUP);
+    mad_requests_cancel(world->requests, MAD_USER_SETUP);
     mad_store_drop_draft(world->store);
     mad_broadcast_stop(&coordinator->broadcast);
     mad_queue_clear(&coordinator->queue);

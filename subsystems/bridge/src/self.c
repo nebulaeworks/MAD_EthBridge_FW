@@ -149,7 +149,7 @@ mad_sync_context mad_bridge_sync_context(mad_bridge *bridge) {
         .store = &bridge->store,
         .peers = &bridge->peers,
         .memory = &bridge->memory,
-        .commands = &bridge->commands,
+        .requests = &bridge->requests,
         .random = &bridge->random,
         .card = &bridge->card,
         .own = bridge->config.id,

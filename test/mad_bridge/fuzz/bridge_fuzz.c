@@ -751,7 +751,7 @@ static void deliver_message(fuzz_network *network, size_t to) {
         .result = (kind & 0x40U) != 0 ? take(input) : MAD_RESULT_SUCCESS,
         // Replies are only taken if they match what was asked.
         .request_id = message == MAD_MESSAGE_COMMAND
-                          ? network->bridges[to]->commands.requests[0].id
+                          ? network->bridges[to]->requests.asked[0].id
                           : coordination->sync.request.id};
     if ((kind & 0x20U) != 0) {
         header.request_id = take_u16(input);

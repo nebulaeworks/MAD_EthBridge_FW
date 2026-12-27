@@ -10,7 +10,7 @@
  * - written.c knows what that controller has written and what has not taken
  *   effect yet.
  * - host.c reads Host registers for controllers.
- * - requests.c carries out commands from controllers, and from other bridges.
+ * - card_jobs.c carries out commands from controllers, and from other bridges.
  * - streams.c works out what the bridge's audio has to send and receive.
  * - own_card.c fits the bridge's own card into the system.
  * - following.c decides which coordinator to follow, and when to take over.
@@ -32,10 +32,10 @@
 #pragma once
 
 #include "bridge_struct.h"
-#include "commands/commands.h"
 #include "contract/writes.h"
 #include "coordinator/coordinator.h"
 #include "peers/peers.h"
+#include "requests/requests.h"
 
 /** @name power.c
  * @{ */
@@ -78,33 +78,7 @@ void mad_power_apply_state(mad_bridge *bridge, mad_instant now);
 void mad_events_poll(mad_bridge *bridge, mad_instant now);
 
 /**
- * Finds the next EVENT message to send.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param frame Where to put it.
- * @return Whether there was one.
- */
-[[nodiscard]] bool mad_events_send(mad_bridge *bridge, mad_instant now,
-                                   mad_frame *frame);
-
-/**
- * When the functions above next have something to do, if nothing else happens.
- *
- * @param bridge The bridge.
- * @return That time, which may be in the past, or MAD_NEVER.
- */
-[[nodiscard]] mad_instant mad_events_next_poll(const mad_bridge *bridge);
-
-/**
- * Forgets the messages for other bridges, because the link is down.
- *
- * @param bridge The bridge.
- */
-void mad_events_lose_link(mad_bridge *bridge);
-
-/**
- * Takes an EVENT message, or a reply to one.
+ * Takes an EVENT message, or hands a reply to one to the requests.
  *
  * @param bridge The bridge.
  * @param now The current time.
@@ -197,7 +171,7 @@ void mad_written_show(const mad_bridge *bridge, const mad_command *command,
                       mad_command_reply *reply);
 
 /** @}
- * @name requests.c
+ * @name card_jobs.c
  * @{ */
 
 /**
@@ -220,16 +194,16 @@ typedef struct mad_progress {
  * @param source The bridge that it comes from, which can be this one.
  * @param command The command.
  */
-void mad_requests_carry_out(mad_bridge *bridge, mad_instant now,
-                            mad_asker asker, mad_bridge_id source,
-                            const mad_command *command);
+void mad_card_jobs_carry_out(mad_bridge *bridge, mad_instant now,
+                             mad_asker asker, mad_bridge_id source,
+                             const mad_command *command);
 
 /**
  * Notices that the card has carried out a command, or can't any more.
  *
  * @param bridge The bridge.
  */
-void mad_requests_finish(mad_bridge *bridge);
+void mad_card_jobs_finish(mad_bridge *bridge);
 
 /**
  * Finds out whether a command from the bridge's own controller has ended since
@@ -239,17 +213,17 @@ void mad_requests_finish(mad_bridge *bridge);
  * @param reply Where to put how it went.
  * @return Whether one has.
  */
-[[nodiscard]] bool mad_requests_take_own_reply(mad_bridge *bridge,
-                                               mad_command_reply *reply);
+[[nodiscard]] bool mad_card_jobs_take_own_reply(mad_bridge *bridge,
+                                                mad_command_reply *reply);
 
 /**
  * Has the card carry out the next command that waits for it. The mailbox gets
- * its turn between this and mad_requests_finish().
+ * its turn between this and mad_card_jobs_finish().
  *
  * @param bridge The bridge.
  * @param now The current time.
  */
-void mad_requests_begin(mad_bridge *bridge, mad_instant now);
+void mad_card_jobs_begin(mad_bridge *bridge, mad_instant now);
 
 /** @}
  * @name self.c
