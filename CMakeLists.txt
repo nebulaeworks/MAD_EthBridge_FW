@@ -50,7 +50,7 @@ include(architecture_policies.cmake)
 # Each has a directory of its own in subsystems. Its include is for whoever
 # uses the library, shared is for the other subsystems, and src is private. New
 # files there are found by themselves.
-foreach(NAME base contract wire audio card state rules commands peers memory sync follower coordinator bridge)
+foreach(NAME base contract wire audio card state rules peers requests memory sync follower coordinator bridge)
     file(GLOB_RECURSE ${NAME}_SOURCES CONFIGURE_DEPENDS subsystems/${NAME}/src/*.c)
     file(GLOB_RECURSE ${NAME}_HEADERS CONFIGURE_DEPENDS subsystems/${NAME}/include/*.h)
     file(GLOB_RECURSE ${NAME}_SHARED CONFIGURE_DEPENDS subsystems/${NAME}/shared/*.h)
@@ -125,15 +125,6 @@ add_subsystem(rules
     PRIVATE_DEPENDS base contract
 )
 
-add_subsystem(commands
-    LIBRARY mad_bridge
-    PURPOSE "Sends commands to other bridges, and answers theirs"
-    SOURCES ${commands_SOURCES}
-    SHARED_HEADERS ${commands_SHARED}
-    INCLUDE_DIRS subsystems/commands/shared
-    DEPENDS base wire
-)
-
 add_subsystem(peers
     LIBRARY mad_bridge
     PURPOSE "Keeps track of the other bridges that a bridge hears"
@@ -141,6 +132,15 @@ add_subsystem(peers
     SHARED_HEADERS ${peers_SHARED}
     INCLUDE_DIRS subsystems/peers/shared
     DEPENDS base contract state wire
+)
+
+add_subsystem(requests
+    LIBRARY mad_bridge
+    PURPOSE "Sends commands and events to other bridges until they are answered, and answers theirs"
+    SOURCES ${requests_SOURCES}
+    SHARED_HEADERS ${requests_SHARED}
+    INCLUDE_DIRS subsystems/requests/shared
+    DEPENDS base peers wire
 )
 
 add_subsystem(memory
@@ -158,7 +158,7 @@ add_subsystem(sync
     SOURCES ${sync_SOURCES}
     SHARED_HEADERS ${sync_SHARED}
     INCLUDE_DIRS subsystems/sync/shared
-    DEPENDS base card commands memory peers state wire
+    DEPENDS base card memory peers requests state wire
 )
 
 add_subsystem(follower
@@ -176,7 +176,7 @@ add_subsystem(coordinator
     SOURCES ${coordinator_SOURCES}
     SHARED_HEADERS ${coordinator_SHARED}
     INCLUDE_DIRS subsystems/coordinator/shared
-    DEPENDS base card commands contract memory peers rules state wire
+    DEPENDS base card contract memory peers requests rules state wire
 )
 
 # Most of its parts belong in subsystems of their own, but they all work on the
@@ -186,7 +186,7 @@ add_subsystem(bridge
     PURPOSE "Makes a card part of a system of bridges"
     SOURCES ${bridge_SOURCES}
     PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
-    DEPENDS audio base card commands contract coordinator follower memory peers rules state sync wire
+    DEPENDS audio base card contract coordinator follower memory peers requests rules state sync wire
 )
 
 target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})

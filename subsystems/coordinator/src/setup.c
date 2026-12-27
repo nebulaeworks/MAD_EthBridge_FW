@@ -216,7 +216,7 @@ static bool set_card(const mad_setup_world *world, mad_peer *peer) {
         settle(world, entry, &message->settings, peer->is_newcomer);
     mad_command command = {.target = entry->handle};
     if (find_difference(&message->settings, &wanted, &command)) {
-        mad_commands_ask(world->commands, world->now, MAD_USER_SETUP, peer->id,
+        mad_requests_ask(world->requests, world->now, MAD_USER_SETUP, peer->id,
                          &command);
         return true;
     }
@@ -268,7 +268,7 @@ static void send_queued(mad_setup *setup, const mad_setup_world *world) {
             if (is_reachable(peer, entry, world->now)) {
                 setup->sends_queued = true;
                 setup->sent_at = at;
-                mad_commands_ask(world->commands, world->now, MAD_USER_SETUP,
+                mad_requests_ask(world->requests, world->now, MAD_USER_SETUP,
                                  peer->id, command);
                 return;
             }
@@ -288,7 +288,7 @@ static void send_queued(mad_setup *setup, const mad_setup_world *world) {
  */
 void mad_setup_write_cards(mad_setup *setup, const mad_setup_world *world) {
     if (world->next_waiting ||
-        mad_commands_is_active(world->commands, MAD_USER_SETUP)) {
+        mad_requests_is_active(world->requests, MAD_USER_SETUP)) {
         return;
     }
     set_own_card(setup, world);
@@ -305,7 +305,7 @@ void mad_setup_write_cards(mad_setup *setup, const mad_setup_world *world) {
  */
 bool mad_setup_poll(mad_setup *setup, const mad_setup_world *world) {
     const mad_command_request *request =
-        mad_commands_take_ended(world->commands, MAD_USER_SETUP);
+        mad_requests_take_ended(world->requests, MAD_USER_SETUP);
     if (request == nullptr) {
         return false;
     }

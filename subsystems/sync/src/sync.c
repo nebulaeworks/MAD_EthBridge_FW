@@ -582,7 +582,7 @@ bool mad_sync_send(const mad_sync_context *ctx, mad_instant now,
     mad_sync *sync = ctx->sync;
     mad_state_request *request = &sync->request;
     if (request->active && mad_instant_reached(request->due, now)) {
-        request->id = mad_commands_next_id(ctx->commands);
+        request->id = mad_requests_next_id(ctx->requests);
         request->due = mad_instant_after(now, REPLY_TIMEOUT);
         ++request->sent;
         frame->size = mad_write_get_state_frame(ctx->own, request->target,

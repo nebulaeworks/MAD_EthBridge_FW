@@ -4,12 +4,6 @@
 #include "contract/registers.h"
 #include "internal.h"
 
-/** How long to wait for a reply before sending an EVENT message again. */
-static constexpr uint64_t REPLY_TIMEOUT = 20 * MAD_MS;
-
-/** How many times to send one in all: once, then three times more. */
-static constexpr uint8_t TRIES = 4;
-
 /** The registers that hold an event. */
 static constexpr uint8_t EVENT_REGISTERS = 3;
 
@@ -282,8 +276,9 @@ static bool has_controller(const mad_peer *peer) {
  * They wait until the card is listed, because it has no handle before that.
  *
  * @param bridge The bridge.
+ * @param now The current time.
  */
-static void pass_on_interrupts(mad_bridge *bridge) {
+static void pass_on_interrupts(mad_bridge *bridge, mad_instant now) {
     const mad_state_card *own =
         mad_state_find_card(&bridge->store.current, bridge->config.id);
     if (own == nullptr || !own->present ||
@@ -299,36 +294,11 @@ static void pass_on_interrupts(mad_bridge *bridge) {
     if (bridge->events.is_active) {
         (void)add_interrupt(&bridge->events, &event);
     }
-    for (size_t i = 0; bridge->link_up && i < bridge->peers.count; ++i) {
-        mad_card_event *waiting = &bridge->peers.list[i].delivery.waiting;
-        if (has_controller(&bridge->peers.list[i])) {
-            const bool is_same = waiting->card.value == event.card.value;
-            waiting->flags = (uint16_t)(flags | (is_same ? waiting->flags : 0));
-            waiting->card = event.card;
+    for (size_t i = 0; i < bridge->peers.count; ++i) {
+        const mad_peer *peer = &bridge->peers.list[i];
+        if (has_controller(peer)) {
+            mad_requests_notify(&bridge->requests, now, peer->id, &event);
         }
-    }
-}
-
-/**
- * Goes on with the EVENT messages to another bridge.
- *
- * @param bridge The bridge.
- * @param now The current time.
- * @param peer The other one.
- */
-static void deliver(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
-    mad_event_delivery *delivery = &peer->delivery;
-    if (delivery->is_active && delivery->sent == TRIES &&
-        mad_instant_reached(delivery->due, now)) {
-        delivery->is_active = false;
-    }
-    if (!delivery->is_active && delivery->waiting.flags != 0) {
-        delivery->is_active = true;
-        delivery->event = delivery->waiting;
-        delivery->waiting.flags = 0;
-        delivery->id = mad_commands_next_id(&bridge->commands);
-        delivery->sent = 0;
-        delivery->due = now;
     }
 }
 
@@ -348,55 +318,9 @@ void mad_events_poll(mad_bridge *bridge, mad_instant now) {
             begin(bridge);
         }
     }
-    pass_on_interrupts(bridge);
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        deliver(bridge, now, &bridge->peers.list[i]);
-    }
+    pass_on_interrupts(bridge, now);
     if (events->is_active) {
         hand_over(bridge, now);
-    }
-}
-
-/**
- *
- */
-bool mad_events_send(mad_bridge *bridge, mad_instant now, mad_frame *frame) {
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        mad_peer *peer = &bridge->peers.list[i];
-        mad_event_delivery *delivery = &peer->delivery;
-        if (delivery->is_active && mad_instant_reached(delivery->due, now)) {
-            ++delivery->sent;
-            delivery->due = mad_instant_after(now, REPLY_TIMEOUT);
-            frame->size =
-                mad_write_event_frame(&delivery->event, bridge->config.id,
-                                      peer->id, delivery->id, frame->bytes);
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- *
- */
-mad_instant mad_events_next_poll(const mad_bridge *bridge) {
-    mad_instant next = {MAD_NEVER};
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        const mad_event_delivery *delivery = &bridge->peers.list[i].delivery;
-        if (delivery->is_active) {
-            next = mad_instant_earlier(next, delivery->due);
-        }
-    }
-    return next;
-}
-
-/**
- *
- */
-void mad_events_lose_link(mad_bridge *bridge) {
-    const mad_event_delivery none = {};
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        bridge->peers.list[i].delivery = none;
     }
 }
 
@@ -410,11 +334,7 @@ void mad_events_take_message(mad_bridge *bridge, mad_instant now,
                              const mad_control_header *header,
                              const uint8_t *body) {
     if (header->type == MAD_FRAME_REPLY) {
-        mad_peer *peer = mad_peers_find(&bridge->peers, source);
-        if (peer != nullptr && peer->delivery.sent > 0 &&
-            header->request_id == peer->delivery.id) {
-            peer->delivery.is_active = false;
-        }
+        mad_requests_take_reply(&bridge->requests, source, header, body);
         return;
     }
     mad_card_event event;
@@ -422,15 +342,15 @@ void mad_events_take_message(mad_bridge *bridge, mad_instant now,
         return;
     }
     uint8_t place;
-    if (!mad_commands_take_request(&bridge->commands, now, source, header,
+    if (!mad_requests_take_request(&bridge->requests, now, source, header,
                                    &place)) {
         return;
     }
     if (bridge->events.is_active && event.flags != 0 &&
         !add_interrupt(&bridge->events, &event)) {
-        mad_commands_forget(&bridge->commands, place);
+        mad_requests_forget(&bridge->requests, place);
         return;
     }
     const mad_command_reply reply = {.result = MAD_RESULT_SUCCESS};
-    mad_commands_reply(&bridge->commands, place, &reply);
+    mad_requests_reply(&bridge->requests, place, &reply);
 }

@@ -14,10 +14,10 @@
 #include "base/clock.h"
 #include "base/types.h"
 #include "card/card.h"
-#include "commands/commands.h"
 #include "contract/command.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
+#include "requests/requests.h"
 #include "state/state.h"
 #include "state/store.h"
 #include "wire/wire.h"
@@ -177,7 +177,7 @@ typedef struct mad_coordinator_world {
     mad_peers *peers;
 
     /** The commands that wait for an answer. */
-    mad_commands *commands;
+    mad_requests *requests;
 
     /** What is remembered about cards. */
     mad_memory *memory;

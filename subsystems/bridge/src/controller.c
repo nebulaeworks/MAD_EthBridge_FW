@@ -123,10 +123,10 @@ static void pass_on(mad_bridge *bridge, mad_instant now, mad_bridge_id target) {
     }
     controller->stage = MAD_MAILBOX_WORK;
     if (mad_same_bridge(target, bridge->config.id)) {
-        mad_requests_carry_out(bridge, now, asker, target,
-                               &controller->command);
+        mad_card_jobs_carry_out(bridge, now, asker, target,
+                                &controller->command);
     } else {
-        mad_commands_ask(&bridge->commands, now, MAD_USER_CONTROLLER, target,
+        mad_requests_ask(&bridge->requests, now, MAD_USER_CONTROLLER, target,
                          &controller->command);
     }
 }
@@ -358,12 +358,12 @@ static void advance(mad_bridge *bridge, mad_instant now) {
  */
 static bool finish_work(mad_bridge *bridge, mad_instant now) {
     mad_command_reply reply;
-    if (mad_requests_take_own_reply(bridge, &reply)) {
+    if (mad_card_jobs_take_own_reply(bridge, &reply)) {
         complete(bridge, now, &reply);
         return true;
     }
     const mad_command_request *request =
-        mad_commands_take_ended(&bridge->commands, MAD_USER_CONTROLLER);
+        mad_requests_take_ended(&bridge->requests, MAD_USER_CONTROLLER);
     if (request == nullptr) {
         return false;
     }
@@ -429,8 +429,8 @@ void mad_controller_poll(mad_bridge *bridge, mad_instant now) {
         // Whatever it was doing with the card has failed. Without this, nobody
         // else could use the card again.
         (void)mad_card_take_transfer(card, MAD_USER_MAILBOX);
-        mad_commands_cancel(&bridge->commands, MAD_USER_CONTROLLER);
-        bridge->requests.has_own_reply = false;
+        mad_requests_cancel(&bridge->requests, MAD_USER_CONTROLLER);
+        bridge->card_jobs.has_own_reply = false;
         controller->is_active = is_active;
         controller->restarts = card->restarts;
         controller->has_command = is_active;

@@ -111,7 +111,7 @@ static void turn_on(mad_coordinator *coordinator,
     mad_rate_reset(&coordinator->rate);
     coordinator->since = world->now;
     *world->last_arrival = world->now;
-    mad_commands_cancel(world->commands, MAD_USER_SETUP);
+    mad_requests_cancel(world->requests, MAD_USER_SETUP);
     mad_coordinator_forget_newcomers(coordinator, world);
 
     state->card_count = 0;

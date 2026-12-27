@@ -27,7 +27,7 @@ static bool has_to_ask(const mad_bridge *bridge) {
            !mad_bridge_id_is_none(
                mad_follower_follows(&bridge->coordination.follower)) &&
            !mad_bridge_is_coordinator(bridge) &&
-           !mad_commands_is_active(&bridge->commands, MAD_USER_POWER);
+           !mad_requests_is_active(&bridge->requests, MAD_USER_POWER);
 }
 
 /**
@@ -47,7 +47,7 @@ void mad_power_poll(mad_bridge *bridge, mad_instant now) {
                                      .count = 1,
                                      .values = {1}};
         bridge->power.ask_due = mad_instant_after(now, ASK_INTERVAL);
-        mad_commands_ask(&bridge->commands, now, MAD_USER_POWER,
+        mad_requests_ask(&bridge->requests, now, MAD_USER_POWER,
                          mad_follower_follows(&bridge->coordination.follower),
                          &command);
     }
