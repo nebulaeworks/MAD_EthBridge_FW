@@ -284,12 +284,16 @@ bool mad_roster_update(mad_coordinator *coordinator,
 bool mad_roster_show_faults(const mad_coordinator_world *world,
                             mad_state *state) {
     const unsigned no_stream = 1U << (unsigned)MAD_FAULT_NO_STREAM;
+    const mad_streams_world streams = {.store = world->store,
+                                       .memory = world->memory,
+                                       .memory_world = world->memory_world,
+                                       .now = world->now};
     bool changed = false;
     for (size_t i = 0; i < state->card_count; ++i) {
         mad_state_card *entry = &state->cards[i];
         const uint16_t before = entry->faults;
         const bool has_fault =
-            world->check.has_fault(world->check.context, state, entry);
+            mad_streams_has_fault(world->streams, &streams, state, entry);
         entry->faults =
             (uint16_t)((before & ~no_stream) | (has_fault ? no_stream : 0U));
         changed |= entry->faults != before;

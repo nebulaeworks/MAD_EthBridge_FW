@@ -24,5 +24,7 @@
 #include "rules/routes.h"
 #include "state/state.h"
 #include "state/store.h"
+#include "streams/report.h"
+#include "streams/streams.h"
 #include "wire/frame.h"
 #include "wire/wire.h"

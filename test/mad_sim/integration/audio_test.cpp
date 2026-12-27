@@ -98,7 +98,7 @@ TEST_CASE("Lost frames are replaced with silence") {
 
         WHEN("they play until the sink has reported twice") {
             const auto last = [&] {
-                return sink.bridge().reports.own.audio.inputs[0];
+                return sink.bridge().streams.own.audio.inputs[0];
             };
             const auto wait_for_report = [&] {
                 const std::uint16_t before = last().lost_count;

@@ -241,7 +241,7 @@ static uint16_t read_report(const mad_bridge *bridge,
     if (route->refused && address == MAD_HOST_REG_INPUT_STATUS) {
         return MAD_INPUT_REFUSED;
     }
-    const mad_input_report *report = mad_reports_find(bridge, route);
+    const mad_input_report *report = mad_streams_find(&bridge->streams, route);
     if (report == nullptr) {
         return 0;
     }

@@ -1,19 +1,22 @@
+#include "streams/streams.h"
+
+#include "contract/host_registers.h"
 #include "contract/rates.h"
-#include "internal.h"
+#include "expected.h"
 
 /**
  * Whether the bridge has to send its own card's stream.
  *
- * @param bridge The bridge.
+ * @param world What the streams depend on.
  * @param state The state in effect.
  * @param own The card.
  * @return Whether the card is enabled, and a route takes its stream to a card
  * that is there.
  */
-static bool has_to_send(const mad_bridge *bridge, const mad_state *state,
+static bool has_to_send(const mad_streams_world *world, const mad_state *state,
                         const mad_state_card *own) {
-    if (!mad_card_knows_settings(&bridge->card) ||
-        bridge->card.own.values.enable == 0) {
+    const mad_card *card = world->memory_world.card;
+    if (!mad_card_knows_settings(card) || card->own.values.enable == 0) {
         return false;
     }
     for (size_t i = 0; i < state->route_count; ++i) {
@@ -32,19 +35,20 @@ static bool has_to_send(const mad_bridge *bridge, const mad_state *state,
 /**
  * Works out what the bridge's audio has to do.
  *
- * @param bridge The bridge.
+ * @param world What the streams depend on.
  * @return The plan.
  */
-static mad_audio_plan make_plan(const mad_bridge *bridge) {
-    const mad_state *state = &bridge->store.current;
-    const mad_state_card *own = mad_own_entry(bridge, state);
+static mad_audio_plan make_plan(const mad_streams_world *world) {
+    const mad_state *state = &world->store->current;
+    const mad_state_card *own =
+        mad_memory_own_entry(&world->memory_world, state);
     mad_audio_plan plan = {
         .rate = state->rate,
         .is_changing = (state->host_status & MAD_HOST_RATE_CHANGING) != 0};
     if (own == nullptr || !state->on) {
         return plan;
     }
-    if (has_to_send(bridge, state, own)) {
+    if (has_to_send(world, state, own)) {
         plan.sends_as = own->handle;
         plan.frame_samples =
             (uint8_t)(own->size_in_use * mad_rate_multiple(state->rate));
@@ -62,7 +66,7 @@ static mad_audio_plan make_plan(const mad_bridge *bridge) {
             .bridge = source->bridge,
             .delay = route->delay,
             .refused = route->refused,
-            .is_expected = mad_reports_is_expected(bridge, state, route)};
+            .is_expected = mad_streams_is_expected(world, state, route)};
         plan.inputs[route->input - 1] = planned;
     }
     return plan;
@@ -93,13 +97,56 @@ static bool plans_equal(const mad_audio_plan *a, const mad_audio_plan *b) {
 /**
  *
  */
-bool mad_streams_poll(mad_bridge *bridge, mad_action *action) {
-    const mad_audio_plan plan = make_plan(bridge);
-    if (plans_equal(&plan, &bridge->plan)) {
+void mad_streams_start(mad_streams *streams, mad_instant first) {
+    streams->due = first;
+}
+
+/**
+ *
+ */
+void mad_streams_forget(mad_streams *streams) {
+    streams->count = 0;
+    streams->is_waiting = false;
+}
+
+/**
+ *
+ */
+void mad_streams_change_link(mad_streams *streams) {
+    // By the time there is a link again, the last report is out of date.
+    streams->is_waiting = false;
+}
+
+/**
+ *
+ */
+bool mad_streams_new_plan(mad_streams *streams, const mad_streams_world *world,
+                          mad_audio_plan *plan) {
+    const mad_audio_plan found = make_plan(world);
+    if (plans_equal(&found, &streams->plan)) {
         return false;
     }
-    bridge->plan = plan;
-    action->kind = MAD_ACTION_AUDIO_PLAN;
-    action->plan = plan;
+    streams->plan = found;
+    *plan = found;
     return true;
+}
+
+/**
+ *
+ */
+bool mad_streams_report_is_due(mad_streams *streams, mad_instant now) {
+    if (!mad_instant_reached(streams->due, now)) {
+        return false;
+    }
+    while (mad_instant_reached(streams->due, now)) {
+        streams->due = mad_instant_after(streams->due, MAD_REPORT_INTERVAL);
+    }
+    return true;
+}
+
+/**
+ *
+ */
+mad_instant mad_streams_next_poll(const mad_streams *streams) {
+    return streams->due;
 }

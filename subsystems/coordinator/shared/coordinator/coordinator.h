@@ -20,6 +20,7 @@
 #include "requests/requests.h"
 #include "state/state.h"
 #include "state/store.h"
+#include "streams/streams.h"
 #include "wire/wire.h"
 
 #ifdef __cplusplus
@@ -147,25 +148,6 @@ typedef struct mad_coordinator {
 } mad_coordinator;
 
 /**
- * How the coordinator asks whether a card has an input that does not receive
- * its stream.
- */
-typedef struct mad_stream_check {
-    /** Whether a card has an input that has not received its stream for so
-     * long that this is a fault.
-     *
-     * @param context What the caller has put in the context.
-     * @param state The state that lists the card.
-     * @param card The card.
-     * @return Whether it has. */
-    bool (*has_fault)(void *context, const mad_state *state,
-                      const mad_state_card *card);
-
-    /** Whatever the caller needs to answer. */
-    void *context;
-} mad_stream_check;
-
-/**
  * What the coordinator depends on in the bridge, which the bridge puts
  * together when it asks.
  */
@@ -208,8 +190,9 @@ typedef struct mad_coordinator_world {
     /** When a bridge last appeared that was not there before. */
     mad_instant *last_arrival;
 
-    /** How to tell whether a card's input has no stream. */
-    mad_stream_check check;
+    /** What is known about the streams, to tell whether a card's input has
+     * none. */
+    mad_streams *streams;
 
     /** Whether the link is up. */
     bool link_up;

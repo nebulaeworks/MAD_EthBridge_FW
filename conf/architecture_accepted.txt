@@ -22,3 +22,6 @@ new-dependency | peers | contract | What a bridge says about its card is made of
 new-dependency | memory | contract | What is remembered about a card is the value of the registers that the card contract defines.
 new-dependency | coordinator | contract | The coordinator decides which values are written to which registers of a card, and so has to know what the card contract says about them.
 new-dependency | bridge | contract | The bridge reads and writes the registers of a card and of the Host for controllers, as the card contract defines them.
+new-subsystem | streams |  | What the audio has to send and receive, and how each input of each card is doing, is one concept of its own: the plan follows the routes, and the reports say whether those streams arrive.
+new-dependency | coordinator | streams | The coordinator shows in the shared state which cards have an input that receives no stream, and only the streams know that.
+new-dependency | bridge | streams | The bridge keeps what the streams know in its own struct, and hands them what they need in one world struct for each call.

@@ -50,7 +50,7 @@ include(architecture_policies.cmake)
 # Each has a directory of its own in subsystems. Its include is for whoever
 # uses the library, shared is for the other subsystems, and src is private. New
 # files there are found by themselves.
-foreach(NAME base contract wire audio card state rules peers requests memory sync follower coordinator bridge)
+foreach(NAME base contract wire audio card state rules peers requests memory streams sync follower coordinator bridge)
     file(GLOB_RECURSE ${NAME}_SOURCES CONFIGURE_DEPENDS subsystems/${NAME}/src/*.c)
     file(GLOB_RECURSE ${NAME}_HEADERS CONFIGURE_DEPENDS subsystems/${NAME}/include/*.h)
     file(GLOB_RECURSE ${NAME}_SHARED CONFIGURE_DEPENDS subsystems/${NAME}/shared/*.h)
@@ -152,6 +152,15 @@ add_subsystem(memory
     DEPENDS base card contract peers rules state
 )
 
+add_subsystem(streams
+    LIBRARY mad_bridge
+    PURPOSE "Works out what the audio has to send and receive, and keeps track of how every input is doing"
+    SOURCES ${streams_SOURCES}
+    SHARED_HEADERS ${streams_SHARED}
+    INCLUDE_DIRS subsystems/streams/shared
+    DEPENDS audio base card contract memory state wire
+)
+
 add_subsystem(sync
     LIBRARY mad_bridge
     PURPOSE "Asks other bridges for the shared state and the settings of cards, and sends them to those who ask"
@@ -176,7 +185,7 @@ add_subsystem(coordinator
     SOURCES ${coordinator_SOURCES}
     SHARED_HEADERS ${coordinator_SHARED}
     INCLUDE_DIRS subsystems/coordinator/shared
-    DEPENDS base card contract memory peers requests rules state wire
+    DEPENDS base card contract memory peers requests rules state streams wire
 )
 
 # Most of its parts belong in subsystems of their own, but they all work on the
@@ -186,7 +195,7 @@ add_subsystem(bridge
     PURPOSE "Makes a card part of a system of bridges"
     SOURCES ${bridge_SOURCES}
     PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
-    DEPENDS audio base card contract coordinator follower memory peers requests rules state sync wire
+    DEPENDS audio base card contract coordinator follower memory peers requests rules state streams sync wire
 )
 
 target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})

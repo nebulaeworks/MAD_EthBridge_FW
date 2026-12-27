@@ -92,6 +92,17 @@ mad_memory_find(const mad_memory *memory, const mad_memory_world *world,
                 mad_bridge_id id, uint16_t card_id);
 
 /**
+ * Finds the bridge's own card in a state, as it is now.
+ *
+ * @param world The bridge that remembers. Only its ID and its card count.
+ * @param state The state.
+ * @return Its entry, or nullptr if the state does not list it, or lists another
+ * card in its place.
+ */
+[[nodiscard]] const mad_state_card *
+mad_memory_own_entry(const mad_memory_world *world, const mad_state *state);
+
+/**
  * Looks up settings that the coordinator still has to give back to a card.
  *
  * @param memory What is remembered.

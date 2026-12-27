@@ -21,9 +21,9 @@
 #include "events.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
-#include "reports.h"
 #include "requests/requests.h"
 #include "state/store.h"
+#include "streams/streams.h"
 #include "wire/wire.h"
 
 /**
@@ -75,11 +75,9 @@ struct mad_bridge {
     /** What that controller has been told. */
     mad_events events;
 
-    /** What it knows about the inputs of every card. */
-    mad_reports reports;
-
-    /** What its audio has been told to do. */
-    mad_audio_plan plan;
+    /** What it has to send and receive, and what it knows about the inputs of
+     * every card. */
+    mad_streams streams;
 
     /** What it does to turn the system on. */
     mad_power power;

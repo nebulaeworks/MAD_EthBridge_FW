@@ -100,6 +100,18 @@ const mad_card_settings *mad_memory_find(const mad_memory *memory,
 /**
  *
  */
+const mad_state_card *mad_memory_own_entry(const mad_memory_world *world,
+                                           const mad_state *state) {
+    const mad_state_card *entry = mad_state_find_card(state, world->own);
+    const mad_card_identity *own = &world->card->identity;
+    return own->contract != 0 && entry != nullptr && entry->card.id == own->id
+               ? entry
+               : nullptr;
+}
+
+/**
+ *
+ */
 const mad_remembered *mad_memory_find_gift(const mad_memory *memory,
                                            mad_bridge_id id, uint16_t card_id) {
     const size_t at = place_of(memory, id);
