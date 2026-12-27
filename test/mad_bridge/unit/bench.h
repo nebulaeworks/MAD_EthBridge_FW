@@ -18,6 +18,10 @@
 
 #include "mad_bridge/inside.h"
 
+extern "C" {
+#include "internal.h"
+}
+
 namespace mad::bridge::test::unit {
 
 /** A frame, without its checksum. */
@@ -133,6 +137,15 @@ struct Bench {
 
     /** The read or write that it has not answered yet. */
     std::optional<mad_card_action> held_back;
+
+    /**
+     * What the controller's parts know of the bridge, as they are given it.
+     *
+     * @return The world, valid until the bridge changes.
+     */
+    [[nodiscard]] mad_controller_world controller_world() const {
+        return mad_bridge_controller_world(bridge.get());
+    }
 
     /**
      * Starts the bridge.

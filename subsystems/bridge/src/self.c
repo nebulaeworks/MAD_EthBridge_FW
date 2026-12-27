@@ -123,6 +123,21 @@ mad_streams_world mad_bridge_streams_world(const mad_bridge *bridge,
 /**
  *
  */
+mad_controller_world mad_bridge_controller_world(const mad_bridge *bridge) {
+    return (mad_controller_world){
+        .store = &bridge->store,
+        .peers = &bridge->peers,
+        .memory = &bridge->memory,
+        .memory_world = mad_bridge_memory_world(bridge),
+        .streams = &bridge->streams,
+        .abilities = &bridge->config.abilities,
+        .firmware_version = bridge->config.firmware_version,
+        .host_status = mad_bridge_host_status(bridge)};
+}
+
+/**
+ *
+ */
 const mad_card_settings *mad_bridge_find_settings(const mad_bridge *bridge,
                                                   mad_bridge_id id,
                                                   uint16_t card_id) {

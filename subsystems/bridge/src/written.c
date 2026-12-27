@@ -1,6 +1,6 @@
 #include "base/time_units.h"
 #include "contract/registers.h"
-#include "host.h"
+#include "controller/host.h"
 #include "internal.h"
 
 /** How long a value is kept at most. By then, it has either taken effect, or
@@ -74,10 +74,11 @@ static mad_handle source_of(const mad_bridge *bridge, mad_handle dest,
     const uint8_t at =
         find(controller, HOST, MAD_HOST_REG_ROUTE_SOURCE, dest, input);
     const mad_selection selection = {.route_dest = dest, .route_input = input};
+    const mad_controller_world world = mad_bridge_controller_world(bridge);
     const mad_handle source = {
         at < controller->written_count
             ? controller->written[at].value
-            : mad_host_read(bridge, &selection, MAD_HOST_REG_ROUTE_SOURCE)};
+            : mad_host_read(&world, &selection, MAD_HOST_REG_ROUTE_SOURCE)};
     return source;
 }
 
@@ -107,10 +108,11 @@ static bool has_taken_effect(const mad_bridge *bridge,
     if (written->target.value == MAD_HOST_HANDLE) {
         const mad_selection selection = {.route_dest = written->about,
                                          .route_input = written->input};
+        const mad_controller_world world = mad_bridge_controller_world(bridge);
         return written->value ==
                (written->address == MAD_HOST_REG_SIZE_REQUEST
                     ? size_request_of(bridge, written->about)
-                    : mad_host_read(bridge, &selection, written->address));
+                    : mad_host_read(&world, &selection, written->address));
     }
     const mad_state_card *card =
         mad_state_find_handle(mad_store_held(&bridge->store), written->target);
@@ -271,9 +273,10 @@ uint16_t mad_written_read_host(const mad_bridge *bridge, uint8_t address) {
     if (at < controller->written_count) {
         return controller->written[at].value;
     }
+    const mad_controller_world world = mad_bridge_controller_world(bridge);
     return address == MAD_HOST_REG_SIZE_REQUEST
                ? size_request_of(bridge, about)
-               : mad_host_read(bridge, selection, address);
+               : mad_host_read(&world, selection, address);
 }
 
 /**

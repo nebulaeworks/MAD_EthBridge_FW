@@ -2,7 +2,7 @@
 
 #include "base/time_units.h"
 #include "contract/registers.h"
-#include "host.h"
+#include "controller/host.h"
 #include "internal.h"
 
 /** How long a route may take until it counts as refused. */
@@ -140,9 +140,10 @@ static void pass_on(mad_bridge *bridge, mad_instant now, mad_bridge_id target) {
  */
 static bool take_selections(mad_bridge *bridge, mad_command *command) {
     mad_selection *selection = &bridge->controller.selection;
+    const mad_controller_world world = mad_bridge_controller_world(bridge);
     uint16_t index = 0;
     if (mad_write_find(command, MAD_HOST_REG_CARD_INDEX, &index) &&
-        !mad_host_select_card(bridge, selection, index)) {
+        !mad_host_select_card(&world, selection, index)) {
         return false;
     }
     mad_write_find(command, MAD_HOST_REG_ROUTE_DEST,
@@ -184,7 +185,9 @@ static void use_host(mad_bridge *bridge, mad_instant now) {
         mad_selection *selection = &controller->selection;
         if (!selection->has_card) {
             // From now on, this one stays selected.
-            (void)mad_host_select_card(bridge, selection, 0);
+            const mad_controller_world world =
+                mad_bridge_controller_world(bridge);
+            (void)mad_host_select_card(&world, selection, 0);
         }
         mad_command_reply reply = {.count = command->count};
         for (uint8_t i = 0; i < command->count; ++i) {

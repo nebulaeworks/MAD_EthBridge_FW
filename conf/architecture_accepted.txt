@@ -25,3 +25,5 @@ new-dependency | bridge | contract | The bridge reads and writes the registers o
 new-subsystem | streams |  | What the audio has to send and receive, and how each input of each card is doing, is one concept of its own: the plan follows the routes, and the reports say whether those streams arrive.
 new-dependency | coordinator | streams | The coordinator shows in the shared state which cards have an input that receives no stream, and only the streams know that.
 new-dependency | bridge | streams | The bridge keeps what the streams know in its own struct, and hands them what they need in one world struct for each call.
+new-subsystem | controller |  | What a controller card sees of the system is one concept of its own: the Host registers it reads, the commands it sends and the events it is told of. Together they are the whole interface between a controller and the bridge.
+new-dependency | bridge | controller | The bridge keeps what the controller needs in its own struct, and hands it what it needs to know in one world struct for each call.

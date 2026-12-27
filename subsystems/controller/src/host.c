@@ -1,9 +1,8 @@
-#include "host.h"
+#include "controller/host.h"
 
 #include "audio/audio.h"
 #include "contract/host_registers.h"
 #include "contract/registers.h"
-#include "internal.h"
 #include "rules/defaults.h"
 
 /** Sample rates are in units of 100 Hz, so this many microseconds at a rate of
@@ -122,20 +121,20 @@ static bool is_aligned(const mad_state *state) {
 /**
  * Works out T_FLAGS.
  *
- * @param bridge The bridge.
+ * @param world What the controller's bridge knows.
  * @return The flags.
  */
-static uint16_t transport_flags(const mad_bridge *bridge) {
-    bool hot_plug = bridge->config.abilities.hot_plug;
-    bool aux_power = bridge->config.abilities.aux_power;
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        const mad_peer *peer = &bridge->peers.list[i];
+static uint16_t transport_flags(const mad_controller_world *world) {
+    bool hot_plug = world->abilities->hot_plug;
+    bool aux_power = world->abilities->aux_power;
+    for (size_t i = 0; i < world->peers->count; ++i) {
+        const mad_peer *peer = &world->peers->list[i];
         if (mad_peer_counts(peer) && peer->described) {
             hot_plug &= peer->message.abilities.hot_plug;
             aux_power &= peer->message.abilities.aux_power;
         }
     }
-    const bool aligned = is_aligned(&bridge->store.current);
+    const bool aligned = is_aligned(&world->store->current);
     return (uint16_t)(MAD_TRANSPORT_ROUTABLE |
                       (aligned ? MAD_TRANSPORT_ALIGNED : 0) |
                       (hot_plug ? MAD_TRANSPORT_HOT_PLUG : 0) |
@@ -160,17 +159,17 @@ static uint16_t longest_delay(const mad_state *state) {
 /**
  * The rates that every enabled audio card can use, and its bridge as well.
  *
- * @param bridge The bridge.
+ * @param world What the controller's bridge knows.
  * @return The rates, in the format of RATES.
  */
-static uint16_t common_rates(const mad_bridge *bridge) {
-    const mad_state *state = &bridge->store.current;
+static uint16_t common_rates(const mad_controller_world *world) {
+    const mad_state *state = &world->store->current;
     uint16_t rates = UINT16_MAX;
     bool any = false;
     for (size_t i = 0; i < state->card_count; ++i) {
         const mad_state_card *card = &state->cards[i];
-        const mad_card_settings *settings =
-            mad_bridge_find_settings(bridge, card->bridge, card->card.id);
+        const mad_card_settings *settings = mad_memory_find(
+            world->memory, &world->memory_world, card->bridge, card->card.id);
         if (card->present && mad_card_is_compatible(card) &&
             (card->card.caps & MAD_CAPS_AUDIO) != 0 && settings != nullptr &&
             settings->enable != 0) {
@@ -198,14 +197,14 @@ static uint16_t lowest_fault(const mad_state_card *card) {
 /**
  * Reads a register that is about the selected card.
  *
- * @param bridge The bridge.
+ * @param world What the controller's bridge knows.
  * @param selection The controller's selections.
  * @param address The register.
  * @return Its value, or 0 if it is not one of those.
  */
-static uint16_t read_card(const mad_bridge *bridge,
+static uint16_t read_card(const mad_controller_world *world,
                           const mad_selection *selection, uint8_t address) {
-    const mad_state *state = &bridge->store.current;
+    const mad_state *state = &world->store->current;
     const mad_state_card *card = find_selected(state, selection);
     if (address == MAD_HOST_REG_CARD_INDEX) {
         return index_of(state, card);
@@ -230,18 +229,18 @@ static uint16_t read_card(const mad_bridge *bridge,
 /**
  * Reads a register that says how an input has been doing.
  *
- * @param bridge The bridge.
+ * @param world What the controller's bridge knows.
  * @param route The input's route.
  * @param address The register.
  * @return Its value, or 0 if it is not one of those, or nothing has been
  * reported about this route.
  */
-static uint16_t read_report(const mad_bridge *bridge,
+static uint16_t read_report(const mad_controller_world *world,
                             const mad_state_route *route, uint8_t address) {
     if (route->refused && address == MAD_HOST_REG_INPUT_STATUS) {
         return MAD_INPUT_REFUSED;
     }
-    const mad_input_report *report = mad_streams_find(&bridge->streams, route);
+    const mad_input_report *report = mad_streams_find(world->streams, route);
     if (report == nullptr) {
         return 0;
     }
@@ -262,15 +261,15 @@ static uint16_t read_report(const mad_bridge *bridge,
 /**
  * Reads a register that is about the selected input.
  *
- * @param bridge The bridge.
+ * @param world What the controller's bridge knows.
  * @param selection The controller's selections.
  * @param address The register.
  * @return Its value, or 0 if it is not one of those.
  */
-static uint16_t read_input(const mad_bridge *bridge,
+static uint16_t read_input(const mad_controller_world *world,
                            const mad_selection *selection, uint8_t address) {
-    const mad_state *current = &bridge->store.current;
-    const mad_state *held = mad_store_held(&bridge->store);
+    const mad_state *current = &world->store->current;
+    const mad_state *held = mad_store_held(world->store);
     const bool is_request = address == MAD_HOST_REG_SIZE_REQUEST ||
                             address == MAD_HOST_REG_DELAY_REQUEST ||
                             address == MAD_HOST_REG_ALIGN_GROUP;
@@ -295,16 +294,16 @@ static uint16_t read_input(const mad_bridge *bridge,
     case MAD_HOST_REG_ALIGN_GROUP:
         return route->align_group;
     default:
-        return read_report(bridge, route, address);
+        return read_report(world, route, address);
     }
 }
 
 /**
  *
  */
-bool mad_host_select_card(const mad_bridge *bridge, mad_selection *selection,
-                          uint16_t index) {
-    const mad_state_card *card = find_present(&bridge->store.current, index);
+bool mad_host_select_card(const mad_controller_world *world,
+                          mad_selection *selection, uint16_t index) {
+    const mad_state_card *card = find_present(&world->store->current, index);
     if (card == nullptr) {
         return false;
     }
@@ -316,18 +315,19 @@ bool mad_host_select_card(const mad_bridge *bridge, mad_selection *selection,
 /**
  *
  */
-uint16_t mad_host_read(const mad_bridge *bridge, const mad_selection *selection,
-                       uint8_t address) {
-    const mad_state *current = &bridge->store.current;
-    const mad_state *held = mad_store_held(&bridge->store);
-    const mad_state_card *own = mad_state_find_card(current, bridge->config.id);
+uint16_t mad_host_read(const mad_controller_world *world,
+                       const mad_selection *selection, uint8_t address) {
+    const mad_state *current = &world->store->current;
+    const mad_state *held = mad_store_held(world->store);
+    const mad_state_card *own =
+        mad_state_find_card(current, world->memory_world.own);
     switch (address) {
     case MAD_HOST_REG_ID:
         return MAD_HOST_ID_VALUE;
     case MAD_HOST_REG_VERSION:
-        return bridge->config.firmware_version;
+        return world->firmware_version;
     case MAD_HOST_REG_STATUS:
-        return mad_bridge_host_status(bridge);
+        return world->host_status;
     case MAD_HOST_REG_RATE_REQUEST:
         return held->rate_request;
     case MAD_HOST_REG_RATE_IN_USE:
@@ -335,11 +335,11 @@ uint16_t mad_host_read(const mad_bridge *bridge, const mad_selection *selection,
     case MAD_HOST_REG_CONTRACT:
         return MAD_VERSION_CODE(MAD_CONTRACT_MAJOR, 0, 0);
     case MAD_HOST_REG_T_FLAGS:
-        return transport_flags(bridge);
+        return transport_flags(world);
     case MAD_HOST_REG_T_LATENCY:
         return time_of(longest_delay(current), current->rate);
     case MAD_HOST_REG_COMMON_RATES:
-        return common_rates(bridge);
+        return common_rates(world);
     case MAD_HOST_REG_SELF_HANDLE:
         return own != nullptr ? own->handle.value : 0;
     case MAD_HOST_REG_CARD_COUNT:
@@ -352,7 +352,7 @@ uint16_t mad_host_read(const mad_bridge *bridge, const mad_selection *selection,
         return held->network_time_us;
     default:
         return address < MAD_HOST_REG_ROUTE_DEST
-                   ? read_card(bridge, selection, address)
-                   : read_input(bridge, selection, address);
+                   ? read_card(world, selection, address)
+                   : read_input(world, selection, address);
     }
 }

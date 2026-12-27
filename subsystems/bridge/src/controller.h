@@ -10,31 +10,12 @@
 
 #include "base/types.h"
 #include "contract/host_registers.h"
+#include "controller/controller.h"
 #include "wire/wire.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * What a controller has selected, for the Host registers that depend on it.
- */
-typedef struct mad_selection {
-    /** Whether it has selected a card. */
-    bool has_card;
-
-    /** The card. It stays selected if it is removed. */
-    mad_handle card;
-
-    /** The card that receives a route. */
-    mad_handle route_dest;
-
-    /** The input on that card. */
-    uint16_t route_input;
-
-    /** The card that is to send. */
-    mad_handle route_source;
-} mad_selection;
 
 /** Values that a controller has written and that may not have taken effect yet.
  * If there are more, its next command waits. */

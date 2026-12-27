@@ -9,7 +9,6 @@
  * - controller.c deals with the mailbox of the bridge's own controller.
  * - written.c knows what that controller has written and what has not taken
  *   effect yet.
- * - host.c reads Host registers for controllers.
  * - card_jobs.c carries out commands from controllers, and from other bridges.
  * - own_card.c fits the bridge's own card into the system.
  * - following.c decides which coordinator to follow, and when to take over.
@@ -23,9 +22,9 @@
  * it on. The rest of what a bridge does is in subsystems of its own, which
  * know nothing of the bridge: the coordinator, the exchange of states, the
  * choice of a coordinator, the commands between bridges, what is known about
- * other bridges and about the settings of cards, and what the audio has to send
- * and receive and how every input is doing. Each one is given what it needs in
- * a struct for the call.
+ * other bridges and about the settings of cards, what the audio has to send and
+ * receive and how every input is doing, and what a controller reads from the
+ * Host registers. Each one is given what it needs in a struct for the call.
  */
 
 #pragma once
@@ -272,6 +271,15 @@ mad_bridge_memory_world(const mad_bridge *bridge);
  */
 [[nodiscard]] mad_streams_world
 mad_bridge_streams_world(const mad_bridge *bridge, mad_instant now);
+
+/**
+ * Puts together what the controller has to know about a bridge.
+ *
+ * @param bridge The bridge.
+ * @return What it needs.
+ */
+[[nodiscard]] mad_controller_world
+mad_bridge_controller_world(const mad_bridge *bridge);
 
 /**
  * Looks up a card's settings: those in use if it is the bridge's own card, or
