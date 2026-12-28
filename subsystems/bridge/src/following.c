@@ -55,14 +55,14 @@ static void apply(mad_bridge *bridge, mad_instant now,
  *
  */
 void mad_following_start(mad_bridge *bridge, mad_instant now) {
-    mad_follower_start(&bridge->coordination.follower, now);
+    mad_follower_start(&bridge->follower, now);
 }
 
 /**
  *
  */
 void mad_following_hear(mad_bridge *bridge, mad_instant now) {
-    mad_follower_hear(&bridge->coordination.follower, now);
+    mad_follower_hear(&bridge->follower, now);
 }
 
 /**
@@ -77,12 +77,12 @@ void mad_following_take_announcement(mad_bridge *bridge, mad_instant now,
         mad_bridge_coordinator_announcement(bridge);
     if (!mad_follower_stays(&announced, &peer->announcement)) {
         mad_bridge_coordinator_stop(bridge);
-        mad_follower_follow(&bridge->coordination.follower, now, peer->id);
+        mad_follower_follow(&bridge->follower, now, peer->id);
         began_following(bridge);
     } else if (!mad_generation_higher(
                    mad_store_held(&bridge->store)->version.generation,
                    peer->announcement.held.generation)) {
-        mad_coordinator_ask_new_generation(&bridge->coordination.coordinator);
+        mad_coordinator_ask_new_generation(&bridge->coordinator);
     }
 }
 
@@ -91,8 +91,7 @@ void mad_following_take_announcement(mad_bridge *bridge, mad_instant now,
  */
 void mad_following_poll(mad_bridge *bridge, mad_instant now) {
     const mad_follower_view view = make_view(bridge);
-    apply(bridge, now,
-          mad_follower_poll(&bridge->coordination.follower, &view, now));
+    apply(bridge, now, mad_follower_poll(&bridge->follower, &view, now));
 }
 
 /**
@@ -100,5 +99,5 @@ void mad_following_poll(mad_bridge *bridge, mad_instant now) {
  */
 mad_instant mad_following_next_poll(const mad_bridge *bridge) {
     const mad_follower_view view = make_view(bridge);
-    return mad_follower_next_poll(&bridge->coordination.follower, &view);
+    return mad_follower_next_poll(&bridge->follower, &view);
 }

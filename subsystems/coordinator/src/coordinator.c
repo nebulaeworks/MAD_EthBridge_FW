@@ -66,6 +66,13 @@ void mad_coordinator_change_link(mad_coordinator *coordinator, bool link_up,
 /**
  *
  */
+void mad_coordinator_start(mad_coordinator *coordinator, uint16_t session) {
+    coordinator->session = session;
+}
+
+/**
+ *
+ */
 void mad_coordinator_begin(mad_coordinator *coordinator,
                            const mad_coordinator_world *world,
                            mad_instant first) {

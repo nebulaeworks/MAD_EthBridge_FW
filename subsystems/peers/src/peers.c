@@ -222,27 +222,32 @@ const mad_peer *mad_peers_take_message(mad_peers *peers,
                                        mad_bridge_id source,
                                        const mad_control_header *header,
                                        const uint8_t *body) {
-    return header->message == MAD_MESSAGE_COORDINATOR
-               ? take_coordinator(peers, world, source, header, body)
-               : take_bridge(peers, world, source, header, body);
+    const mad_peer *peer =
+        header->message == MAD_MESSAGE_COORDINATOR
+            ? take_coordinator(peers, world, source, header, body)
+            : take_bridge(peers, world, source, header, body);
+    if (peer != nullptr && mad_generation_higher(peer->message.held.generation,
+                                                 peers->highest_generation)) {
+        peers->highest_generation = peer->message.held.generation;
+    }
+    return peer;
 }
 
 /**
  * @internal
  * A peer without an entry is not noted, because nothing is known about it.
  */
-bool mad_peers_hear(mad_peers *peers, mad_bridge_id id, mad_instant now) {
+void mad_peers_hear(mad_peers *peers, mad_bridge_id id, mad_instant now) {
     mad_peer *peer = find(peers, id);
     if (peer == nullptr) {
-        return false;
+        return;
     }
-    const bool was_gone = !peer->present;
-    if (was_gone) {
+    if (!peer->present) {
         peer->present_since = now;
+        peers->last_arrival = now;
     }
     peer->present = true;
     peer->last_heard = now;
-    return was_gone;
 }
 
 /**

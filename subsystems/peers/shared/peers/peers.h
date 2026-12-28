@@ -84,6 +84,13 @@ typedef struct mad_peers {
     /** How many entries of the list are in use. */
     size_t count;
 
+    /** The highest generation number that a peer has said it holds, or 0 if
+     * none has. */
+    uint32_t highest_generation;
+
+    /** When a peer last appeared that was not there before. */
+    mad_instant last_arrival;
+
     /** The peers, in the order that they were first heard. */
     mad_peer list[MAD_PEERS_MAX];
 } mad_peers;
@@ -126,7 +133,9 @@ static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
 /**
  * Takes a BRIDGE or COORDINATOR message of a peer into its entry, and makes
  * the entry if there is none. Once the list is full, the entry of one that has
- * gone is taken over, or else that of one that is less important.
+ * gone is taken over, or else that of one that is less important. If the
+ * peer holds a state of a higher generation than any heard before, that is
+ * kept in the highest generation.
  *
  * @param peers The peers.
  * @param world What the bridge knows.
@@ -142,14 +151,14 @@ mad_peers_take_message(mad_peers *peers, const mad_peers_world *world,
                        const uint8_t *body);
 
 /**
- * Notes that a peer has just been heard.
+ * Notes that a peer has just been heard. If it had been gone until now, that
+ * is the last arrival.
  *
  * @param peers The peers.
  * @param id The peer's bridge ID.
  * @param now The current time.
- * @return Whether it had been gone until now.
  */
-bool mad_peers_hear(mad_peers *peers, mad_bridge_id id, mad_instant now);
+void mad_peers_hear(mad_peers *peers, mad_bridge_id id, mad_instant now);
 
 /**
  * Forgets which state a peer holds, so that it is passed over until its next

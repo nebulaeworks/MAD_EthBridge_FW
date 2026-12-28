@@ -24,7 +24,7 @@ constexpr size_t MAD_JOBS_MAX = 8;
  * Who wants to know how a command went.
  */
 typedef struct mad_asker {
-    /** The place of its record in mad_coordination::records, or
+    /** The place of its record in mad_requests::records, or
      * MAD_OWN_CONTROLLER. */
     uint8_t record;
 } mad_asker;

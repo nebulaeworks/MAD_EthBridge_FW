@@ -11,7 +11,6 @@
  */
 static mad_coordinator_world make_world(mad_bridge *bridge, mad_instant now,
                                         const mad_bridge_message *own) {
-    mad_coordination *coordination = &bridge->coordination;
     return (mad_coordinator_world){
         .store = &bridge->store,
         .peers = &bridge->peers,
@@ -21,10 +20,7 @@ static mad_coordinator_world make_world(mad_bridge *bridge, mad_instant now,
         .card = &bridge->card,
         .clock = &bridge->clock,
         .own = own,
-        .follows = mad_follower_follows(&coordination->follower),
-        .highest_generation = &coordination->highest_generation,
-        .session = coordination->session,
-        .last_arrival = &coordination->last_arrival,
+        .follows = mad_follower_follows(&bridge->follower),
         .streams = &bridge->streams,
         .link_up = bridge->link_up,
         .now = now};
@@ -45,12 +41,11 @@ static mad_instant first_announcement(mad_bridge *bridge, mad_instant now) {
  *
  */
 void mad_bridge_coordinator_begin(mad_bridge *bridge, mad_instant now) {
-    mad_coordination *coordination = &bridge->coordination;
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     mad_sync_begin_as_coordinator(&sync);
-    mad_follower_coordinate(&coordination->follower, bridge->config.id);
+    mad_follower_coordinate(&bridge->follower, bridge->config.id);
     const mad_coordinator_world world = make_world(bridge, now, nullptr);
-    mad_coordinator_begin(&coordination->coordinator, &world,
+    mad_coordinator_begin(&bridge->coordinator, &world,
                           first_announcement(bridge, now));
 }
 
@@ -58,21 +53,19 @@ void mad_bridge_coordinator_begin(mad_bridge *bridge, mad_instant now) {
  *
  */
 void mad_bridge_coordinator_stop(mad_bridge *bridge) {
-    mad_coordination *coordination = &bridge->coordination;
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     mad_sync_cancel(&sync);
     const mad_coordinator_world world =
         make_world(bridge, (mad_instant){}, nullptr);
-    mad_coordinator_stop(&coordination->coordinator, &world);
-    mad_follower_stop(&coordination->follower);
+    mad_coordinator_stop(&bridge->coordinator, &world);
+    mad_follower_stop(&bridge->follower);
 }
 
 /**
  *
  */
 void mad_bridge_coordinator_change_link(mad_bridge *bridge, mad_instant now) {
-    mad_coordinator_change_link(&bridge->coordination.coordinator,
-                                bridge->link_up,
+    mad_coordinator_change_link(&bridge->coordinator, bridge->link_up,
                                 first_announcement(bridge, now));
 }
 
@@ -82,8 +75,7 @@ void mad_bridge_coordinator_change_link(mad_bridge *bridge, mad_instant now) {
 void mad_bridge_coordinator_adopted(mad_bridge *bridge, mad_instant now,
                                     mad_bridge_id target, bool received) {
     const mad_coordinator_world world = make_world(bridge, now, nullptr);
-    if (mad_coordinator_adopted(&bridge->coordination.coordinator, &world,
-                                received)) {
+    if (mad_coordinator_adopted(&bridge->coordinator, &world, received)) {
         mad_peers_forget_held(&bridge->peers, target);
     }
 }
@@ -92,11 +84,10 @@ void mad_bridge_coordinator_adopted(mad_bridge *bridge, mad_instant now,
  *
  */
 void mad_bridge_coordinator_poll(mad_bridge *bridge, mad_instant now) {
-    mad_coordination *coordination = &bridge->coordination;
     const mad_sync_status status =
-        mad_sync_get_status(&coordination->sync, &bridge->store);
+        mad_sync_get_status(&bridge->sync, &bridge->store);
     if (!mad_bridge_is_coordinator(bridge) || status.is_asking ||
-        !mad_coordinator_begin_review(&coordination->coordinator, now)) {
+        !mad_coordinator_begin_review(&bridge->coordinator, now)) {
         return;
     }
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
@@ -105,7 +96,7 @@ void mad_bridge_coordinator_poll(mad_bridge *bridge, mad_instant now) {
     }
     const mad_bridge_message own = mad_bridge_describe(bridge);
     const mad_coordinator_world world = make_world(bridge, now, &own);
-    mad_coordinator_review(&coordination->coordinator, &world);
+    mad_coordinator_review(&bridge->coordinator, &world);
 }
 
 /**
@@ -118,8 +109,7 @@ bool mad_bridge_coordinator_send(mad_bridge *bridge, mad_instant now,
     }
     const mad_bridge_message own = mad_bridge_describe(bridge);
     const mad_coordinator_world world = make_world(bridge, now, &own);
-    return mad_coordinator_send(&bridge->coordination.coordinator, &world,
-                                frame);
+    return mad_coordinator_send(&bridge->coordinator, &world, frame);
 }
 
 /**
@@ -130,8 +120,7 @@ mad_bridge_coordinator_announcement(mad_bridge *bridge) {
     const mad_bridge_message own = mad_bridge_describe(bridge);
     const mad_coordinator_world world =
         make_world(bridge, (mad_instant){}, &own);
-    return mad_coordinator_announcement(&bridge->coordination.coordinator,
-                                        &world);
+    return mad_coordinator_announcement(&bridge->coordinator, &world);
 }
 
 /**
@@ -142,9 +131,8 @@ mad_instant mad_bridge_coordinator_next_poll(const mad_bridge *bridge) {
         return (mad_instant){MAD_NEVER};
     }
     return mad_coordinator_next_poll(
-        &bridge->coordination.coordinator,
-        !mad_sync_get_status(&bridge->coordination.sync, &bridge->store)
-             .is_asking);
+        &bridge->coordinator,
+        !mad_sync_get_status(&bridge->sync, &bridge->store).is_asking);
 }
 
 /**
@@ -152,7 +140,7 @@ mad_instant mad_bridge_coordinator_next_poll(const mad_bridge *bridge) {
  */
 void mad_bridge_poll_setup(mad_bridge *bridge, mad_instant now) {
     const mad_coordinator_world world = make_world(bridge, now, nullptr);
-    mad_coordinator_poll_setup(&bridge->coordination.coordinator, &world);
+    mad_coordinator_poll_setup(&bridge->coordinator, &world);
 }
 
 /**
@@ -163,7 +151,7 @@ void mad_bridge_poll_setup(mad_bridge *bridge, mad_instant now) {
  */
 static bool changes_are_possible(const mad_bridge *bridge) {
     const mad_sync_status status =
-        mad_sync_get_status(&bridge->coordination.sync, &bridge->store);
+        mad_sync_get_status(&bridge->sync, &bridge->store);
     return mad_bridge_is_coordinator(bridge) && !status.is_asking &&
            !status.is_adopting &&
            !mad_state_version_is_none(mad_store_held(&bridge->store)->version);
@@ -179,8 +167,8 @@ mad_result mad_bridge_write_card(mad_bridge *bridge, mad_instant now,
         return MAD_RESULT_NO_ANSWER;
     }
     const mad_coordinator_world world = make_world(bridge, now, nullptr);
-    return mad_coordinator_write_card(&bridge->coordination.coordinator, &world,
-                                      entry, command);
+    return mad_coordinator_write_card(&bridge->coordinator, &world, entry,
+                                      command);
 }
 
 /**
@@ -192,6 +180,5 @@ mad_result mad_bridge_write_host(mad_bridge *bridge, mad_instant now,
         return MAD_RESULT_NO_ANSWER;
     }
     const mad_coordinator_world world = make_world(bridge, now, nullptr);
-    return mad_coordinator_write_host(&bridge->coordination.coordinator, &world,
-                                      command);
+    return mad_coordinator_write_host(&bridge->coordinator, &world, command);
 }

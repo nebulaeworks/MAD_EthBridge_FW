@@ -223,6 +223,83 @@ TEST_CASE("A coordinator outranks every state its followers hold") {
     }
 }
 
+namespace {
+
+/**
+ * Delivers a BRIDGE message of a newer protocol version, which makes a
+ * coordinator of this version give way until that bridge has gone.
+ *
+ * @param bench The bridge under test.
+ * @param from Who sends it.
+ */
+void hear_newer_version(Bench &bench, mad_bridge_id from) {
+    mad_bridge_message message{};
+    message.sender = {from, true, true, false, false};
+    Frame frame(MAD_BRIDGE_FRAME_SIZE);
+    mad_write_bridge_frame(&message, frame.data());
+    frame[14] = MAD_PROTOCOL_VERSION + 1;
+    bench.deliver(frame);
+}
+
+/**
+ * Makes a coordinator give way, even if it has a follower, by delivering a
+ * BRIDGE message of a newer version from as many bridges.
+ *
+ * @param bench The bridge under test.
+ */
+void give_way(Bench &bench) {
+    hear_newer_version(bench, {{0x02, 0, 0, 0, 0, 7}});
+    hear_newer_version(bench, {{0x02, 0, 0, 0, 0, 8}});
+}
+
+} // namespace
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator that has published a state}
+ * @WHEN{It gives way to another bridge, and later takes over again}
+ * @THEN{Its state has a higher generation than any before, whether the
+ * highest was heard or was its own}
+ * @END_SCENARIO
+ */
+TEST_CASE("A coordinator that returns numbers its states above all before") {
+    GIVEN("a coordinator that has published a state") {
+        Bench bench;
+        bench.run_for(3 * second);
+        REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+        bench.bridge->store.current.is_new = false;
+        REQUIRE(bench.held().version.generation == 1);
+
+        WHEN("its own was the highest generation") {
+            mad_state_version before = bench.held().version;
+            ++before.session;
+            bench.hear_bridge(peer_id, own_id, before);
+            bench.run_for(100 * ms);
+            REQUIRE(bench.held().version.generation == 2);
+            give_way(bench);
+            REQUIRE_FALSE(mad_bridge_is_coordinator(bench.bridge.get()));
+            bench.run_for(10 * second);
+            REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+
+            THEN("the next one is higher still") {
+                REQUIRE(bench.held().version.generation == 3);
+            }
+        }
+
+        WHEN("a higher one was heard while it was a follower") {
+            give_way(bench);
+            REQUIRE_FALSE(mad_bridge_is_coordinator(bench.bridge.get()));
+            bench.hear_bridge(peer_id, {}, {9, 4, old_id});
+            bench.run_for(10 * second);
+            REQUIRE(mad_bridge_is_coordinator(bench.bridge.get()));
+
+            THEN("the next one follows that") {
+                REQUIRE(bench.held().version.generation == 10);
+            }
+        }
+    }
+}
+
 /**
  * @START_SCENARIO
  * @GIVEN{A bridge that follows a coordinator}
@@ -285,9 +362,9 @@ TEST_CASE("A follower keeps a chosen state for a second") {
         bench.run_for(100 * ms);
         bench.hear_announcement(*untouched);
         bench.hear_bridge(old_id, peer_id, chosen->version, true);
-        REQUIRE(mad_bridge_id_compare(
-                    mad_follower_follows(&bench.bridge->coordination.follower),
-                    peer_id) == 0);
+        REQUIRE(
+            mad_bridge_id_compare(mad_follower_follows(&bench.bridge->follower),
+                                  peer_id) == 0);
 
         WHEN("it is sent that state again and again") {
             for (int i = 0; i < 9; ++i) {
@@ -843,7 +920,7 @@ TEST_CASE("A new bridge does not inherit the notes of the one it replaced") {
             return mad_bridge_id{
                 {0x02, 0, 0, 0, 1, static_cast<std::uint8_t>(number)}};
         };
-        mad_coordinator &coordinator = bench.bridge->coordination.coordinator;
+        mad_coordinator &coordinator = bench.bridge->coordinator;
         for (std::size_t i = 0; i < MAD_PEERS_MAX; ++i) {
             bench.hear_bridge(other(i), {}, {});
             bench.run_for(1 * ms);

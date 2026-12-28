@@ -341,10 +341,15 @@ bool mad_roster_startup_is_over(const mad_coordinator *coordinator,
             settled &= peer->described && has_settled(state, &peer->message);
         }
     }
-    const mad_instant quiet =
-        mad_instant_after(*world->last_arrival, ARRIVALS_END);
+    const bool quiet =
+        mad_instant_reached(
+            mad_instant_after(world->peers->last_arrival, ARRIVALS_END),
+            world->now) &&
+        mad_instant_reached(
+            mad_instant_after(coordinator->turned_on, ARRIVALS_END),
+            world->now);
     const mad_instant patience =
         mad_instant_after(coordinator->since, SYNCHRONISE_LIMIT);
-    return others > 0 && settled && mad_instant_reached(quiet, world->now) &&
+    return others > 0 && settled && quiet &&
            (synchronised || mad_instant_reached(patience, world->now));
 }

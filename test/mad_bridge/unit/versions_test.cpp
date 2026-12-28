@@ -145,9 +145,9 @@ TEST_CASE("Only one version runs the system") {
         Bench bench;
         const auto state = make_state({5, 1, old_id}, 111);
         bench.hear_coordinator(*state);
-        REQUIRE(mad_bridge_id_compare(
-                    mad_follower_follows(&bench.bridge->coordination.follower),
-                    old_id) == 0);
+        REQUIRE(
+            mad_bridge_id_compare(mad_follower_follows(&bench.bridge->follower),
+                                  old_id) == 0);
 
         WHEN("more bridges of another version are running") {
             hear_foreign(bench, foreign_id, newer, true);
@@ -156,8 +156,8 @@ TEST_CASE("Only one version runs the system") {
 
             THEN("it follows nobody, whatever its coordinator says") {
                 bench.hear_announcement(*state);
-                REQUIRE(mad_bridge_id_is_none(mad_follower_follows(
-                    &bench.bridge->coordination.follower)));
+                REQUIRE(mad_bridge_id_is_none(
+                    mad_follower_follows(&bench.bridge->follower)));
             }
         }
     }

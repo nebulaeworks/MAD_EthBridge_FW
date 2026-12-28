@@ -184,6 +184,18 @@ typedef struct mad_coordinator {
 
     /** What it keeps about each entry of the list of peers. */
     mad_note notes[MAD_PEERS_MAX];
+
+    /** The generation number of the last state that it began, which it keeps
+     * when it stops and begins again. */
+    uint32_t last_generation;
+
+    /** When it last turned the system on, which it keeps when it stops and
+     * begins again. */
+    mad_instant turned_on;
+
+    /** The number that it chose when the bridge started, for the versions of
+     * the states that it makes. */
+    uint16_t session;
 } mad_coordinator;
 
 /**
@@ -221,15 +233,6 @@ typedef struct mad_coordinator_world {
     /** The bridge that it follows, or itself. */
     mad_bridge_id follows;
 
-    /** The highest generation number that the bridge has heard. */
-    uint32_t *highest_generation;
-
-    /** The number that it chose when it started. */
-    uint16_t session;
-
-    /** When a bridge last appeared that was not there before. */
-    mad_instant *last_arrival;
-
     /** What is known about the streams, to tell whether a card's input has
      * none. */
     mad_streams *streams;
@@ -242,7 +245,17 @@ typedef struct mad_coordinator_world {
 } mad_coordinator_world;
 
 /**
- * Starts the work as coordinator, with nothing left of any before.
+ * Prepares the coordinator when the bridge starts.
+ *
+ * @param coordinator The coordinator's work.
+ * @param session A number that the bridge has chosen, which tells the states
+ * that it makes from those of an earlier start.
+ */
+void mad_coordinator_start(mad_coordinator *coordinator, uint16_t session);
+
+/**
+ * Starts the work as coordinator, with nothing left of any before, except what
+ * it has to keep to number its states.
  *
  * @param coordinator The coordinator's work.
  * @param world What it depends on.

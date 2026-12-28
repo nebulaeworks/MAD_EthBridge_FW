@@ -17,12 +17,14 @@
 #include "card/card.h"
 #include "card_jobs.h"
 #include "controller/controller.h"
-#include "coordination.h"
+#include "coordinator/coordinator.h"
+#include "follower/follower.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
 #include "requests/requests.h"
 #include "state/store.h"
 #include "streams/streams.h"
+#include "sync/sync.h"
 #include "wire/wire.h"
 
 /**
@@ -36,6 +38,20 @@ typedef struct mad_power {
     /** When it may next ask for that. */
     mad_instant ask_due;
 } mad_power;
+
+/**
+ * When a bridge sends its BRIDGE messages, and what the last one said.
+ */
+typedef struct mad_announcing {
+    /** When its next regular BRIDGE message is due. */
+    mad_instant regular_due;
+
+    /** When a BRIDGE message about a change is due. */
+    mad_instant change_due;
+
+    /** Its last BRIDGE frame, without what may change quietly. */
+    uint8_t announced[MAD_BRIDGE_FRAME_SIZE];
+} mad_announcing;
 
 /**
  * One bridge.
@@ -56,8 +72,14 @@ struct mad_bridge {
     /** Its copy of the shared state. */
     mad_store store;
 
-    /** What it remembers about coordinators. */
-    mad_coordination coordination;
+    /** Which coordinator it follows, and when it takes over. */
+    mad_follower follower;
+
+    /** What it has asked for, and is sending to others. */
+    mad_sync sync;
+
+    /** Its work as coordinator. */
+    mad_coordinator coordinator;
 
     /** The commands it has sent and received. */
     mad_requests requests;
@@ -81,14 +103,8 @@ struct mad_bridge {
     /** Whether its network link is up. */
     bool link_up;
 
-    /** When its next regular BRIDGE message is due. */
-    mad_instant regular_due;
-
-    /** When a BRIDGE message about a change is due. */
-    mad_instant change_due;
-
-    /** Its last BRIDGE frame, without what may change quietly. */
-    uint8_t announced[MAD_BRIDGE_FRAME_SIZE];
+    /** When it sends its BRIDGE messages, and what they last said. */
+    mad_announcing announcing;
 
     /** The bridges it has heard since it started. Once the list is full, new
      * ones take the places of those that have gone, or that matter less. */

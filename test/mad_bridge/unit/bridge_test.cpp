@@ -397,7 +397,7 @@ TEST_CASE("A card is powered and reset and then identified") {
                 auto registers = ready_card();
                 registers[MAD_REG_STATUS / 2] |= MAD_STATUS_SIGNAL;
                 bench.answer(registers.data());
-                REQUIRE(bench.bridge.change_due.ns == MAD_NEVER);
+                REQUIRE(bench.bridge.announcing.change_due.ns == MAD_NEVER);
                 REQUIRE(bench.bridge.card.status ==
                         (MAD_STATUS_READY | MAD_STATUS_SIGNAL));
             }

@@ -24,8 +24,7 @@ static bool is_off(const mad_state *state) {
  */
 static bool has_to_ask(const mad_bridge *bridge) {
     return bridge->power.turns_on && is_off(&bridge->store.current) &&
-           !mad_bridge_id_is_none(
-               mad_follower_follows(&bridge->coordination.follower)) &&
+           !mad_bridge_id_is_none(mad_follower_follows(&bridge->follower)) &&
            !mad_bridge_is_coordinator(bridge) &&
            !mad_requests_is_active(&bridge->requests, MAD_USER_POWER);
 }
@@ -38,7 +37,7 @@ static bool has_to_ask(const mad_bridge *bridge) {
 void mad_power_poll(mad_bridge *bridge, mad_instant now) {
     if (bridge->power.turns_on && is_off(&bridge->store.current) &&
         mad_bridge_is_coordinator(bridge)) {
-        mad_coordinator_ask_power_on(&bridge->coordination.coordinator);
+        mad_coordinator_ask_power_on(&bridge->coordinator);
     }
     if (has_to_ask(bridge) && mad_instant_reached(bridge->power.ask_due, now)) {
         const mad_command command = {.target = {MAD_HOST_HANDLE},
@@ -48,8 +47,7 @@ void mad_power_poll(mad_bridge *bridge, mad_instant now) {
                                      .values = {1}};
         bridge->power.ask_due = mad_instant_after(now, ASK_INTERVAL);
         mad_requests_ask(&bridge->requests, now, MAD_USER_POWER,
-                         mad_follower_follows(&bridge->coordination.follower),
-                         &command);
+                         mad_follower_follows(&bridge->follower), &command);
     }
 }
 
