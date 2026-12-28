@@ -1,6 +1,7 @@
 #include "broadcast.h"
 
 #include "base/time_units.h"
+#include "wire/timing.h"
 
 /** How often the coordinator announces itself. */
 static constexpr uint64_t ANNOUNCE_INTERVAL = 250 * MAD_MS;
@@ -11,9 +12,6 @@ static constexpr uint8_t ROUNDS = 3;
 /** Time between the starts of two rounds. The last one ends well before the
  * change applies, even if the state is as large as it can be. */
 static constexpr uint64_t ROUND_INTERVAL = 60 * MAD_MS;
-
-/** Time between the parts of a message. */
-static constexpr uint64_t PART_INTERVAL = 1 * MAD_MS;
 
 /**
  *
@@ -82,7 +80,7 @@ bool mad_broadcast_send_state(mad_broadcast *broadcast, mad_instant now,
     const mad_state_envelope envelope = {.from = from};
     frame->size = mad_write_state_frame(state, nullptr, broadcast->part,
                                         &envelope, frame->bytes);
-    broadcast->part_due = mad_instant_after(now, PART_INTERVAL);
+    broadcast->part_due = mad_instant_after(now, MAD_PART_INTERVAL);
     if (++broadcast->part == mad_state_part_count(state, nullptr)) {
         --broadcast->rounds;
         broadcast->part = 0;

@@ -27,17 +27,6 @@ bool mad_read_audio_header(const uint8_t *payload, size_t size,
 /**
  *
  */
-mad_stereo mad_read_stereo(const uint8_t *payload, size_t index) {
-    const uint8_t *at =
-        payload + MAD_AUDIO_HEADER_SIZE + index * MAD_STEREO_SIZE;
-    const mad_stereo sample = {(int32_t)mad_get_u32(at),
-                               (int32_t)mad_get_u32(at + 4)};
-    return sample;
-}
-
-/**
- *
- */
 size_t mad_write_audio_header(const mad_audio_header *header,
                               mad_bridge_id from, uint8_t *bytes) {
     mad_put_id(bytes, STREAM_ADDRESS);

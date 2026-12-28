@@ -5,6 +5,7 @@
 
 #include "base/time_units.h"
 #include "card_setup.h"
+#include "contract/limits.h"
 #include "contract/registers.h"
 
 /** How long a card is held in reset with its power on. */
@@ -15,9 +16,6 @@ static constexpr uint64_t ANSWER_LIMIT = 1 * MAD_SECOND;
 
 /** How long a card may take to become READY. */
 static constexpr uint64_t READY_LIMIT = 5 * MAD_SECOND;
-
-/** How long a card may take to lock to its clocks. */
-static constexpr uint64_t LOCK_LIMIT = 500 * MAD_MS;
 
 /** How long a card may take to prepare for power-off. */
 static constexpr uint64_t SHUTDOWN_LIMIT = 500 * MAD_MS;
@@ -122,7 +120,7 @@ static void wait(mad_card *card, mad_instant now) {
  */
 static void notice_swap(mad_card *card) {
     if (card->own.known && card->own.card_id != card->identity.id) {
-        mad_own_settings_forget(&card->own);
+        card->own = (mad_own_settings){};
         card->is_new = true;
     }
 }
@@ -139,7 +137,7 @@ static void check_lock(mad_card *card, mad_instant now, bool was_locked) {
         card->lock_from = now;
     }
     const bool is_late = mad_instant_reached(
-        mad_instant_after(card->lock_from, LOCK_LIMIT), now);
+        mad_instant_after(card->lock_from, MAD_LOCK_LIMIT), now);
     if (!mad_card_awaits_lock(card)) {
         set_fault(card, MAD_FAULT_NO_CLOCK_LOCK, false);
     } else if (is_late) {
@@ -501,7 +499,7 @@ void mad_card_set_present(mad_card *card, mad_instant now, bool present) {
     card->is_new = false;
     if (!card->own.known) {
         // What was written was meant for this card, not for the next one.
-        mad_own_settings_forget(&card->own);
+        card->own = (mad_own_settings){};
     }
 }
 
@@ -512,7 +510,7 @@ void mad_card_start_again(mad_card *card, mad_instant now) {
     if (card->phase == MAD_CARD_ABSENT) {
         return;
     }
-    mad_own_settings_forget(&card->own);
+    card->own = (mad_own_settings){};
     card->is_new = true;
     if (card->phase >= MAD_CARD_POWERING) {
         card->stale = card->doing != MAD_WORK_NONE;

@@ -74,13 +74,6 @@ void mad_own_settings_write(mad_own_settings *own, uint8_t address,
 void mad_own_settings_fill_in(mad_own_settings *own, uint16_t card_id,
                               const mad_card_settings *values, bool is_new);
 
-/**
- * Forgets the settings.
- *
- * @param own The settings.
- */
-void mad_own_settings_forget(mad_own_settings *own);
-
 #ifdef __cplusplus
 }
 #endif

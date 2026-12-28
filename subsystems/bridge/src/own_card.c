@@ -49,7 +49,8 @@ void mad_own_card_poll(mad_bridge *bridge) {
         mad_remembered_settings_match_defaults(&bridge->remembered_settings,
                                                mad_store_held(&bridge->store));
         mad_card_restore(
-            card, mad_bridge_find_settings(bridge, id, card->identity.id));
+            card, mad_remembered_settings_find(&bridge->remembered_settings,
+                                               &world, id, card->identity.id));
     }
 }
 

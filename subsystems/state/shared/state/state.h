@@ -310,16 +310,6 @@ size_t mad_write_no_state_frame(const mad_state_envelope *envelope,
                                   mad_state *state);
 
 /**
- * Whether the data of a state says that it is new, without reading the
- * rest.
- *
- * @param data The data of all its parts, joined in order.
- * @param size How many bytes it has.
- * @return Whether the state is new.
- */
-[[nodiscard]] bool mad_state_data_is_new(const uint8_t *data, size_t size);
-
-/**
  * Whether the data of a state says that it is chosen, without reading the
  * rest.
  *

@@ -1,13 +1,11 @@
 #include "changes.h"
 
 #include "contract/host_registers.h"
+#include "contract/limits.h"
 #include "contract/registers.h"
 #include "contract/writes.h"
 #include "rules/defaults.h"
 #include "rules/routes.h"
-
-/** The largest frame size, in base samples. */
-static constexpr uint16_t LARGEST_SIZE = 6;
 
 /** The largest align group. */
 static constexpr uint16_t LAST_ALIGN_GROUP = 255;
@@ -84,7 +82,7 @@ static bool examine_input(const mad_state *state, const mad_command *command,
     change->size_request = source != nullptr ? source->size_request : 0;
     mad_write_find(command, MAD_HOST_REG_SIZE_REQUEST, &change->size_request);
     const uint16_t size = change->size_request;
-    if (size != 0 && (source == nullptr || size > LARGEST_SIZE ||
+    if (size != 0 && (source == nullptr || size > MAD_LARGEST_SIZE ||
                       size < source->abilities.min_size)) {
         return false;
     }

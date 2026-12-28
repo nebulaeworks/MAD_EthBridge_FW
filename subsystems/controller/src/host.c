@@ -2,12 +2,9 @@
 
 #include "audio/audio.h"
 #include "contract/host_registers.h"
+#include "contract/limits.h"
 #include "contract/registers.h"
 #include "rules/defaults.h"
-
-/** Sample rates are in units of 100 Hz, so this many microseconds at a rate of
- * 1 make one sample. */
-static constexpr uint32_t SAMPLE_US = 10'000;
 
 /** What CARD_INDEX reads if the selected card is not there any more. */
 static constexpr uint16_t NO_INDEX = UINT16_MAX;
@@ -23,7 +20,7 @@ static uint16_t time_of(uint16_t samples, uint16_t rate) {
     if (rate == 0) {
         return 0;
     }
-    const uint32_t time = (samples * SAMPLE_US + rate - 1U) / rate;
+    const uint64_t time = (samples * MAD_SAMPLE_US + rate - 1U) / rate;
     return time < UINT16_MAX ? (uint16_t)time : UINT16_MAX;
 }
 

@@ -1,13 +1,7 @@
 #include "requests/requests.h"
 
 #include "base/time_units.h"
-
-/** How long to wait for a reply before sending a command or an event again. */
-static constexpr uint64_t REPLY_TIMEOUT = 20 * MAD_MS;
-
-/** How many times to send a command or an event in all: once, then three times
- * more. */
-static constexpr uint8_t TRIES = 4;
+#include "wire/timing.h"
 
 /** How long a bridge remembers a request that it has carried out. */
 static constexpr uint64_t REMEMBER = 1 * MAD_SECOND;
@@ -150,7 +144,7 @@ static mad_event_delivery *take_free(mad_requests *requests,
  */
 static void advance(mad_requests *requests, mad_instant now,
                     mad_event_delivery *delivery) {
-    if (delivery->is_active && delivery->sent == TRIES &&
+    if (delivery->is_active && delivery->sent == MAD_TRIES &&
         mad_instant_reached(delivery->due, now)) {
         delivery->is_active = false;
     }
@@ -355,7 +349,7 @@ void mad_requests_take_reply(mad_requests *requests, mad_bridge_id source,
 void mad_requests_poll(mad_requests *requests, mad_instant now) {
     for (size_t i = 0; i < MAD_USER_COUNT; ++i) {
         mad_command_request *request = &requests->asked[i];
-        if (request->active && request->sent == TRIES &&
+        if (request->active && request->sent == MAD_TRIES &&
             mad_instant_reached(request->due, now)) {
             give_up(request);
         }
@@ -404,7 +398,7 @@ bool mad_requests_send(mad_requests *requests, mad_bridge_id own,
         mad_command_request *request = &requests->asked[i];
         if (request->active && mad_instant_reached(request->due, now)) {
             ++request->sent;
-            request->due = mad_instant_after(now, REPLY_TIMEOUT);
+            request->due = mad_instant_after(now, MAD_REPLY_TIMEOUT);
             frame->size =
                 mad_write_command_frame(&request->command, own, request->target,
                                         request->id, frame->bytes);
@@ -415,7 +409,7 @@ bool mad_requests_send(mad_requests *requests, mad_bridge_id own,
         mad_event_delivery *delivery = &requests->deliveries[i];
         if (delivery->is_active && mad_instant_reached(delivery->due, now)) {
             ++delivery->sent;
-            delivery->due = mad_instant_after(now, REPLY_TIMEOUT);
+            delivery->due = mad_instant_after(now, MAD_REPLY_TIMEOUT);
             frame->size =
                 mad_write_event_frame(&delivery->event, own, delivery->bridge,
                                       delivery->id, frame->bytes);
