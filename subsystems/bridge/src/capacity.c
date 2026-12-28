@@ -41,7 +41,7 @@ static bool is_too_small_with(const mad_bridge *bridge, bool has_coordinator) {
 bool mad_bridge_is_too_small(const mad_bridge *bridge) {
     return is_too_small_with(
         bridge,
-        !mad_bridge_id_is_none(mad_follower_follows(&bridge->follower)));
+        !mad_bridge_id_is_none(mad_election_follows(&bridge->election)));
 }
 
 /**

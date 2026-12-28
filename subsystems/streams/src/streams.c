@@ -15,7 +15,7 @@
  */
 static bool has_to_send(const mad_streams_world *world, const mad_state *state,
                         const mad_state_card *own) {
-    const mad_card *card = world->memory_world.card;
+    const mad_card *card = world->remembered_settings_world.card;
     if (!mad_card_knows_settings(card) || card->own.values.enable == 0) {
         return false;
     }
@@ -40,8 +40,8 @@ static bool has_to_send(const mad_streams_world *world, const mad_state *state,
  */
 static mad_audio_plan make_plan(const mad_streams_world *world) {
     const mad_state *state = &world->store->current;
-    const mad_state_card *own =
-        mad_memory_own_entry(&world->memory_world, state);
+    const mad_state_card *own = mad_remembered_settings_own_entry(
+        &world->remembered_settings_world, state);
     mad_audio_plan plan = {
         .rate = state->rate,
         .is_changing = (state->host_status & MAD_HOST_RATE_CHANGING) != 0};

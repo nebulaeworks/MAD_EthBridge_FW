@@ -24,7 +24,7 @@ static bool is_off(const mad_state *state) {
  */
 static bool has_to_ask(const mad_bridge *bridge) {
     return bridge->power.turns_on && is_off(&bridge->store.current) &&
-           !mad_bridge_id_is_none(mad_follower_follows(&bridge->follower)) &&
+           !mad_bridge_id_is_none(mad_election_follows(&bridge->election)) &&
            !mad_bridge_is_coordinator(bridge) &&
            !mad_requests_is_active(&bridge->requests, MAD_USER_POWER);
 }
@@ -47,7 +47,7 @@ void mad_power_poll(mad_bridge *bridge, mad_instant now) {
                                      .values = {1}};
         bridge->power.ask_due = mad_instant_after(now, ASK_INTERVAL);
         mad_requests_ask(&bridge->requests, now, MAD_USER_POWER,
-                         mad_follower_follows(&bridge->follower), &command);
+                         mad_election_follows(&bridge->election), &command);
     }
 }
 
@@ -73,7 +73,7 @@ void mad_power_apply_state(mad_bridge *bridge, mad_instant now) {
     const bool was_on = current->on;
     mad_store_apply(&bridge->store);
     if (was_off && current->on) {
-        mad_memory_forget(&bridge->memory);
+        mad_remembered_settings_forget(&bridge->remembered_settings);
         mad_streams_forget(&bridge->streams);
         mad_card_start_again(&bridge->card, now);
     }

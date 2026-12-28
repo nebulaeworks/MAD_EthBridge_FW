@@ -83,8 +83,9 @@ static bool is_in_use(const mad_streams_world *world,
     if (card == nullptr || !card->present) {
         return false;
     }
-    const mad_card_settings *settings = mad_memory_find(
-        world->memory, &world->memory_world, card->bridge, card->card.id);
+    const mad_card_settings *settings = mad_remembered_settings_find(
+        world->remembered_settings, &world->remembered_settings_world,
+        card->bridge, card->card.id);
     return settings != nullptr && settings->enable != 0;
 }
 
@@ -179,8 +180,8 @@ void mad_streams_take_message(mad_streams *streams,
  */
 void mad_streams_take_own(mad_streams *streams, const mad_streams_world *world,
                           const mad_audio_report *report) {
-    const mad_state_card *own = mad_memory_own_entry(
-        &world->memory_world, mad_store_held(world->store));
+    const mad_state_card *own = mad_remembered_settings_own_entry(
+        &world->remembered_settings_world, mad_store_held(world->store));
     if (own == nullptr || report->count == 0) {
         return;
     }

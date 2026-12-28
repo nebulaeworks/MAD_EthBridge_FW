@@ -121,8 +121,9 @@ static bool has_taken_effect(const mad_controller_world *world,
     if (card == nullptr) {
         return true;
     }
-    const mad_card_settings *settings = mad_memory_find(
-        world->memory, &world->memory_world, card->bridge, card->card.id);
+    const mad_card_settings *settings = mad_remembered_settings_find(
+        world->remembered_settings, &world->remembered_settings_world,
+        card->bridge, card->card.id);
     return settings != nullptr &&
            written->value == (written->address == MAD_REG_CONTROL
                                   ? settings->enable

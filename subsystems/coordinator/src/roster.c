@@ -243,7 +243,8 @@ static bool mark_silent(const mad_coordinator *coordinator,
     for (size_t i = 0; i < state->card_count; ++i) {
         mad_state_card *entry = &state->cards[i];
         const mad_peer *peer = mad_peers_get(world->peers, entry->bridge);
-        if (!mad_same_bridge(entry->bridge, world->memory_world.own) &&
+        if (!mad_same_bridge(entry->bridge,
+                             world->remembered_settings_world.own) &&
             (peer == nullptr || !peer->present)) {
             changed |= mark_absent(entry);
         }
@@ -268,7 +269,7 @@ bool mad_roster_update(mad_coordinator *coordinator,
         const bool is_ours =
             mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
             peer->described &&
-            !mad_peer_is_elsewhere(peer, world->memory_world.own);
+            !mad_peer_is_elsewhere(peer, world->remembered_settings_world.own);
         if (is_ours || mad_peer_is_present_with(peer, MAD_PEER_OTHER_VERSION)) {
             mad_note *note =
                 mad_notes_of(coordinator->notes, world->peers, peer);
@@ -288,10 +289,11 @@ bool mad_roster_update(mad_coordinator *coordinator,
 bool mad_roster_show_faults(const mad_coordinator_world *world,
                             mad_state *state) {
     const unsigned no_stream = 1U << (unsigned)MAD_FAULT_NO_STREAM;
-    const mad_streams_world streams = {.store = world->store,
-                                       .memory = world->memory,
-                                       .memory_world = world->memory_world,
-                                       .now = world->now};
+    const mad_streams_world streams = {
+        .store = world->store,
+        .remembered_settings = world->remembered_settings,
+        .remembered_settings_world = world->remembered_settings_world,
+        .now = world->now};
     bool changed = false;
     for (size_t i = 0; i < state->card_count; ++i) {
         mad_state_card *entry = &state->cards[i];

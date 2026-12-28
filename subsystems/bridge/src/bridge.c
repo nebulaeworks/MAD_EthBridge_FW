@@ -91,9 +91,11 @@ static void take_peer_message(mad_bridge *bridge, mad_instant now,
     }
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     if (!mad_sync_keeps_state(&sync, now)) {
-        const mad_memory_world memory = mad_bridge_memory_world(bridge);
-        mad_memory_hear(&bridge->memory, &memory, &bridge->peers, peer,
-                        mad_follower_follows(&bridge->follower));
+        const mad_remembered_settings_world remembered =
+            mad_bridge_remembered_settings_world(bridge);
+        mad_remembered_settings_hear(&bridge->remembered_settings, &remembered,
+                                     &bridge->peers, peer,
+                                     mad_election_follows(&bridge->election));
     }
 }
 

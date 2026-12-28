@@ -68,8 +68,9 @@ static card_use examine_card(const mad_rate_world *world,
         (entry->card.caps & MAD_CAPS_AUDIO) == 0) {
         return use;
     }
-    const mad_card_settings *settings = mad_memory_find(
-        world->memory, &world->memory_world, entry->bridge, entry->card.id);
+    const mad_card_settings *settings = mad_remembered_settings_find(
+        world->remembered_settings, &world->remembered_settings_world,
+        entry->bridge, entry->card.id);
     const bool is_known = message != nullptr && message->sender.has_card &&
                           !message->settings_lost &&
                           message->card.id == entry->card.id;
@@ -78,8 +79,8 @@ static card_use examine_card(const mad_rate_world *world,
         use.is_locked = (message->status & MAD_STATUS_CLOCK_LOCK) != 0;
     }
     const bool was_enabled = settings != nullptr && settings->enable != 0;
-    const mad_remembered *gift =
-        mad_memory_find_gift(world->memory, entry->bridge, entry->card.id);
+    const mad_remembered *gift = mad_remembered_settings_find_gift(
+        world->remembered_settings, entry->bridge, entry->card.id);
     uint16_t control = 0;
     if (mad_queue_find(world->queue, entry->handle, MAD_REG_CONTROL,
                        &control)) {

@@ -127,7 +127,7 @@ static void pass_on(mad_controller *controller,
         return;
     }
     controller->stage = MAD_MAILBOX_WORK;
-    if (mad_same_bridge(target, world->memory_world.own)) {
+    if (mad_same_bridge(target, world->remembered_settings_world.own)) {
         controller->own.stage = MAD_OWN_TO_DO;
     } else {
         mad_requests_ask(world->requests, world->now, MAD_USER_CONTROLLER,
@@ -255,8 +255,8 @@ static void take_command(mad_controller *controller,
         mailbox[(MAD_REG_MBOX_LENGTH - MAD_REG_MBOX_STATUS) / 2];
     const uint16_t opcode =
         mailbox[(MAD_REG_MBOX_OPCODE - MAD_REG_MBOX_STATUS) / 2];
-    const mad_state_card *own =
-        mad_state_find_card(&world->store->current, world->memory_world.own);
+    const mad_state_card *own = mad_state_find_card(
+        &world->store->current, world->remembered_settings_world.own);
     const mad_command empty = {};
     *command = empty;
     command->target.value =

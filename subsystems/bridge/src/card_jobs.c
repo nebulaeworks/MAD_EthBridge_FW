@@ -115,7 +115,7 @@ static mad_progress use_card(mad_bridge *bridge, mad_instant now,
     const bool is_own = asker.record == MAD_OWN_CONTROLLER;
     const bool is_order =
         !is_own &&
-        mad_same_bridge(source, mad_follower_follows(&bridge->follower));
+        mad_same_bridge(source, mad_election_follows(&bridge->election));
     if (use.needs_coordinator && !is_order) {
         if (!is_own && command->controller.value == 0) {
             // For a moment, there can be two coordinators. An order from the

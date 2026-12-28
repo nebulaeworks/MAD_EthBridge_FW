@@ -18,9 +18,9 @@
 #include "card_jobs.h"
 #include "controller/controller.h"
 #include "coordinator/coordinator.h"
-#include "follower/follower.h"
-#include "memory/memory.h"
+#include "election/election.h"
 #include "peers/peers.h"
+#include "remembered_settings/remembered_settings.h"
 #include "requests/requests.h"
 #include "state/store.h"
 #include "streams/streams.h"
@@ -73,7 +73,7 @@ struct mad_bridge {
     mad_store store;
 
     /** Which coordinator it follows, and when it takes over. */
-    mad_follower follower;
+    mad_election election;
 
     /** What it has asked for, and is sending to others. */
     mad_sync sync;
@@ -85,7 +85,7 @@ struct mad_bridge {
     mad_requests requests;
 
     /** What it remembers about the settings of other cards. */
-    mad_memory memory;
+    mad_remembered_settings remembered_settings;
 
     /** The commands that wait for its own card. */
     mad_card_jobs card_jobs;

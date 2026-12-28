@@ -147,6 +147,14 @@ void mad_card_jobs_begin(mad_bridge *bridge, mad_instant now);
  * @{ */
 
 /**
+ * What a bridge says about itself in every message it sends.
+ *
+ * @param bridge The bridge.
+ * @return That, as things stand.
+ */
+[[nodiscard]] mad_sender mad_bridge_sender(const mad_bridge *bridge);
+
+/**
  * Builds a bridge's BRIDGE message.
  *
  * @param bridge The bridge.
@@ -173,13 +181,13 @@ void mad_card_jobs_begin(mad_bridge *bridge, mad_instant now);
 [[nodiscard]] bool mad_bridge_introduces_itself(const mad_bridge *bridge);
 
 /**
- * Puts together what the memory has to know about a bridge.
+ * Puts together what the remembered settings have to know about a bridge.
  *
  * @param bridge The bridge.
  * @return What it needs.
  */
-[[nodiscard]] mad_memory_world
-mad_bridge_memory_world(const mad_bridge *bridge);
+[[nodiscard]] mad_remembered_settings_world
+mad_bridge_remembered_settings_world(const mad_bridge *bridge);
 
 /**
  * Puts together what the streams have to know about a bridge.
@@ -228,19 +236,6 @@ mad_bridge_find_settings(const mad_bridge *bridge, mad_bridge_id id,
  * @param bridge The bridge.
  */
 void mad_bridge_cancel_sync(mad_bridge *bridge);
-
-/** @}
- * @name versions.c
- * @{ */
-
-/**
- * Whether bridges of another version run the system, so that those of this one
- * have to stay out of it.
- *
- * @param bridge The bridge.
- * @return Whether they do.
- */
-[[nodiscard]] bool mad_versions_has_to_yield(const mad_bridge *bridge);
 
 /** @}
  * @name following.c
