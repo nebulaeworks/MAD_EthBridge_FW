@@ -1,0 +1,40 @@
+# Warnings of check architecture that are right to keep, each with its reason.
+# Copy the line that the check prints, and add why.
+
+new-subsystem | requests |  | Sending commands and events to other bridges until they are answered, and answering theirs, is a job of its own that the exchange of state, the coordinator, the controller and the bridge all use, so it has to sit below them.
+new-dependency | bridge | requests | The bridge hands commands and events to this subsystem, and takes what it receives from it.
+new-dependency | sync | requests | A request for the shared state is a GET_STATE message that sync repeats itself, but the REQUEST_IDs of all requests come from one counter, so that no two are alike.
+new-dependency | coordinator | requests | The coordinator sends the commands that set up cards, and finds out how they went, and this subsystem sends them until they are answered.
+new-subsystem | peers |  | What a bridge knows about the other bridges it hears is needed by the choice of a coordinator, the exchange of state and the card setup alike, so it has to sit below them.
+new-dependency | bridge | peers | The bridge keeps its list of peers in this subsystem's type, and tells it what it hears.
+new-subsystem | sync |  | Asking other bridges for the shared state, and sending it to those who ask, together with the choice of which state is worth fetching, is a job of its own that sits between the state and the bridge.
+new-dependency | bridge | sync | The bridge keeps what it has asked for in its own struct, and hands every STATE and GET_STATE message to this subsystem.
+new-subsystem | election |  | Which bridge coordinates, and when another takes over or gives way, is decided on its own, and the bridge does what it decides.
+new-dependency | bridge | election | The bridge keeps what the election remembers in its own struct, and does what the election decides.
+new-subsystem | coordinator |  | Everything a bridge does while it leads the system works on the shared state and the cards in it, and has nothing to do with how the bridge receives or sends frames, so the bridge only has to call it.
+new-dependency | bridge | coordinator | The bridge keeps the coordinator's work in its own struct, and hands it what it needs in one world struct for each call.
+new-subsystem | contract |  | What the card contract defines does not depend on how cards are connected to a network, so it has to sit below everything that carries it, and nothing in it may know of the network.
+new-dependency | wire | contract | A message carries the commands and the card settings that the card contract defines, so the code that reads and writes messages has to know their types.
+new-dependency | audio | contract | The sample rates that audio works with are those of the RATES register, which the card contract defines.
+new-dependency | card | contract | A card is set up and watched through the registers that the card contract defines.
+new-dependency | rules | contract | The default setup writes registers and chooses rates as the card contract defines them.
+new-dependency | peers | contract | What a bridge says about its card is made of the identity registers and the settings that the card contract defines.
+new-dependency | remembered_settings | contract | What is remembered about a card is the value of the registers that the card contract defines.
+new-subsystem | remembered_settings |  | What a bridge remembers of the settings of other bridges' cards, so that it can give them back, is needed by the exchange of state, the coordinator, the streams, the controller and the bridge alike, so it has to sit below all of them.
+new-dependency | streams | remembered_settings | The reports of a card's inputs are checked against the settings that the card is known to have, and only this subsystem knows them.
+new-dependency | sync | remembered_settings | The settings of the cards in a reply are taken into what is remembered, and the remembered ones are listed for the state that is sent.
+new-dependency | coordinator | remembered_settings | The coordinator gives a card back the settings that were remembered about it, and notes when it has.
+new-dependency | controller | remembered_settings | A controller reads the settings of any card in the system, which the bridge knows only from what it remembers.
+new-dependency | bridge | remembered_settings | The bridge keeps what is remembered in its own struct, and tells it what it hears and when to forget.
+new-dependency | coordinator | contract | The coordinator decides which values are written to which registers of a card, and so has to know what the card contract says about them.
+new-dependency | bridge | contract | The bridge reads and writes the registers of a card and of the Host for controllers, as the card contract defines them.
+new-subsystem | streams |  | What the audio has to send and receive, and how each input of each card is doing, is one concept of its own: the plan follows the routes, and the reports say whether those streams arrive.
+new-dependency | coordinator | streams | The coordinator shows in the shared state which cards have an input that receives no stream, and only the streams know that.
+new-dependency | bridge | streams | The bridge keeps what the streams know in its own struct, and hands them what they need in one world struct for each call.
+new-subsystem | controller |  | What a controller card sees of the system is one concept of its own: the Host registers it reads, the commands it sends and the events it is told of. Together they are the whole interface between a controller and the bridge.
+new-dependency | bridge | controller | The bridge keeps what the controller needs in its own struct, and hands it what it needs to know in one world struct for each call.
+new-dependency | controller | card | The controller's mailbox is a set of registers of the bridge's own card, so it asks the card to read and write them.
+new-dependency | controller | requests | A command for another bridge is sent as a request of the controller, and the controller takes its reply from the requests.
+new-subsystem | clock |  | Shared time is what the whole transport rests on, and it has nothing to do with how bridges find each other or send messages, so it has to sit below everything that uses it.
+new-dependency | coordinator | clock | A change to the shared state applies at a moment of shared time, which the coordinator reads from the clock.
+new-dependency | bridge | clock | The bridge keeps its clock in its own struct, and tells it what it hears and what the card's clock does.

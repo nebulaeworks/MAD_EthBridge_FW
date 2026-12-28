@@ -1,0 +1,62 @@
+/**
+ * @file
+ * The commands that a bridge is carrying out on its own card, and that have to
+ * wait for the I2C bus.
+ */
+
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "card/card.h"
+#include "contract/command.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Commands that can wait for the card. Others have to be repeated by whoever
+ * sent them. The last place is kept for the bridge's own controller. */
+constexpr size_t MAD_JOBS_MAX = 8;
+
+/**
+ * Who wants to know how a command went.
+ */
+typedef struct mad_asker {
+    /** The place of its record in mad_requests::records, or
+     * MAD_OWN_CONTROLLER. */
+    uint8_t record;
+} mad_asker;
+
+/** Stands for the bridge's own controller, whose commands have no record. */
+constexpr uint8_t MAD_OWN_CONTROLLER = UINT8_MAX;
+
+/**
+ * A command that waits for the card.
+ */
+typedef struct mad_card_job {
+    /** Who wants to know how it went. */
+    mad_asker asker;
+
+    /** What to do. */
+    mad_transfer transfer;
+} mad_card_job;
+
+/**
+ * The commands that wait for the card.
+ */
+typedef struct mad_card_jobs {
+    /** How many there are. */
+    uint8_t count;
+
+    /** Whether the card has been asked for the first of them. */
+    bool is_begun;
+
+    /** The commands, in order. */
+    mad_card_job jobs[MAD_JOBS_MAX];
+} mad_card_jobs;
+
+#ifdef __cplusplus
+}
+#endif

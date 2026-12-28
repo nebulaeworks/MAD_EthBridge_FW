@@ -40,7 +40,7 @@ Checks: >
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
 
 # Also report what is found in our own headers.
-HeaderFilterRegex: '/(libs|app|test)/'
+HeaderFilterRegex: '/(include|subsystems|examples|test)/'
 
 CheckOptions:
   # The simulator is meant to stop if something throws.

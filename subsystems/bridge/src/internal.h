@@ -1,0 +1,384 @@
+/**
+ * @file
+ * How the parts of a bridge call each other. Each part has its own file, and
+ * only calls those further down this list:
+ *
+ * - bridge.c takes what happens and hands it to the others.
+ * - power.c turns the system on, and starts again when that has happened.
+ * - interrupts.c passes on the interrupts of cards, and takes those of others.
+ * - card_jobs.c carries out commands from controllers, and from other bridges.
+ * - own_card.c fits the bridge's own card into the system.
+ * - following.c does what the election decides, and gives it what it needs.
+ * - coordinating.c gives the coordinator what it needs from the bridge, and
+ *   carries out what it asks for.
+ * - capacity.c decides whether bridges are large enough for the system.
+ * - self.c says what the bridge itself is and does.
+ *
+ * The functions of bridge.c and capacity.c are in bridge.h, so there are none
+ * of them below. What a part further up has to know is returned to bridge.c,
+ * which passes it on. The rest of what a bridge does is in subsystems of its
+ * own, which know nothing of the bridge: the shared time, the coordinator, the
+ * exchange of states, the choice of a coordinator, the requests between
+ * bridges, what is known about other bridges and what is remembered about the
+ * settings of cards, what the audio has to send and receive and how every
+ * input is doing, and what a controller reads from the Host registers and does
+ * with its mailbox. Each one is given what it needs in a struct for the call.
+ */
+
+#pragma once
+
+#include "bridge_struct.h"
+#include "contract/writes.h"
+#include "coordinator/coordinator.h"
+#include "peers/peers.h"
+#include "requests/requests.h"
+
+/** @name power.c
+ * @{ */
+
+/**
+ * Has the system turned on, if this bridge's own power has just been connected.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_power_poll(mad_bridge *bridge, mad_instant now);
+
+/**
+ * When the function above next has something to do, if nothing else happens.
+ *
+ * @param bridge The bridge.
+ * @return That time, which may be in the past, or MAD_NEVER.
+ */
+[[nodiscard]] mad_instant mad_power_next_poll(const mad_bridge *bridge);
+
+/**
+ * Applies the state that waits. If that turns the system on, everything that
+ * the bridge remembers about cards is forgotten, and its own starts again.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_power_apply_state(mad_bridge *bridge, mad_instant now);
+
+/** @}
+ * @name interrupts.c
+ * @{ */
+
+/**
+ * Passes on the interrupts that the bridge's own card has raised, to the
+ * other bridges that have a controller and to its own, and has the controller
+ * told what it has to be.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_interrupts_poll(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Takes an EVENT message, or hands a reply to one to the requests.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param source Who sent it.
+ * @param header Its control header.
+ * @param body What follows that.
+ */
+void mad_interrupts_take_message(mad_bridge *bridge, mad_instant now,
+                                 mad_bridge_id source,
+                                 const mad_control_header *header,
+                                 const uint8_t *body);
+
+/** @}
+ * @name card_jobs.c
+ * @{ */
+
+/**
+ * How a command went, if that is known already.
+ */
+typedef struct mad_progress {
+    /** Whether it is still being carried out. */
+    bool is_pending;
+
+    /** How it went, if not. */
+    mad_result result;
+} mad_progress;
+
+/**
+ * Carries out a command, or begins to. Whoever has sent it is told how it went.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param asker Who that is.
+ * @param source The bridge that it comes from, which can be this one.
+ * @param command The command.
+ */
+void mad_card_jobs_carry_out(mad_bridge *bridge, mad_instant now,
+                             mad_asker asker, mad_bridge_id source,
+                             const mad_command *command);
+
+/**
+ * Notices that the card has carried out a command, or can't any more.
+ *
+ * @param bridge The bridge.
+ */
+void mad_card_jobs_finish(mad_bridge *bridge);
+
+/**
+ * Goes on with the mailbox of the bridge's own controller, and carries out the
+ * commands that it has for the bridge itself.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_card_jobs_serve_controller(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Has the card carry out the next command that waits for it. The mailbox gets
+ * its turn between this and mad_card_jobs_finish().
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_card_jobs_begin(mad_bridge *bridge, mad_instant now);
+
+/** @}
+ * @name own_card.c
+ * @{ */
+
+/**
+ * Gives the bridge's own card its settings back once they have been looked up.
+ *
+ * @param bridge The bridge.
+ */
+void mad_own_card_poll(mad_bridge *bridge);
+
+/**
+ * Tells the bridge's own card what the state in effect asks of it.
+ *
+ * @param bridge The bridge.
+ */
+void mad_own_card_give_orders(mad_bridge *bridge);
+
+/** @}
+ * @name following.c
+ * @{ */
+
+/**
+ * Takes a peer's announcement that it is coordinator, once it has been
+ * stored in the peer.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param peer The peer.
+ */
+void mad_following_take_announcement(mad_bridge *bridge, mad_instant now,
+                                     const mad_peer *peer);
+
+/**
+ * Follows, leaves or replaces a coordinator if it is time to.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_following_poll(mad_bridge *bridge, mad_instant now);
+
+/**
+ * When mad_following_poll() next has something to do.
+ *
+ * @param bridge The bridge.
+ * @return That time, which may be in the past, or MAD_NEVER.
+ */
+[[nodiscard]] mad_instant mad_following_next_poll(const mad_bridge *bridge);
+
+/** @}
+ * @name coordinating.c
+ * @{ */
+
+/**
+ * Makes a bridge the coordinator.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_bridge_coordinator_begin(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Stops being the coordinator.
+ *
+ * @param bridge The bridge.
+ */
+void mad_bridge_coordinator_stop(mad_bridge *bridge);
+
+/**
+ * Starts or stops a coordinator's messages as its link comes and goes.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_bridge_coordinator_change_link(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Builds a coordinator's announcement.
+ *
+ * @param bridge The bridge.
+ * @return The announcement, as things stand.
+ */
+[[nodiscard]] mad_coordinator_message
+mad_bridge_coordinator_announcement(mad_bridge *bridge);
+
+/**
+ * Takes the outcome of asking a peer for its state.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param target The peer that was asked.
+ * @param received Whether its state is now held.
+ */
+void mad_bridge_coordinator_adopted(mad_bridge *bridge, mad_instant now,
+                                    mad_bridge_id target, bool received);
+
+/**
+ * Publishes a new shared state if anything in it has to change.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_bridge_coordinator_poll(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Finds the next message that only the coordinator sends.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param frame Where to put it.
+ * @return Whether there was one.
+ */
+[[nodiscard]] bool mad_bridge_coordinator_send(mad_bridge *bridge,
+                                               mad_instant now,
+                                               mad_frame *frame);
+
+/**
+ * When the two functions above next have something to do.
+ *
+ * @param bridge The bridge.
+ * @return That time, which may be in the past, or MAD_NEVER.
+ */
+[[nodiscard]] mad_instant
+mad_bridge_coordinator_next_poll(const mad_bridge *bridge);
+
+/**
+ * Notices that a command from mad_coordinator_review() has ended.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ */
+void mad_bridge_poll_setup(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Carries out a command that writes Host registers, all of it or nothing. The
+ * changes go into the draft of the shared state, which is published as soon as
+ * no other change is waiting. Registers that only read are passed over.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param command The command.
+ * @return How it went. No answer means that this bridge is not the coordinator,
+ * or is not ready to be.
+ */
+[[nodiscard]] mad_result mad_bridge_write_host(mad_bridge *bridge,
+                                               mad_instant now,
+                                               const mad_command *command);
+
+/**
+ * Accepts a command that writes CONTROL or INPUT_ENABLE, which is carried out
+ * once the shared state allows it.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @param entry The card that it is for.
+ * @param command The command, which a controller may use.
+ * @return Whether it has been accepted. No answer means that this bridge is not
+ * the coordinator, that the card is not there, or that there is no room.
+ */
+[[nodiscard]] mad_result mad_bridge_write_card(mad_bridge *bridge,
+                                               mad_instant now,
+                                               const mad_state_card *entry,
+                                               const mad_command *command);
+
+/** @}
+ * @name self.c
+ * @{ */
+
+/**
+ * What a bridge says about itself in every message it sends.
+ *
+ * @param bridge The bridge.
+ * @return That, as things stand.
+ */
+[[nodiscard]] mad_sender mad_bridge_sender(const mad_bridge *bridge);
+
+/**
+ * Builds a bridge's BRIDGE message.
+ *
+ * @param bridge The bridge.
+ * @return The message, as things stand.
+ */
+[[nodiscard]] mad_bridge_message mad_bridge_describe(const mad_bridge *bridge);
+
+/**
+ * Picks a random time for a message that an event has caused.
+ *
+ * @param bridge The bridge.
+ * @param now When the event happened.
+ * @return When to send the message.
+ */
+[[nodiscard]] mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Whether a bridge first has to tell its new coordinator what it holds, before
+ * it takes that one's state, because that is of a better kind.
+ *
+ * @param bridge The bridge.
+ * @return Whether it does.
+ */
+[[nodiscard]] bool mad_bridge_introduces_itself(const mad_bridge *bridge);
+
+/**
+ * Puts together what the remembered settings have to know about a bridge.
+ *
+ * @param bridge The bridge.
+ * @return What it needs.
+ */
+[[nodiscard]] mad_remembered_settings_world
+mad_bridge_remembered_settings_world(const mad_bridge *bridge);
+
+/**
+ * Puts together what the streams have to know about a bridge.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @return What they need.
+ */
+[[nodiscard]] mad_streams_world
+mad_bridge_streams_world(const mad_bridge *bridge, mad_instant now);
+
+/**
+ * Puts together what the controller has to know about a bridge.
+ *
+ * @param bridge The bridge.
+ * @param now The current time.
+ * @return What it needs.
+ */
+[[nodiscard]] mad_controller_world
+mad_bridge_controller_world(mad_bridge *bridge, mad_instant now);
+
+/**
+ * Puts together what the exchange of states has to know about a bridge.
+ *
+ * @param bridge The bridge.
+ * @return Those parts.
+ */
+[[nodiscard]] mad_sync_context mad_bridge_sync_context(mad_bridge *bridge);
+
+/** @} */
