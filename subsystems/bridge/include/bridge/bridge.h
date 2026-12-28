@@ -13,9 +13,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "base/clock.h"
 #include "base/types.h"
 #include "bridge/action.h"
+#include "clock/clock.h"
 #include "wire/wire.h"
 
 #ifdef __cplusplus

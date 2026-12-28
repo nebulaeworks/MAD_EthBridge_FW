@@ -8,7 +8,6 @@
 
 #include "audio/audio.h"
 #include "audio/audio_frame.h"
-#include "base/clock.h"
 #include "base/random.h"
 #include "base/types.h"
 #include "bridge/action.h"
@@ -16,6 +15,7 @@
 #include "bridge_struct.h"
 #include "card/card.h"
 #include "card/own_settings.h"
+#include "clock/clock.h"
 #include "contract/host_registers.h"
 #include "contract/rates.h"
 #include "contract/registers.h"

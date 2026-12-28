@@ -9,13 +9,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "base/clock.h"
 #include "base/random.h"
 #include "base/types.h"
 #include "bridge/action.h"
 #include "bridge/bridge.h"
 #include "card/card.h"
 #include "card_jobs.h"
+#include "clock/clock.h"
 #include "controller/controller.h"
 #include "coordinator/coordinator.h"
 #include "election/election.h"
