@@ -1,18 +1,17 @@
 #include "internal.h"
 
 /**
- * Puts together what the follower has to know about the bridge.
+ * Puts together what the election has to know about the bridge.
  *
  * @param bridge The bridge.
  * @return That.
  */
-static mad_follower_view make_view(const mad_bridge *bridge) {
-    return (mad_follower_view){
+static mad_election_view make_view(const mad_bridge *bridge) {
+    return (mad_election_view){
         .peers = &bridge->peers,
         .held = mad_store_held(&bridge->store),
-        .own = bridge->config.id,
+        .sender = mad_bridge_sender(bridge),
         .is_coordinator = mad_bridge_is_coordinator(bridge),
-        .has_to_yield = mad_versions_has_to_yield(bridge),
         .is_too_small = mad_bridge_is_too_small_alone(bridge)};
 }
 
@@ -29,14 +28,14 @@ static void began_following(mad_bridge *bridge) {
 }
 
 /**
- * Does what the follower has decided.
+ * Does what the election has decided.
  *
  * @param bridge The bridge.
  * @param now The current time.
- * @param effects What the follower decided.
+ * @param effects What the election decided.
  */
 static void apply(mad_bridge *bridge, mad_instant now,
-                  mad_follower_effects effects) {
+                  mad_election_effects effects) {
     if (effects.stops_coordinator) {
         mad_bridge_coordinator_stop(bridge);
     }
@@ -55,14 +54,14 @@ static void apply(mad_bridge *bridge, mad_instant now,
  *
  */
 void mad_following_start(mad_bridge *bridge, mad_instant now) {
-    mad_follower_start(&bridge->follower, now);
+    mad_election_start(&bridge->election, now);
 }
 
 /**
  *
  */
 void mad_following_hear(mad_bridge *bridge, mad_instant now) {
-    mad_follower_hear(&bridge->follower, now);
+    mad_election_hear(&bridge->election, now);
 }
 
 /**
@@ -75,9 +74,9 @@ void mad_following_take_announcement(mad_bridge *bridge, mad_instant now,
     }
     const mad_coordinator_message announced =
         mad_bridge_coordinator_announcement(bridge);
-    if (!mad_follower_stays(&announced, &peer->announcement)) {
+    if (!mad_election_stays(&announced, &peer->announcement)) {
         mad_bridge_coordinator_stop(bridge);
-        mad_follower_follow(&bridge->follower, now, peer->id);
+        mad_election_follow(&bridge->election, now, peer->id);
         began_following(bridge);
     } else if (!mad_generation_higher(
                    mad_store_held(&bridge->store)->version.generation,
@@ -90,14 +89,14 @@ void mad_following_take_announcement(mad_bridge *bridge, mad_instant now,
  *
  */
 void mad_following_poll(mad_bridge *bridge, mad_instant now) {
-    const mad_follower_view view = make_view(bridge);
-    apply(bridge, now, mad_follower_poll(&bridge->follower, &view, now));
+    const mad_election_view view = make_view(bridge);
+    apply(bridge, now, mad_election_poll(&bridge->election, &view, now));
 }
 
 /**
  *
  */
 mad_instant mad_following_next_poll(const mad_bridge *bridge) {
-    const mad_follower_view view = make_view(bridge);
-    return mad_follower_next_poll(&bridge->follower, &view);
+    const mad_election_view view = make_view(bridge);
+    return mad_election_next_poll(&bridge->election, &view);
 }

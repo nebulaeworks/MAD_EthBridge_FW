@@ -881,7 +881,7 @@ static void deliver_strangers(fuzz_network *network, size_t to) {
             const mad_bridge_message message = {
                 .sender = sender,
                 .follows =
-                    mad_follower_follows(&network->bridges[to]->follower),
+                    mad_election_follows(&network->bridges[to]->election),
                 .held = held,
                 .faults = take(input),
                 .abilities = {.capacity = take(input)}};
@@ -1210,8 +1210,8 @@ static void check_agreement(const fuzz_network *network) {
     const mad_bridge *a = network->bridges[0];
     const mad_bridge *b = network->bridges[1];
     require(mad_bridge_is_coordinator(a) != mad_bridge_is_coordinator(b));
-    require(mad_bridge_id_compare(mad_follower_follows(&a->follower),
-                                  mad_follower_follows(&b->follower)) == 0);
+    require(mad_bridge_id_compare(mad_election_follows(&a->election),
+                                  mad_election_follows(&b->election)) == 0);
     require(mad_state_version_equal(mad_store_held(&a->store)->version,
                                     mad_store_held(&b->store)->version));
 }

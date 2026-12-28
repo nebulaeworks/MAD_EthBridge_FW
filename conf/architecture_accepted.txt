@@ -9,8 +9,8 @@ new-subsystem | peers |  | What a bridge knows about the other bridges it hears 
 new-dependency | bridge | peers | The bridge keeps its list of peers in this subsystem's type, and tells it what it hears.
 new-subsystem | sync |  | Asking other bridges for the shared state, and sending it to those who ask, is a job of its own that sits between the choice of a state and the bridge.
 new-dependency | bridge | sync | The bridge keeps what it has asked for in its own struct, and hands every STATE and GET_STATE message to this subsystem.
-new-subsystem | follower |  | Which coordinator a bridge follows, and when it takes over, is decided on its own, and the coordinator and the bridge both depend on the answer.
-new-dependency | bridge | follower | The bridge keeps what the follower remembers in its own struct, and does what the follower decides.
+new-subsystem | election |  | Which bridge coordinates, and when another takes over or gives way, is decided on its own, and the coordinator and the bridge both depend on the answer.
+new-dependency | bridge | election | The bridge keeps what the election remembers in its own struct, and does what the election decides.
 new-subsystem | coordinator |  | Everything a bridge does while it leads the system works on the shared state and the cards in it, and has nothing to do with how the bridge receives or sends frames, so the bridge only has to call it.
 new-dependency | bridge | coordinator | The bridge keeps the coordinator's work in its own struct, and hands it what it needs in one world struct for each call.
 new-subsystem | contract |  | What the card contract defines does not depend on how cards are connected to a network, so it has to sit below everything that carries it, and nothing in it may know of the network.

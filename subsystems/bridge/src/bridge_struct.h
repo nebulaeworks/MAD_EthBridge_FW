@@ -18,7 +18,7 @@
 #include "card_jobs.h"
 #include "controller/controller.h"
 #include "coordinator/coordinator.h"
-#include "follower/follower.h"
+#include "election/election.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
 #include "requests/requests.h"
@@ -73,7 +73,7 @@ struct mad_bridge {
     mad_store store;
 
     /** Which coordinator it follows, and when it takes over. */
-    mad_follower follower;
+    mad_election election;
 
     /** What it has asked for, and is sending to others. */
     mad_sync sync;

@@ -93,7 +93,7 @@ static void take_peer_message(mad_bridge *bridge, mad_instant now,
     if (!mad_sync_keeps_state(&sync, now)) {
         const mad_memory_world memory = mad_bridge_memory_world(bridge);
         mad_memory_hear(&bridge->memory, &memory, &bridge->peers, peer,
-                        mad_follower_follows(&bridge->follower));
+                        mad_election_follows(&bridge->election));
     }
 }
 
