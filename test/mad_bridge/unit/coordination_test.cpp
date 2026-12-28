@@ -363,7 +363,7 @@ TEST_CASE("A follower keeps a chosen state for a second") {
         bench.hear_announcement(*untouched);
         bench.hear_bridge(old_id, peer_id, chosen->version, true);
         REQUIRE(
-            mad_bridge_id_compare(mad_follower_follows(&bench.bridge->follower),
+            mad_bridge_id_compare(mad_election_follows(&bench.bridge->election),
                                   peer_id) == 0);
 
         WHEN("it is sent that state again and again") {

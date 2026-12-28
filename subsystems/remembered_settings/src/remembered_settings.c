@@ -1,4 +1,4 @@
-#include "memory/memory.h"
+#include "remembered_settings/remembered_settings.h"
 
 #include <string.h>
 
@@ -7,16 +7,18 @@
 /**
  * Finds where a bridge's card is remembered, or would have to be.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param bridge The bridge.
  * @return The place of the first entry whose bridge ID is not lower.
  */
-static size_t place_of(const mad_memory *memory, mad_bridge_id bridge) {
+static size_t place_of(const mad_remembered_settings *remembered,
+                       mad_bridge_id bridge) {
     size_t low = 0;
-    size_t high = memory->count;
+    size_t high = remembered->count;
     while (low < high) {
         const size_t middle = low + (high - low) / 2;
-        if (mad_bridge_id_compare(memory->cards[middle].bridge, bridge) < 0) {
+        if (mad_bridge_id_compare(remembered->cards[middle].bridge, bridge) <
+            0) {
             low = middle + 1;
         } else {
             high = middle;
@@ -28,26 +30,27 @@ static size_t place_of(const mad_memory *memory, mad_bridge_id bridge) {
 /**
  * Makes room by forgetting a card that the shared state does not list.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param held The state that the bridge holds.
  * @return Whether there is room now. There is, unless every card that is
  * remembered is listed.
  */
-static bool make_room(mad_memory *memory, const mad_state *held) {
-    if (memory->count < MAD_CARDS_MAX) {
+static bool make_room(mad_remembered_settings *remembered,
+                      const mad_state *held) {
+    if (remembered->count < MAD_CARDS_MAX) {
         return true;
     }
     size_t at = 0;
-    while (at < memory->count &&
-           mad_state_find_card(held, memory->cards[at].bridge) != nullptr) {
+    while (at < remembered->count &&
+           mad_state_find_card(held, remembered->cards[at].bridge) != nullptr) {
         ++at;
     }
-    if (at == memory->count) {
+    if (at == remembered->count) {
         return false;
     }
-    --memory->count;
-    for (; at < memory->count; ++at) {
-        memory->cards[at] = memory->cards[at + 1];
+    --remembered->count;
+    for (; at < remembered->count; ++at) {
+        remembered->cards[at] = remembered->cards[at + 1];
     }
     return true;
 }
@@ -55,53 +58,56 @@ static bool make_room(mad_memory *memory, const mad_state *held) {
 /**
  * Finds the entry for a bridge's card, or adds one.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param held The state that the bridge holds.
  * @param id The card's bridge.
  * @return The entry, or nullptr if there is no room.
  */
-static mad_remembered *find_or_add(mad_memory *memory, const mad_state *held,
-                                   mad_bridge_id id) {
-    size_t at = place_of(memory, id);
-    if (at < memory->count && mad_same_bridge(memory->cards[at].bridge, id)) {
-        return &memory->cards[at];
+static mad_remembered *find_or_add(mad_remembered_settings *remembered,
+                                   const mad_state *held, mad_bridge_id id) {
+    size_t at = place_of(remembered, id);
+    if (at < remembered->count &&
+        mad_same_bridge(remembered->cards[at].bridge, id)) {
+        return &remembered->cards[at];
     }
-    if (!make_room(memory, held)) {
+    if (!make_room(remembered, held)) {
         return nullptr;
     }
-    at = place_of(memory, id);
-    for (size_t i = memory->count; i > at; --i) {
-        memory->cards[i] = memory->cards[i - 1];
+    at = place_of(remembered, id);
+    for (size_t i = remembered->count; i > at; --i) {
+        remembered->cards[i] = remembered->cards[i - 1];
     }
-    ++memory->count;
-    memset(&memory->cards[at], 0, sizeof memory->cards[at]);
-    memory->cards[at].bridge = id;
-    return &memory->cards[at];
+    ++remembered->count;
+    memset(&remembered->cards[at], 0, sizeof remembered->cards[at]);
+    remembered->cards[at].bridge = id;
+    return &remembered->cards[at];
 }
 
 /**
  *
  */
-const mad_card_settings *mad_memory_find(const mad_memory *memory,
-                                         const mad_memory_world *world,
-                                         mad_bridge_id id, uint16_t card_id) {
+const mad_card_settings *
+mad_remembered_settings_find(const mad_remembered_settings *remembered,
+                             const mad_remembered_settings_world *world,
+                             mad_bridge_id id, uint16_t card_id) {
     const mad_card *own = world->card;
     if (mad_same_bridge(id, world->own) && mad_card_knows_settings(own) &&
         own->own.card_id == card_id) {
         return &own->own.values;
     }
-    const size_t at = place_of(memory, id);
-    const bool is_known = at < memory->count &&
-                          mad_same_bridge(memory->cards[at].bridge, id) &&
-                          memory->cards[at].card_id == card_id;
-    return is_known ? &memory->cards[at].settings : nullptr;
+    const size_t at = place_of(remembered, id);
+    const bool is_known = at < remembered->count &&
+                          mad_same_bridge(remembered->cards[at].bridge, id) &&
+                          remembered->cards[at].card_id == card_id;
+    return is_known ? &remembered->cards[at].settings : nullptr;
 }
 
 /**
  *
  */
-const mad_state_card *mad_memory_own_entry(const mad_memory_world *world,
-                                           const mad_state *state) {
+const mad_state_card *
+mad_remembered_settings_own_entry(const mad_remembered_settings_world *world,
+                                  const mad_state *state) {
     const mad_state_card *entry = mad_state_find_card(state, world->own);
     const mad_card_identity *own = &world->card->identity;
     return own->contract != 0 && entry != nullptr && entry->card.id == own->id
@@ -112,35 +118,40 @@ const mad_state_card *mad_memory_own_entry(const mad_memory_world *world,
 /**
  *
  */
-const mad_remembered *mad_memory_find_gift(const mad_memory *memory,
-                                           mad_bridge_id id, uint16_t card_id) {
-    const size_t at = place_of(memory, id);
-    const bool is_due =
-        at < memory->count && mad_same_bridge(memory->cards[at].bridge, id) &&
-        memory->cards[at].card_id == card_id && memory->cards[at].give_back;
-    return is_due ? &memory->cards[at] : nullptr;
+const mad_remembered *
+mad_remembered_settings_find_gift(const mad_remembered_settings *remembered,
+                                  mad_bridge_id id, uint16_t card_id) {
+    const size_t at = place_of(remembered, id);
+    const bool is_due = at < remembered->count &&
+                        mad_same_bridge(remembered->cards[at].bridge, id) &&
+                        remembered->cards[at].card_id == card_id &&
+                        remembered->cards[at].give_back;
+    return is_due ? &remembered->cards[at] : nullptr;
 }
 
 /**
  *
  */
-void mad_memory_given(mad_memory *memory, mad_bridge_id id) {
-    const size_t at = place_of(memory, id);
-    if (at < memory->count && mad_same_bridge(memory->cards[at].bridge, id)) {
-        memory->cards[at].give_back = false;
+void mad_remembered_settings_given(mad_remembered_settings *remembered,
+                                   mad_bridge_id id) {
+    const size_t at = place_of(remembered, id);
+    if (at < remembered->count &&
+        mad_same_bridge(remembered->cards[at].bridge, id)) {
+        remembered->cards[at].give_back = false;
     }
 }
 
 /**
  *
  */
-void mad_memory_begin_to_follow(mad_memory *memory) {
-    for (size_t i = 0; i < memory->count; ++i) {
-        memory->cards[i].reported = false;
-        memory->cards[i].give_back = false;
+void mad_remembered_settings_begin_to_follow(
+    mad_remembered_settings *remembered) {
+    for (size_t i = 0; i < remembered->count; ++i) {
+        remembered->cards[i].reported = false;
+        remembered->cards[i].give_back = false;
     }
     for (size_t i = 0; i < MAD_PEERS_MAX; ++i) {
-        memory->compared[i].is_compared = false;
+        remembered->compared[i].is_compared = false;
     }
 }
 
@@ -148,14 +159,14 @@ void mad_memory_begin_to_follow(mad_memory *memory) {
  * Finds what is remembered about a peer's entry of the list, after clearing it
  * if it is about another bridge, or another stay of the same one.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param peers The peers.
  * @param peer The peer, which is one of them.
  * @return The note.
  */
-static mad_compared *note_of(mad_memory *memory, const mad_peers *peers,
-                             const mad_peer *peer) {
-    mad_compared *note = &memory->compared[peer - peers->list];
+static mad_compared *note_of(mad_remembered_settings *remembered,
+                             const mad_peers *peers, const mad_peer *peer) {
+    mad_compared *note = &remembered->compared[peer - peers->list];
     if (!mad_same_bridge(note->bridge, peer->id) ||
         note->present_since.ns != peer->present_since.ns) {
         *note = (mad_compared){peer->id, peer->present_since, false};
@@ -177,7 +188,8 @@ static mad_compared *note_of(mad_memory *memory, const mad_peers *peers,
  * @param peer The peer.
  * @return Whether it is.
  */
-static bool is_behind(const mad_memory_world *world, const mad_peer *peer) {
+static bool is_behind(const mad_remembered_settings_world *world,
+                      const mad_peer *peer) {
     const mad_state_version held = world->held->version;
     const mad_state_version theirs = peer->message.held;
     const bool is_same_state =
@@ -209,12 +221,13 @@ static void begin_to_give_back(mad_remembered *entry, bool is_untouched) {
  * has come from a lesser state. After that, it may be what that same bridge
  * said, which is no reason to undo a change.
  */
-void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
-                     const mad_peers *peers, const mad_peer *peer,
-                     mad_bridge_id follows) {
+void mad_remembered_settings_hear(mad_remembered_settings *remembered,
+                                  const mad_remembered_settings_world *world,
+                                  const mad_peers *peers, const mad_peer *peer,
+                                  mad_bridge_id follows) {
     const mad_bridge_message *message = &peer->message;
     const bool behind = is_behind(world, peer);
-    mad_compared *note = note_of(memory, peers, peer);
+    mad_compared *note = note_of(remembered, peers, peer);
     note->is_compared = note->is_compared && behind;
     if (!message->sender.has_card || message->settings_lost ||
         message->card.contract == 0 || mad_bridge_id_is_none(follows) ||
@@ -222,8 +235,9 @@ void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
         return;
     }
     const bool is_known =
-        mad_memory_find(memory, world, peer->id, message->card.id) != nullptr;
-    mad_remembered *entry = find_or_add(memory, world->held, peer->id);
+        mad_remembered_settings_find(remembered, world, peer->id,
+                                     message->card.id) != nullptr;
+    mad_remembered *entry = find_or_add(remembered, world->held, peer->id);
     if (entry == nullptr) {
         return;
     }
@@ -252,9 +266,9 @@ void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
  * and the like.
  * @return Whether they do.
  */
-static bool is_owed(const mad_memory_world *world, const mad_peers *peers,
-                    const mad_state_card *card, bool is_better,
-                    bool *is_untouched) {
+static bool is_owed(const mad_remembered_settings_world *world,
+                    const mad_peers *peers, const mad_state_card *card,
+                    bool is_better, bool *is_untouched) {
     if (mad_same_bridge(card->bridge, world->own)) {
         *is_untouched = world->card->own.untouched;
         return is_better && mad_card_knows_settings(world->card) &&
@@ -274,15 +288,16 @@ static bool is_owed(const mad_memory_world *world, const mad_peers *peers,
  * what they said before. A coordinator gives back what a reply says, and
  * nothing else.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param world The bridge.
  * @param peers The peers.
  */
-static void compare_peers(mad_memory *memory, const mad_memory_world *world,
+static void compare_peers(mad_remembered_settings *remembered,
+                          const mad_remembered_settings_world *world,
                           const mad_peers *peers) {
     for (size_t i = 0; i < peers->count; ++i) {
         const mad_peer *peer = &peers->list[i];
-        note_of(memory, peers, peer)->is_compared = is_behind(world, peer);
+        note_of(remembered, peers, peer)->is_compared = is_behind(world, peer);
     }
 }
 
@@ -310,10 +325,10 @@ static bool find_card(const mad_assembly *reply, mad_handle handle,
  */
 typedef struct reply_use {
     /** What is remembered. */
-    mad_memory *memory;
+    mad_remembered_settings *remembered;
 
     /** The bridge that remembers. */
-    const mad_memory_world *world;
+    const mad_remembered_settings_world *world;
 
     /** The peers. */
     const mad_peers *peers;
@@ -332,7 +347,7 @@ typedef struct reply_use {
 static void take_settings(const reply_use *use, const mad_state_card *card,
                           const mad_card_settings *settings) {
     mad_remembered *entry =
-        find_or_add(use->memory, use->world->held, card->bridge);
+        find_or_add(use->remembered, use->world->held, card->bridge);
     if (entry == nullptr) {
         return;
     }
@@ -354,11 +369,12 @@ static void take_settings(const reply_use *use, const mad_state_card *card,
  * Both the cards and the settings entries are in order of bridge ID, so one
  * pass is enough.
  */
-void mad_memory_take_reply(mad_memory *memory, const mad_memory_world *world,
-                           const mad_peers *peers, const mad_assembly *reply,
-                           bool is_better) {
-    compare_peers(memory, world, peers);
-    const reply_use use = {memory, world, peers, is_better};
+void mad_remembered_settings_take_reply(
+    mad_remembered_settings *remembered,
+    const mad_remembered_settings_world *world, const mad_peers *peers,
+    const mad_assembly *reply, bool is_better) {
+    compare_peers(remembered, world, peers);
+    const reply_use use = {remembered, world, peers, is_better};
     mad_handle handle;
     mad_card_settings settings;
     mad_state_card card;
@@ -374,29 +390,33 @@ void mad_memory_take_reply(mad_memory *memory, const mad_memory_world *world,
 /**
  *
  */
-void mad_memory_list(const mad_memory *memory, const mad_memory_world *world,
-                     mad_settings_list *list) {
+void mad_remembered_settings_collect(const mad_remembered_settings *remembered,
+                                     const mad_remembered_settings_world *world,
+                                     mad_settings_list *list) {
     for (size_t i = 0; i < world->held->card_count; ++i) {
         const mad_state_card *card = &world->held->cards[i];
-        list->of_card[i] =
-            mad_memory_find(memory, world, card->bridge, card->card.id);
+        list->of_card[i] = mad_remembered_settings_find(
+            remembered, world, card->bridge, card->card.id);
     }
 }
 
 /**
  *
  */
-void mad_memory_forget(mad_memory *memory) { memory->count = 0; }
+void mad_remembered_settings_forget(mad_remembered_settings *remembered) {
+    remembered->count = 0;
+}
 
 /**
  *
  */
-void mad_memory_match_defaults(mad_memory *memory, const mad_state *held) {
+void mad_remembered_settings_match_defaults(mad_remembered_settings *remembered,
+                                            const mad_state *held) {
     if (!mad_defaults_are_used(held)) {
         return;
     }
-    for (size_t i = 0; i < memory->count; ++i) {
-        mad_remembered *known = &memory->cards[i];
+    for (size_t i = 0; i < remembered->count; ++i) {
+        mad_remembered *known = &remembered->cards[i];
         const mad_state_card *entry = mad_state_find_card(held, known->bridge);
         if (entry != nullptr && entry->card.id == known->card_id) {
             const mad_defaults wanted = mad_defaults_for(held, entry);

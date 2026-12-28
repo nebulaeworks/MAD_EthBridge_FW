@@ -11,7 +11,7 @@
 
 #include "base/types.h"
 #include "card/action.h"
-#include "card/settings.h"
+#include "card/own_settings.h"
 #include "contract/card_registers.h"
 #include "contract/command.h"
 #include "contract/registers.h"

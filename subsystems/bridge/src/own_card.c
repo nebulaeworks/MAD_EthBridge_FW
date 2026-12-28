@@ -42,11 +42,12 @@ void mad_own_card_poll(mad_bridge *bridge) {
     const mad_bridge_id id = bridge->config.id;
     const mad_state *held = mad_store_held(&bridge->store);
     mad_card *card = &bridge->card;
-    const mad_memory_world world = mad_bridge_memory_world(bridge);
-    if (mad_memory_own_entry(&world, held) != nullptr &&
+    const mad_remembered_settings_world world =
+        mad_bridge_remembered_settings_world(bridge);
+    if (mad_remembered_settings_own_entry(&world, held) != nullptr &&
         mad_card_needs_settings(card) && has_looked_up(bridge)) {
-        mad_memory_match_defaults(&bridge->memory,
-                                  mad_store_held(&bridge->store));
+        mad_remembered_settings_match_defaults(&bridge->remembered_settings,
+                                               mad_store_held(&bridge->store));
         mad_card_restore(
             card, mad_bridge_find_settings(bridge, id, card->identity.id));
     }
@@ -57,15 +58,17 @@ void mad_own_card_poll(mad_bridge *bridge) {
  */
 void mad_own_card_give_orders(mad_bridge *bridge) {
     const mad_state *current = &bridge->store.current;
-    const mad_memory_world world = mad_bridge_memory_world(bridge);
+    const mad_remembered_settings_world world =
+        mad_bridge_remembered_settings_world(bridge);
     const mad_card_orders orders = {
         .rate = current->rate,
         .bridge_rates = bridge->config.abilities.rates,
         .may_start_clocks = bridge->clock.synchronised,
-        .audible = current->on && !mad_follower_yields(&bridge->follower) &&
-                   mad_memory_own_entry(&world, current) != nullptr &&
-                   (current->host_status & MAD_HOST_RATE_CHANGING) == 0 &&
-                   !mad_bridge_is_too_small(bridge),
+        .audible =
+            current->on && !mad_election_yields(&bridge->election) &&
+            mad_remembered_settings_own_entry(&world, current) != nullptr &&
+            (current->host_status & MAD_HOST_RATE_CHANGING) == 0 &&
+            !mad_bridge_is_too_small(bridge),
         .shut_down = is_off(bridge)};
     mad_card_set_orders(&bridge->card, &orders);
 }

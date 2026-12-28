@@ -1,4 +1,4 @@
-#include "internal.h"
+#include "versions.h"
 
 /** How many versions there can be. */
 static constexpr size_t VERSIONS = UINT8_MAX + 1;
@@ -30,21 +30,20 @@ static void count_bridge(version_group *group, const mad_sender *sender) {
  * This is worked out again and again, so it first makes sure that there is
  * another version at all.
  */
-bool mad_versions_has_to_yield(const mad_bridge *bridge) {
+bool mad_versions_has_to_yield(const mad_peers *peers, const mad_sender *own) {
     bool is_mixed = false;
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        is_mixed |= mad_peer_is_present_with(&bridge->peers.list[i],
-                                             MAD_PEER_OTHER_VERSION);
+    for (size_t i = 0; i < peers->count; ++i) {
+        is_mixed |=
+            mad_peer_is_present_with(&peers->list[i], MAD_PEER_OTHER_VERSION);
     }
     if (!is_mixed) {
         return false;
     }
 
     version_group groups[VERSIONS] = {};
-    const mad_bridge_message own = mad_bridge_describe(bridge);
-    count_bridge(&groups[MAD_PROTOCOL_VERSION], &own.sender);
-    for (size_t i = 0; i < bridge->peers.count; ++i) {
-        const mad_peer *peer = &bridge->peers.list[i];
+    count_bridge(&groups[MAD_PROTOCOL_VERSION], own);
+    for (size_t i = 0; i < peers->count; ++i) {
+        const mad_peer *peer = &peers->list[i];
         if (peer->present) {
             count_bridge(&groups[peer->version], &peer->message.sender);
         }

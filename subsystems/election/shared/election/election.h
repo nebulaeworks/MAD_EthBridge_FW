@@ -1,6 +1,7 @@
 /**
- * @file follower.h
- * @brief Which coordinator a bridge follows, and when it takes over.
+ * @file election.h
+ * @brief Which bridge coordinates, when another takes over, and when to give
+ * way to bridges of another version.
  */
 
 #pragma once
@@ -17,9 +18,9 @@ extern "C" {
 #endif
 
 /**
- * What a bridge remembers about coordinators.
+ * What a bridge remembers about the election of a coordinator.
  */
-typedef struct mad_follower {
+typedef struct mad_election {
     /** The coordinator it follows, which can be itself, or none. */
     mad_bridge_id follows;
 
@@ -44,39 +45,35 @@ typedef struct mad_follower {
 
     /** Whether bridges of another version run the system. */
     bool yields;
-} mad_follower;
+} mad_election;
 
 /**
- * What a follower has to know about the bridge each time it is asked. The
+ * What the election has to know about the bridge each time it is asked. The
  * bridge puts this together.
  */
-typedef struct mad_follower_view {
+typedef struct mad_election_view {
     /** The peers. */
     const mad_peers *peers;
 
     /** The state that the bridge holds. */
     const mad_state *held;
 
-    /** The bridge's own ID. */
-    mad_bridge_id own;
+    /** What the bridge says about itself, including its own ID. */
+    mad_sender sender;
 
     /** Whether it acts as coordinator. */
     bool is_coordinator;
 
-    /** Whether bridges of another version run the system, so that this one
-     * has to stay out of it. */
-    bool has_to_yield;
-
     /** Whether the bridge would be too small for the system, if it followed
      * no coordinator. */
     bool is_too_small;
-} mad_follower_view;
+} mad_election_view;
 
 /**
- * What the bridge has to do because of what the follower decided. The follower
+ * What the bridge has to do because of what the election decided. The election
  * has already changed its own fields.
  */
-typedef struct mad_follower_effects {
+typedef struct mad_election_effects {
     /** The bridge has to stop coordinating. */
     bool stops_coordinator;
 
@@ -88,71 +85,71 @@ typedef struct mad_follower_effects {
 
     /** The bridge has to begin to coordinate. */
     bool begins_coordinating;
-} mad_follower_effects;
+} mad_election_effects;
 
 /**
  * Starts listening for a coordinator.
  *
- * @param follower The follower.
+ * @param election The election.
  * @param now The current time.
  */
-void mad_follower_start(mad_follower *follower, mad_instant now);
+void mad_election_start(mad_election *election, mad_instant now);
 
 /**
  * Notes that a peer that counts has been heard, which may mean that the
  * bridge is no longer cut off.
  *
- * @param follower The follower.
+ * @param election The election.
  * @param now The current time.
  */
-void mad_follower_hear(mad_follower *follower, mad_instant now);
+void mad_election_hear(mad_election *election, mad_instant now);
 
 /**
  * Follows another coordinator, or stops following, as needed.
  *
- * @param follower The follower.
+ * @param election The election.
  * @param view What it has to know about the bridge.
  * @param now The current time.
  * @return What the bridge has to do.
  */
-[[nodiscard]] mad_follower_effects
-mad_follower_poll(mad_follower *follower, const mad_follower_view *view,
+[[nodiscard]] mad_election_effects
+mad_election_poll(mad_election *election, const mad_election_view *view,
                   mad_instant now);
 
 /**
- * When mad_follower_poll() next has something to do.
+ * When mad_election_poll() next has something to do.
  *
- * @param follower The follower.
+ * @param election The election.
  * @param view What it has to know about the bridge.
  * @return That time, or MAD_NEVER.
  */
-[[nodiscard]] mad_instant mad_follower_next_poll(const mad_follower *follower,
-                                                 const mad_follower_view *view);
+[[nodiscard]] mad_instant mad_election_next_poll(const mad_election *election,
+                                                 const mad_election_view *view);
 
 /**
  * Follows a coordinator.
  *
- * @param follower The follower.
+ * @param election The election.
  * @param now The current time.
  * @param id The coordinator.
  */
-void mad_follower_follow(mad_follower *follower, mad_instant now,
+void mad_election_follow(mad_election *election, mad_instant now,
                          mad_bridge_id id);
 
 /**
  * Notes that the bridge is its own coordinator.
  *
- * @param follower The follower.
+ * @param election The election.
  * @param own The bridge's own ID.
  */
-void mad_follower_coordinate(mad_follower *follower, mad_bridge_id own);
+void mad_election_coordinate(mad_election *election, mad_bridge_id own);
 
 /**
  * Notes that the bridge follows no coordinator.
  *
- * @param follower The follower.
+ * @param election The election.
  */
-void mad_follower_stop(mad_follower *follower);
+void mad_election_stop(mad_election *election);
 
 /**
  * Which of two coordinators that meet is to stay.
@@ -161,41 +158,41 @@ void mad_follower_stop(mad_follower *follower);
  * @param b What the second one last announced.
  * @return Whether the first one stays.
  */
-[[nodiscard]] bool mad_follower_stays(const mad_coordinator_message *a,
+[[nodiscard]] bool mad_election_stays(const mad_coordinator_message *a,
                                       const mad_coordinator_message *b);
 
 /**
  * The coordinator that a bridge follows.
  *
- * @param follower The follower.
+ * @param election The election.
  * @return Its ID, which is the bridge's own if it coordinates, or none.
  */
-[[nodiscard]] mad_bridge_id mad_follower_follows(const mad_follower *follower);
+[[nodiscard]] mad_bridge_id mad_election_follows(const mad_election *election);
 
 /**
  * Since when a bridge follows its coordinator.
  *
- * @param follower The follower.
+ * @param election The election.
  * @return That time.
  */
-[[nodiscard]] mad_instant mad_follower_since(const mad_follower *follower);
+[[nodiscard]] mad_instant mad_election_since(const mad_election *election);
 
 /**
  * Whether a bridge has had no contact with any other for a while.
  *
- * @param follower The follower.
+ * @param election The election.
  * @return Whether it is cut off.
  */
-[[nodiscard]] bool mad_follower_is_cut_off(const mad_follower *follower);
+[[nodiscard]] bool mad_election_is_cut_off(const mad_election *election);
 
 /**
  * Whether a bridge stays out of the system, because bridges of another version
  * run it.
  *
- * @param follower The follower.
+ * @param election The election.
  * @return Whether it does.
  */
-[[nodiscard]] bool mad_follower_yields(const mad_follower *follower);
+[[nodiscard]] bool mad_election_yields(const mad_election *election);
 
 #ifdef __cplusplus
 }

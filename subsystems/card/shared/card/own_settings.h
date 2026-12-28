@@ -58,8 +58,8 @@ typedef struct mad_own_settings {
  * @param values What to write.
  * @param count How many registers.
  */
-void mad_settings_write(mad_own_settings *own, uint8_t address,
-                        const uint16_t *values, uint8_t count);
+void mad_own_settings_write(mad_own_settings *own, uint8_t address,
+                            const uint16_t *values, uint8_t count);
 
 /**
  * Fills in settings that are not known, apart from those that have been
@@ -71,15 +71,15 @@ void mad_settings_write(mad_own_settings *own, uint8_t address,
  * @param is_new Whether they are only what the card came with, because it is a
  * new one.
  */
-void mad_settings_fill_in(mad_own_settings *own, uint16_t card_id,
-                          const mad_card_settings *values, bool is_new);
+void mad_own_settings_fill_in(mad_own_settings *own, uint16_t card_id,
+                              const mad_card_settings *values, bool is_new);
 
 /**
  * Forgets the settings.
  *
  * @param own The settings.
  */
-void mad_settings_forget(mad_own_settings *own);
+void mad_own_settings_forget(mad_own_settings *own);
 
 #ifdef __cplusplus
 }

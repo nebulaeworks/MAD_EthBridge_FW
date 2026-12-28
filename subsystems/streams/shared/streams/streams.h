@@ -15,7 +15,7 @@
 #include "audio/audio.h"
 #include "base/time_units.h"
 #include "base/types.h"
-#include "memory/memory.h"
+#include "remembered_settings/remembered_settings.h"
 #include "state/state.h"
 #include "state/store.h"
 #include "streams/report.h"
@@ -78,11 +78,11 @@ typedef struct mad_streams_world {
     const mad_store *store;
 
     /** What is remembered about cards. */
-    const mad_memory *memory;
+    const mad_remembered_settings *remembered_settings;
 
-    /** What the memory has to know about the bridge, which includes the
-     * bridge's own ID and its card. */
-    mad_memory_world memory_world;
+    /** What the remembered settings have to know about the bridge, which
+     * includes the bridge's own ID and its card. */
+    mad_remembered_settings_world remembered_settings_world;
 
     /** The current time. */
     mad_instant now;

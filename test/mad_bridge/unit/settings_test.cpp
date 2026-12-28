@@ -101,9 +101,9 @@ TEST_CASE("Settings that are filled in do not undo a later change") {
 
         WHEN("the volume was changed before they are filled in") {
             constexpr std::array<std::uint16_t, 2> gains{0x0A0A, 0x0B0B};
-            mad_settings_write(&own, MAD_REG_GAIN_L, gains.data(), 2);
+            mad_own_settings_write(&own, MAD_REG_GAIN_L, gains.data(), 2);
             REQUIRE_FALSE(own.known);
-            mad_settings_fill_in(&own, card_id, &values, true);
+            mad_own_settings_fill_in(&own, card_id, &values, true);
 
             THEN("the new volume stays, and the rest is filled in") {
                 REQUIRE(own.known);
@@ -118,8 +118,8 @@ TEST_CASE("Settings that are filled in do not undo a later change") {
 
         WHEN("only the coordinator wrote to it before they are filled in") {
             constexpr std::uint16_t inputs = 0x0002;
-            mad_settings_write(&own, MAD_REG_INPUT_ENABLE, &inputs, 1);
-            mad_settings_fill_in(&own, card_id, &values, true);
+            mad_own_settings_write(&own, MAD_REG_INPUT_ENABLE, &inputs, 1);
+            mad_own_settings_fill_in(&own, card_id, &values, true);
 
             THEN("they are untouched") {
                 REQUIRE(own.untouched);
@@ -129,7 +129,7 @@ TEST_CASE("Settings that are filled in do not undo a later change") {
 
             THEN("writing CONTROL only changes ENABLE") {
                 constexpr std::uint16_t control = MAD_CONTROL_MUTE;
-                mad_settings_write(&own, MAD_REG_CONTROL, &control, 1);
+                mad_own_settings_write(&own, MAD_REG_CONTROL, &control, 1);
                 REQUIRE(own.values.enable == 0);
                 REQUIRE(own.untouched);
             }
@@ -139,14 +139,14 @@ TEST_CASE("Settings that are filled in do not undo a later change") {
                     CAPTURE(address);
                     mad_own_settings changed = own;
                     constexpr std::uint16_t value = 0;
-                    mad_settings_write(&changed, address, &value, 1);
+                    mad_own_settings_write(&changed, address, &value, 1);
                     REQUIRE_FALSE(changed.untouched);
                 }
             }
         }
 
         WHEN("what is filled in was remembered from before") {
-            mad_settings_fill_in(&own, card_id, &values, false);
+            mad_own_settings_fill_in(&own, card_id, &values, false);
 
             THEN("they are not untouched") {
                 REQUIRE_FALSE(own.untouched);

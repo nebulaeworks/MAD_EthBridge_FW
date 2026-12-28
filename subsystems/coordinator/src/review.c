@@ -45,7 +45,8 @@ static bool is_outranked(const mad_coordinator_world *world,
         const mad_state_version held = peer->message.held;
         const bool same_generation = held.generation == own.generation;
         if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
-            mad_same_bridge(peer->message.follows, world->memory_world.own) &&
+            mad_same_bridge(peer->message.follows,
+                            world->remembered_settings_world.own) &&
             (mad_state_version_newer(held, own) ||
              (same_generation && !is_same_origin(held, own)))) {
             return true;
@@ -77,7 +78,7 @@ static void publish(mad_coordinator *coordinator,
                 : coordinator->last_generation);
         state->version.generation = coordinator->last_generation;
         state->version.change = 1;
-        state->version.coordinator = world->memory_world.own;
+        state->version.coordinator = world->remembered_settings_world.own;
         state->version.session = coordinator->session;
         coordinator->new_generation = false;
     } else {

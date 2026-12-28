@@ -15,12 +15,13 @@ static mad_coordinator_world make_world(mad_bridge *bridge, mad_instant now,
         .store = &bridge->store,
         .peers = &bridge->peers,
         .requests = &bridge->requests,
-        .memory = &bridge->memory,
-        .memory_world = mad_bridge_memory_world(bridge),
+        .remembered_settings = &bridge->remembered_settings,
+        .remembered_settings_world =
+            mad_bridge_remembered_settings_world(bridge),
         .card = &bridge->card,
         .clock = &bridge->clock,
         .own = own,
-        .follows = mad_follower_follows(&bridge->follower),
+        .follows = mad_election_follows(&bridge->election),
         .streams = &bridge->streams,
         .link_up = bridge->link_up,
         .now = now};
@@ -43,7 +44,7 @@ static mad_instant first_announcement(mad_bridge *bridge, mad_instant now) {
 void mad_bridge_coordinator_begin(mad_bridge *bridge, mad_instant now) {
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     mad_sync_begin_as_coordinator(&sync);
-    mad_follower_coordinate(&bridge->follower, bridge->config.id);
+    mad_election_coordinate(&bridge->election, bridge->config.id);
     const mad_coordinator_world world = make_world(bridge, now, nullptr);
     mad_coordinator_begin(&bridge->coordinator, &world,
                           first_announcement(bridge, now));
@@ -58,7 +59,7 @@ void mad_bridge_coordinator_stop(mad_bridge *bridge) {
     const mad_coordinator_world world =
         make_world(bridge, (mad_instant){}, nullptr);
     mad_coordinator_stop(&bridge->coordinator, &world);
-    mad_follower_stop(&bridge->follower);
+    mad_election_stop(&bridge->election);
 }
 
 /**

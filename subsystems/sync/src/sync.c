@@ -37,17 +37,19 @@ static mad_instant soon(const mad_sync_context *ctx, mad_instant now) {
 }
 
 /**
- * Puts together what the memory has to know about the bridge.
+ * Puts together what the remembered settings have to know about the bridge.
  *
  * @param ctx The parts of the bridge.
  * @return What it needs.
  */
-static mad_memory_world memory_world(const mad_sync_context *ctx) {
-    return (mad_memory_world){.own = ctx->own,
-                              .card = ctx->card,
-                              .held = mad_store_held(ctx->store),
-                              .kind = mad_choice_own_kind(ctx->store),
-                              .is_coordinator = ctx->is_coordinator};
+static mad_remembered_settings_world
+remembered_settings_world(const mad_sync_context *ctx) {
+    return (mad_remembered_settings_world){
+        .own = ctx->own,
+        .card = ctx->card,
+        .held = mad_store_held(ctx->store),
+        .kind = mad_choice_own_kind(ctx->store),
+        .is_coordinator = ctx->is_coordinator};
 }
 
 /**
@@ -259,10 +261,10 @@ static bool take_whole_reply(const mad_sync_context *ctx, mad_instant now) {
         !hold(ctx, now)) {
         return false;
     }
-    const mad_memory_world world = memory_world(ctx);
-    mad_memory_take_reply(ctx->memory, &world, ctx->peers,
-                          &ctx->store->assembly,
-                          !follows && had_state && world.kind > before);
+    const mad_remembered_settings_world world = remembered_settings_world(ctx);
+    mad_remembered_settings_take_reply(
+        ctx->remembered_settings, &world, ctx->peers, &ctx->store->assembly,
+        !follows && had_state && world.kind > before);
     if (follows) {
         mad_sync *sync = ctx->sync;
         const mad_state_card *entry =
@@ -285,8 +287,8 @@ static bool take_whole_reply(const mad_sync_context *ctx, mad_instant now) {
  */
 static bool list_settings(const mad_sync_context *ctx, mad_state_reply *reply,
                           mad_settings_list *list) {
-    const mad_memory_world world = memory_world(ctx);
-    mad_memory_list(ctx->memory, &world, list);
+    const mad_remembered_settings_world world = remembered_settings_world(ctx);
+    mad_remembered_settings_collect(ctx->remembered_settings, &world, list);
     if (reply->part == 0) {
         memset(reply->with_settings, 0, sizeof reply->with_settings);
     }
@@ -662,8 +664,8 @@ bool mad_sync_review(const mad_sync_context *ctx, mad_instant now) {
 
 /**
  * @internal
- * The defaults that the memory holds are matched to the state before a request
- * is answered, so that what is sent is up to date.
+ * The defaults that the remembered settings hold are matched to the state
+ * before a request is answered, so that what is sent is up to date.
  */
 mad_sync_result mad_sync_take(const mad_sync_context *ctx, mad_instant now,
                               mad_bridge_id source,
@@ -677,7 +679,8 @@ mad_sync_result mad_sync_take(const mad_sync_context *ctx, mad_instant now,
     } else if (header->type == MAD_FRAME_REPLY) {
         return take_reply(ctx, now, source, header, body);
     } else if (request && header->length == 0) {
-        mad_memory_match_defaults(ctx->memory, mad_store_held(ctx->store));
+        mad_remembered_settings_match_defaults(ctx->remembered_settings,
+                                               mad_store_held(ctx->store));
         take_request(ctx, now, source, header->request_id);
     }
     return ongoing();

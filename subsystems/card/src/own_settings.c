@@ -1,4 +1,4 @@
-#include "card/settings.h"
+#include "card/own_settings.h"
 
 #include <string.h>
 
@@ -62,8 +62,8 @@ uint16_t *mad_setting_at(mad_card_settings *settings, uint8_t address) {
 /**
  *
  */
-void mad_settings_write(mad_own_settings *own, uint8_t address,
-                        const uint16_t *values, uint8_t count) {
+void mad_own_settings_write(mad_own_settings *own, uint8_t address,
+                            const uint16_t *values, uint8_t count) {
     for (uint8_t i = 0; i < count; ++i) {
         const uint8_t at = (uint8_t)(address + 2 * i);
         uint16_t *setting = mad_setting_at(&own->values, at);
@@ -83,8 +83,8 @@ void mad_settings_write(mad_own_settings *own, uint8_t address,
 /**
  *
  */
-void mad_settings_fill_in(mad_own_settings *own, uint16_t card_id,
-                          const mad_card_settings *values, bool is_new) {
+void mad_own_settings_fill_in(mad_own_settings *own, uint16_t card_id,
+                              const mad_card_settings *values, bool is_new) {
     mad_card_settings filled = *values;
     own->untouched = is_new;
     for (uint8_t at = 0; at < SETTINGS_END; at += 2) {
@@ -103,4 +103,6 @@ void mad_settings_fill_in(mad_own_settings *own, uint16_t card_id,
 /**
  *
  */
-void mad_settings_forget(mad_own_settings *own) { memset(own, 0, sizeof *own); }
+void mad_own_settings_forget(mad_own_settings *own) {
+    memset(own, 0, sizeof *own);
+}
