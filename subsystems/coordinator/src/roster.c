@@ -256,22 +256,26 @@ static bool mark_silent(const mad_coordinator *coordinator,
  */
 bool mad_roster_update(mad_coordinator *coordinator,
                        const mad_coordinator_world *world, mad_state *state) {
-    mad_places_assign(&coordinator->places, world->peers, state, world->own);
+    mad_places_assign(&coordinator->places, coordinator->notes, world->peers,
+                      state, world->own);
     const mad_place own_place = mad_places_own(&coordinator->places);
     bool own_is_newcomer = false;
     bool changed = update_card(state, world->own, own_place, &own_is_newcomer);
     mad_setup_add_newcomer(&coordinator->setup, own_is_newcomer);
     bool left_out = own_place == MAD_PLACE_LEFT_OUT;
     for (size_t i = 0; i < world->peers->count; ++i) {
-        mad_peer *peer = &world->peers->list[i];
+        const mad_peer *peer = &world->peers->list[i];
         const bool is_ours =
-            mad_peer_counts(peer) && peer->described &&
+            mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
+            peer->described &&
             !mad_peer_is_elsewhere(peer, world->memory_world.own);
-        if (is_ours || mad_peer_is_foreign(peer)) {
-            changed |= update_card(state, &peer->message, peer->place,
-                                   &peer->is_newcomer);
+        if (is_ours || mad_peer_is_present_with(peer, MAD_PEER_OTHER_VERSION)) {
+            mad_note *note =
+                mad_notes_of(coordinator->notes, world->peers, peer);
+            changed |= update_card(state, &peer->message, note->place,
+                                   &note->is_newcomer);
             left_out |= peer->message.sender.has_card &&
-                        peer->place == MAD_PLACE_LEFT_OUT;
+                        note->place == MAD_PLACE_LEFT_OUT;
         }
     }
     changed |= show_full(state, left_out);
@@ -328,8 +332,10 @@ bool mad_roster_startup_is_over(const mad_coordinator *coordinator,
     size_t others = 0;
     for (size_t i = 0; i < world->peers->count; ++i) {
         const mad_peer *peer = &world->peers->list[i];
-        if (mad_peer_counts(peer) && peer->place != MAD_PLACE_TOO_SMALL &&
-            peer->place != MAD_PLACE_LEFT_OUT) {
+        const mad_place place =
+            mad_notes_get(coordinator->notes, world->peers, peer).place;
+        if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
+            place != MAD_PLACE_TOO_SMALL && place != MAD_PLACE_LEFT_OUT) {
             ++others;
             synchronised &= peer->message.synchronised;
             settled &= peer->described && has_settled(state, &peer->message);

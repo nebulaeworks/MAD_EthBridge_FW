@@ -82,8 +82,10 @@ void mad_bridge_coordinator_change_link(mad_bridge *bridge, mad_instant now) {
 void mad_bridge_coordinator_adopted(mad_bridge *bridge, mad_instant now,
                                     mad_bridge_id target, bool received) {
     const mad_coordinator_world world = make_world(bridge, now, nullptr);
-    mad_coordinator_adopted(&bridge->coordination.coordinator, &world, target,
-                            received);
+    if (mad_coordinator_adopted(&bridge->coordination.coordinator, &world,
+                                received)) {
+        mad_peers_forget_held(&bridge->peers, target);
+    }
 }
 
 /**

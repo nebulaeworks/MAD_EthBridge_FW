@@ -830,6 +830,53 @@ TEST_CASE("A new bridge takes the place of one that has gone") {
 
 /**
  * @START_SCENARIO
+ * @GIVEN{A bridge whose list of others is full, with a note kept about each}
+ * @WHEN{Another bridge takes the place of one in the list}
+ * @THEN{It does not get what was noted about the one before, and the notes
+ * about the others stay}
+ * @END_SCENARIO
+ */
+TEST_CASE("A new bridge does not inherit the notes of the one it replaced") {
+    GIVEN("a bridge whose list of others is full, with a note about each") {
+        Bench bench;
+        const auto other = [](std::size_t number) {
+            return mad_bridge_id{
+                {0x02, 0, 0, 0, 1, static_cast<std::uint8_t>(number)}};
+        };
+        mad_coordinator &coordinator = bench.bridge->coordination.coordinator;
+        for (std::size_t i = 0; i < MAD_PEERS_MAX; ++i) {
+            bench.hear_bridge(other(i), {}, {});
+            bench.run_for(1 * ms);
+            coordinator.notes[i] = {other(i), MAD_PLACE_IN, true, {7 * second}};
+        }
+        const auto note_of = [&](mad_bridge_id id) {
+            const mad_peers &peers = bench.bridge->peers;
+            return mad_notes_get(coordinator.notes, &peers,
+                                 mad_peers_get(&peers, id));
+        };
+
+        WHEN("it hears one with a card while they are all present") {
+            bench.hear_card(peer_id);
+
+            THEN("that one starts with an empty note") {
+                const mad_note note = note_of(peer_id);
+                REQUIRE(note.place == MAD_PLACE_UNDECIDED);
+                REQUIRE_FALSE(note.is_newcomer);
+                REQUIRE(note.write_from.ns == 0);
+            }
+
+            THEN("the notes about the others stay") {
+                const mad_note note = note_of(other(1));
+                REQUIRE(note.place == MAD_PLACE_IN);
+                REQUIRE(note.is_newcomer);
+                REQUIRE(note.write_from.ns == 7 * second);
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
  * @GIVEN{A bridge with a CAPACITY of 1}
  * @WHEN{It hears bridges whose state lists more than 16 cards}
  * @THEN{It does not hold that state or act as coordinator, until those

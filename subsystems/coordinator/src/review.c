@@ -44,7 +44,7 @@ static bool is_outranked(const mad_coordinator_world *world,
         const mad_peer *peer = &world->peers->list[i];
         const mad_state_version held = peer->message.held;
         const bool same_generation = held.generation == own.generation;
-        if (mad_peer_counts(peer) &&
+        if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
             mad_same_bridge(peer->message.follows, world->memory_world.own) &&
             (mad_state_version_newer(held, own) ||
              (same_generation && !is_same_origin(held, own)))) {

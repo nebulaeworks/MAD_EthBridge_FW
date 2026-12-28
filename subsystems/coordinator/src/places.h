@@ -10,6 +10,8 @@
 
 #include "coordinator/coordinator.h"
 
+#include "notes.h"
+
 #include "peers/peers.h"
 #include "state/state.h"
 #include "wire/wire.h"
@@ -20,15 +22,17 @@ extern "C" {
 
 /**
  * Gives every bridge and every card a place in the system, or none if there is
- * no room. Each peer's place is set in the peer.
+ * no room. Each peer's place is set in its note.
  *
  * @param places What the coordinator has decided.
+ * @param notes The notes, one for each entry of the list of peers.
  * @param peers The peers.
  * @param state The state, in which cards are listed.
  * @param own What the coordinator says about itself.
  */
-void mad_places_assign(mad_places *places, mad_peers *peers,
-                       const mad_state *state, const mad_bridge_message *own);
+void mad_places_assign(mad_places *places, mad_note *notes,
+                       const mad_peers *peers, const mad_state *state,
+                       const mad_bridge_message *own);
 
 /**
  * The place of the coordinator's own card.

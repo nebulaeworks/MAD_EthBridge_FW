@@ -70,18 +70,18 @@ static void note_generation(mad_bridge *bridge, mad_state_version version) {
  * @param now The current time.
  * @param peer The peer.
  */
-static void hear(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
-    if (mad_peer_hear(peer, now)) {
+static void hear(mad_bridge *bridge, mad_instant now, const mad_peer *peer) {
+    if (mad_peers_hear(&bridge->peers, peer->id, now)) {
         bridge->coordination.last_arrival = now;
     }
     mad_clock_hear(&bridge->clock, now, peer->message.synchronised);
-    if (mad_peer_counts(peer)) {
+    if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION)) {
         mad_following_hear(bridge, now);
     }
 }
 
 /**
- * Takes a BRIDGE message.
+ * Takes a BRIDGE or COORDINATOR message.
  *
  * @param bridge The bridge that heard it.
  * @param now The current time.
@@ -89,74 +89,28 @@ static void hear(mad_bridge *bridge, mad_instant now, mad_peer *peer) {
  * @param header Its control header.
  * @param body What follows the header.
  */
-static void take_bridge_message(mad_bridge *bridge, mad_instant now,
-                                mad_bridge_id source,
-                                const mad_control_header *header,
-                                const uint8_t *body) {
-    mad_bridge_message message = {};
-    const bool own_version = header->version == MAD_PROTOCOL_VERSION;
-    const bool readable =
-        own_version ? mad_read_bridge_message(body, header->length, &message)
-                    : mad_read_sender(body, header->length, &message.sender);
-    if (!readable || !mad_same_bridge(message.sender.id, source)) {
-        return;
-    }
-    mad_peer *peer = mad_peers_find_or_add(
-        &bridge->peers, mad_store_held(&bridge->store), &message.sender,
-        mad_same_bridge(message.follows, source));
+static void take_peer_message(mad_bridge *bridge, mad_instant now,
+                              mad_bridge_id source,
+                              const mad_control_header *header,
+                              const uint8_t *body) {
+    const mad_peers_world world = {mad_store_held(&bridge->store), now};
+    const mad_peer *peer =
+        mad_peers_take_message(&bridge->peers, &world, source, header, body);
     if (peer == nullptr) {
         return;
     }
-    peer->version = header->version;
-    peer->described = own_version;
-    peer->message = message;
-    note_generation(bridge, message.held);
+    note_generation(bridge, peer->message.held);
     hear(bridge, now, peer);
+    if (header->message == MAD_MESSAGE_COORDINATOR) {
+        mad_following_take_announcement(bridge, now, peer);
+        return;
+    }
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     if (!mad_sync_keeps_state(&sync, now)) {
-        const mad_memory_world world = mad_bridge_memory_world(bridge);
-        mad_memory_hear(&bridge->memory, &world, peer,
+        const mad_memory_world memory = mad_bridge_memory_world(bridge);
+        mad_memory_hear(&bridge->memory, &memory, &bridge->peers, peer,
                         mad_follower_follows(&bridge->coordination.follower));
     }
-}
-
-/**
- * Takes a COORDINATOR message.
- *
- * @internal
- * It is newer than the sender's last BRIDGE message, so what the two have
- * in common is updated there as well.
- *
- * @param bridge The bridge that heard it.
- * @param now The current time.
- * @param source The MAC address it came from.
- * @param header Its control header.
- * @param body What follows the header.
- */
-static void take_coordinator_message(mad_bridge *bridge, mad_instant now,
-                                     mad_bridge_id source,
-                                     const mad_control_header *header,
-                                     const uint8_t *body) {
-    mad_coordinator_message message = {};
-    if (header->version != MAD_PROTOCOL_VERSION ||
-        !mad_read_coordinator_message(body, header->length, &message) ||
-        !mad_same_bridge(message.sender.id, source)) {
-        return;
-    }
-    mad_peer *peer = mad_peers_find_or_add(
-        &bridge->peers, mad_store_held(&bridge->store), &message.sender, true);
-    if (peer == nullptr) {
-        return;
-    }
-    peer->version = header->version;
-    peer->announced_at = now;
-    peer->announcement = message;
-    peer->message.sender = message.sender;
-    peer->message.held = message.held;
-    peer->message.follows = source;
-    note_generation(bridge, message.held);
-    hear(bridge, now, peer);
-    mad_following_take_announcement(bridge, now, peer);
 }
 
 /**
@@ -391,7 +345,7 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
     }
 
     // Any frame shows that a known bridge is there, whatever it holds.
-    mad_peer *peer = mad_peers_find(&bridge->peers, frame.source);
+    const mad_peer *peer = mad_peers_get(&bridge->peers, frame.source);
     if (peer != nullptr) {
         hear(bridge, now, peer);
     }
@@ -407,10 +361,9 @@ void mad_bridge_receive(mad_bridge *bridge, mad_instant now,
     }
     const uint8_t *body = frame.payload + MAD_CONTROL_HEADER_SIZE;
     const bool request = header.type == MAD_FRAME_REQUEST;
-    if (request && header.message == MAD_MESSAGE_BRIDGE) {
-        take_bridge_message(bridge, now, frame.source, &header, body);
-    } else if (request && header.message == MAD_MESSAGE_COORDINATOR) {
-        take_coordinator_message(bridge, now, frame.source, &header, body);
+    if (request && (header.message == MAD_MESSAGE_BRIDGE ||
+                    header.message == MAD_MESSAGE_COORDINATOR)) {
+        take_peer_message(bridge, now, frame.source, &header, body);
     } else if (header.version != MAD_PROTOCOL_VERSION) {
         // The rest differs between versions.
         return;

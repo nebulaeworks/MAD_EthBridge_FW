@@ -8,9 +8,13 @@
 static constexpr uint64_t PEER_TIMEOUT = 3 * MAD_SECOND;
 
 /**
+ * Finds a peer that has been heard before.
  *
+ * @param peers The peers.
+ * @param id The peer's bridge ID.
+ * @return The peer, or nullptr.
  */
-mad_peer *mad_peers_find(mad_peers *peers, mad_bridge_id id) {
+static mad_peer *find(mad_peers *peers, mad_bridge_id id) {
     for (size_t i = 0; i < peers->count; ++i) {
         if (mad_same_bridge(peers->list[i].id, id)) {
             return &peers->list[i];
@@ -104,12 +108,19 @@ static mad_peer *find_less_important(mad_peers *peers, const mad_state *held,
 }
 
 /**
+ * Finds a peer, or makes room for a new one. Once the list is full, it takes
+ * the place of one that has gone, or else of one that is less important.
  *
+ * @param peers The peers.
+ * @param held The state that the bridge holds, in which cards are listed.
+ * @param sender What the peer says about itself.
+ * @param coordinates Whether the peer acts as coordinator.
+ * @return The peer, or nullptr if there is no room.
  */
-mad_peer *mad_peers_find_or_add(mad_peers *peers, const mad_state *held,
-                                const mad_sender *sender, bool coordinates) {
+static mad_peer *find_or_add(mad_peers *peers, const mad_state *held,
+                             const mad_sender *sender, bool coordinates) {
     const mad_bridge_id id = sender->id;
-    mad_peer *peer = mad_peers_find(peers, id);
+    mad_peer *peer = find(peers, id);
     if (peer != nullptr) {
         return peer;
     }
@@ -132,13 +143,127 @@ mad_peer *mad_peers_find_or_add(mad_peers *peers, const mad_state *held,
 }
 
 /**
+ * Takes a BRIDGE message.
+ *
+ * @param peers The peers.
+ * @param world What the bridge knows.
+ * @param source The MAC address the message came from.
+ * @param header Its control header.
+ * @param body What follows the header.
+ * @return The peer, or nullptr.
+ */
+static const mad_peer *take_bridge(mad_peers *peers,
+                                   const mad_peers_world *world,
+                                   mad_bridge_id source,
+                                   const mad_control_header *header,
+                                   const uint8_t *body) {
+    mad_bridge_message message = {};
+    const bool own_version = header->version == MAD_PROTOCOL_VERSION;
+    const bool readable =
+        own_version ? mad_read_bridge_message(body, header->length, &message)
+                    : mad_read_sender(body, header->length, &message.sender);
+    if (!readable || !mad_same_bridge(message.sender.id, source)) {
+        return nullptr;
+    }
+    mad_peer *peer = find_or_add(peers, world->held, &message.sender,
+                                 mad_same_bridge(message.follows, source));
+    if (peer == nullptr) {
+        return nullptr;
+    }
+    peer->version = header->version;
+    peer->described = own_version;
+    peer->message = message;
+    return peer;
+}
+
+/**
+ * Takes a COORDINATOR message.
+ *
+ * @internal
+ * It is newer than the sender's last BRIDGE message, so what the two have
+ * in common is updated there as well.
+ *
+ * @param peers The peers.
+ * @param world What the bridge knows.
+ * @param source The MAC address the message came from.
+ * @param header Its control header.
+ * @param body What follows the header.
+ * @return The peer, or nullptr.
+ */
+static const mad_peer *take_coordinator(mad_peers *peers,
+                                        const mad_peers_world *world,
+                                        mad_bridge_id source,
+                                        const mad_control_header *header,
+                                        const uint8_t *body) {
+    mad_coordinator_message message = {};
+    if (header->version != MAD_PROTOCOL_VERSION ||
+        !mad_read_coordinator_message(body, header->length, &message) ||
+        !mad_same_bridge(message.sender.id, source)) {
+        return nullptr;
+    }
+    mad_peer *peer = find_or_add(peers, world->held, &message.sender, true);
+    if (peer == nullptr) {
+        return nullptr;
+    }
+    peer->version = header->version;
+    peer->announced_at = world->now;
+    peer->announcement = message;
+    peer->message.sender = message.sender;
+    peer->message.held = message.held;
+    peer->message.follows = source;
+    return peer;
+}
+
+/**
  *
  */
-bool mad_peer_hear(mad_peer *peer, mad_instant now) {
+const mad_peer *mad_peers_take_message(mad_peers *peers,
+                                       const mad_peers_world *world,
+                                       mad_bridge_id source,
+                                       const mad_control_header *header,
+                                       const uint8_t *body) {
+    return header->message == MAD_MESSAGE_COORDINATOR
+               ? take_coordinator(peers, world, source, header, body)
+               : take_bridge(peers, world, source, header, body);
+}
+
+/**
+ * @internal
+ * A peer without an entry is not noted, because nothing is known about it.
+ */
+bool mad_peers_hear(mad_peers *peers, mad_bridge_id id, mad_instant now) {
+    mad_peer *peer = find(peers, id);
+    if (peer == nullptr) {
+        return false;
+    }
     const bool was_gone = !peer->present;
+    if (was_gone) {
+        peer->present_since = now;
+    }
     peer->present = true;
     peer->last_heard = now;
     return was_gone;
+}
+
+/**
+ *
+ */
+void mad_peers_forget_held(mad_peers *peers, mad_bridge_id id) {
+    mad_peer *peer = find(peers, id);
+    if (peer != nullptr) {
+        memset(&peer->message.held, 0, sizeof peer->message.held);
+    }
+}
+
+/**
+ *
+ */
+void mad_peers_take_settings(mad_peers *peers, mad_bridge_id id,
+                             const mad_card_settings *settings) {
+    mad_peer *peer = find(peers, id);
+    if (peer != nullptr) {
+        peer->message.settings = *settings;
+    }
 }
 
 /**
@@ -164,7 +289,6 @@ void mad_peers_poll(mad_peers *peers, mad_instant now) {
         if (mad_instant_reached(
                 mad_instant_after(peer->last_heard, PEER_TIMEOUT), now)) {
             peer->present = false;
-            peer->is_compared = false;
             peer->message.follows = none;
         }
     }
@@ -188,15 +312,9 @@ mad_instant mad_peers_next_poll(const mad_peers *peers) {
 /**
  *
  */
-bool mad_peer_counts(const mad_peer *peer) {
-    return peer->present && peer->version == MAD_PROTOCOL_VERSION;
-}
-
-/**
- *
- */
-bool mad_peer_is_foreign(const mad_peer *peer) {
-    return peer->present && peer->version != MAD_PROTOCOL_VERSION;
+bool mad_peer_is_present_with(const mad_peer *peer, mad_peer_version version) {
+    const bool same = peer->version == MAD_PROTOCOL_VERSION;
+    return peer->present && same == (version == MAD_PEER_SAME_VERSION);
 }
 
 /**
@@ -250,7 +368,10 @@ bool mad_message_is_listed_too_small(const mad_state_card *entry,
 static size_t count_bridges(const mad_peers *peers) {
     size_t count = 1;
     for (size_t i = 0; i < peers->count; ++i) {
-        count += mad_peer_counts(&peers->list[i]) ? 1 : 0;
+        count +=
+            mad_peer_is_present_with(&peers->list[i], MAD_PEER_SAME_VERSION)
+                ? 1
+                : 0;
     }
     return count;
 }
