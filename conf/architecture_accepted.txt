@@ -35,3 +35,6 @@ new-subsystem | controller |  | What a controller card sees of the system is one
 new-dependency | bridge | controller | The bridge keeps what the controller needs in its own struct, and hands it what it needs to know in one world struct for each call.
 new-dependency | controller | card | The controller's mailbox is a set of registers of the bridge's own card, so it asks the card to read and write them.
 new-dependency | controller | requests | A command for another bridge is sent as a request of the controller, and the controller takes its reply from the requests.
+new-subsystem | clock |  | Shared time is what the whole transport rests on, and it has nothing to do with how bridges find each other or send messages, so it has to sit below everything that uses it.
+new-dependency | coordinator | clock | A change to the shared state applies at a moment of shared time, which the coordinator reads from the clock.
+new-dependency | bridge | clock | The bridge keeps its clock in its own struct, and tells it what it hears and what the card's clock does.

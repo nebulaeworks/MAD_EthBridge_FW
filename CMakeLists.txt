@@ -50,7 +50,7 @@ include(architecture_policies.cmake)
 # Each has a directory of its own in subsystems. Its include is for whoever
 # uses the library, shared is for the other subsystems, and src is private. New
 # files there are found by themselves.
-foreach(NAME base contract wire audio card state rules peers requests remembered_settings streams sync election coordinator controller bridge)
+foreach(NAME base clock contract wire audio card state rules peers requests remembered_settings streams sync election coordinator controller bridge)
     file(GLOB_RECURSE ${NAME}_SOURCES CONFIGURE_DEPENDS subsystems/${NAME}/src/*.c)
     file(GLOB_RECURSE ${NAME}_HEADERS CONFIGURE_DEPENDS subsystems/${NAME}/include/*.h)
     file(GLOB_RECURSE ${NAME}_SHARED CONFIGURE_DEPENDS subsystems/${NAME}/shared/*.h)
@@ -59,11 +59,20 @@ endforeach()
 
 add_subsystem(base
     LIBRARY mad_bridge
-    PURPOSE "Defines what every other part shares, such as IDs, times and random numbers"
+    PURPOSE "Defines what every other part shares, such as IDs, moments in time and random numbers"
     SOURCES ${base_SOURCES}
     PUBLIC_HEADERS ${base_HEADERS}
     SHARED_HEADERS ${base_SHARED}
     INCLUDE_DIRS subsystems/base/include subsystems/base/shared
+)
+
+add_subsystem(clock
+    LIBRARY mad_bridge
+    PURPOSE "Keeps the shared time that the whole system runs on, and decides who may be its clock master"
+    SOURCES ${clock_SOURCES}
+    PUBLIC_HEADERS ${clock_HEADERS}
+    INCLUDE_DIRS subsystems/clock/include
+    DEPENDS base
 )
 
 add_subsystem(contract
@@ -185,7 +194,7 @@ add_subsystem(coordinator
     SOURCES ${coordinator_SOURCES}
     SHARED_HEADERS ${coordinator_SHARED}
     INCLUDE_DIRS subsystems/coordinator/shared
-    DEPENDS base card contract peers remembered_settings requests rules state streams wire
+    DEPENDS base card clock contract peers remembered_settings requests rules state streams wire
 )
 
 add_subsystem(controller
@@ -204,7 +213,7 @@ add_subsystem(bridge
     PURPOSE "Makes a card part of a system of bridges"
     SOURCES ${bridge_SOURCES}
     PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
-    DEPENDS audio base card contract controller coordinator election peers remembered_settings requests rules state streams sync wire
+    DEPENDS audio base card clock contract controller coordinator election peers remembered_settings requests rules state streams sync wire
 )
 
 target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})

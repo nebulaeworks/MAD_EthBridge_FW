@@ -11,9 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "base/clock.h"
 #include "base/types.h"
 #include "card/card.h"
+#include "clock/clock.h"
 #include "contract/command.h"
 #include "peers/peers.h"
 #include "remembered_settings/remembered_settings.h"
