@@ -40,7 +40,8 @@ static void apply(mad_bridge *bridge, mad_instant now,
         mad_bridge_coordinator_stop(bridge);
     }
     if (effects.cancels_request) {
-        mad_bridge_cancel_sync(bridge);
+        const mad_sync_context sync = mad_bridge_sync_context(bridge);
+        mad_sync_cancel(&sync);
     }
     if (effects.began_following) {
         began_following(bridge);
@@ -48,20 +49,6 @@ static void apply(mad_bridge *bridge, mad_instant now,
     if (effects.begins_coordinating) {
         mad_bridge_coordinator_begin(bridge, now);
     }
-}
-
-/**
- *
- */
-void mad_following_start(mad_bridge *bridge, mad_instant now) {
-    mad_election_start(&bridge->election, now);
-}
-
-/**
- *
- */
-void mad_following_hear(mad_bridge *bridge, mad_instant now) {
-    mad_election_hear(&bridge->election, now);
 }
 
 /**

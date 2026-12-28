@@ -1,8 +1,5 @@
-#include "base/time_units.h"
 #include "internal.h"
-
-/** Messages caused by the same event are spread over this long. */
-static constexpr uint64_t EVENT_SPREAD = 10 * MAD_MS;
+#include "wire/timing.h"
 
 /**
  *
@@ -48,8 +45,8 @@ mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
  *
  */
 mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
-    return mad_instant_after(now,
-                             mad_random_below(&bridge->random, EVENT_SPREAD));
+    return mad_instant_after(
+        now, mad_random_below(&bridge->random, MAD_EVENT_SPREAD));
 }
 
 /**
@@ -156,18 +153,6 @@ mad_controller_world mad_bridge_controller_world(mad_bridge *bridge,
 /**
  *
  */
-const mad_card_settings *mad_bridge_find_settings(const mad_bridge *bridge,
-                                                  mad_bridge_id id,
-                                                  uint16_t card_id) {
-    const mad_remembered_settings_world world =
-        mad_bridge_remembered_settings_world(bridge);
-    return mad_remembered_settings_find(&bridge->remembered_settings, &world,
-                                        id, card_id);
-}
-
-/**
- *
- */
 bool mad_bridge_introduces_itself(const mad_bridge *bridge) {
     return mad_sync_introduces_itself(&bridge->sync, &bridge->store,
                                       &bridge->peers,
@@ -192,12 +177,4 @@ mad_sync_context mad_bridge_sync_context(mad_bridge *bridge) {
         .follows_since = mad_election_since(&bridge->election),
         .is_coordinator = mad_bridge_is_coordinator(bridge),
         .link_up = bridge->link_up};
-}
-
-/**
- *
- */
-void mad_bridge_cancel_sync(mad_bridge *bridge) {
-    const mad_sync_context sync = mad_bridge_sync_context(bridge);
-    mad_sync_cancel(&sync);
 }

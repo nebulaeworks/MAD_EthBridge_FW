@@ -1,6 +1,7 @@
 #include "rate.h"
 
 #include "base/time_units.h"
+#include "contract/limits.h"
 #include "contract/rates.h"
 #include "contract/registers.h"
 #include "rules/defaults.h"
@@ -9,9 +10,6 @@
  * the cards have locked. By then, every bridge has said that its card no longer
  * is locked to the old one. */
 static constexpr uint64_t LOCK_FROM = 50 * MAD_MS;
-
-/** The longest that it waits for them. */
-static constexpr uint64_t LOCK_LIMIT = 500 * MAD_MS;
 
 /**
  * What matters about one audio card.
@@ -203,7 +201,7 @@ static bool is_over(mad_rate *rate, mad_instant now, bool next_waiting,
     }
     const mad_instant since = rate->since;
     const mad_instant first = mad_instant_after(since, LOCK_FROM);
-    const mad_instant last = mad_instant_after(since, LOCK_LIMIT);
+    const mad_instant last = mad_instant_after(since, MAD_LOCK_LIMIT);
     return mad_instant_reached(last, now) ||
            (all_locked && mad_instant_reached(first, now));
 }

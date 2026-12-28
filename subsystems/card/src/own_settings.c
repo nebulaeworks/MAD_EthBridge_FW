@@ -1,7 +1,5 @@
 #include "card/own_settings.h"
 
-#include <string.h>
-
 #include "contract/registers.h"
 
 /** The address after the last register that holds a setting. */
@@ -98,11 +96,4 @@ void mad_own_settings_fill_in(mad_own_settings *own, uint16_t card_id,
     own->card_id = card_id;
     own->known = true;
     own->written = 0;
-}
-
-/**
- *
- */
-void mad_own_settings_forget(mad_own_settings *own) {
-    memset(own, 0, sizeof *own);
 }

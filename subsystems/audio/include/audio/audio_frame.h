@@ -80,15 +80,6 @@ typedef struct mad_audio_header {
                                          mad_audio_header *header);
 
 /**
- * Reads one sample of an audio frame.
- *
- * @param payload The payload of the Ethernet frame, which must hold it.
- * @param index Which sample, from 0.
- * @return The sample.
- */
-[[nodiscard]] mad_stereo mad_read_stereo(const uint8_t *payload, size_t index);
-
-/**
  * Writes the Ethernet header and the audio header of a frame.
  *
  * @param header What it says.
