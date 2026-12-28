@@ -19,8 +19,8 @@
 #include "controller/controller.h"
 #include "coordinator/coordinator.h"
 #include "election/election.h"
-#include "memory/memory.h"
 #include "peers/peers.h"
+#include "remembered_settings/remembered_settings.h"
 #include "requests/requests.h"
 #include "state/store.h"
 #include "streams/streams.h"
@@ -85,7 +85,7 @@ struct mad_bridge {
     mad_requests requests;
 
     /** What it remembers about the settings of other cards. */
-    mad_memory memory;
+    mad_remembered_settings remembered_settings;
 
     /** The commands that wait for its own card. */
     mad_card_jobs card_jobs;

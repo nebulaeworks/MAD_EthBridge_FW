@@ -16,8 +16,8 @@
 #include "card/card.h"
 #include "contract/command.h"
 #include "contract/host_registers.h"
-#include "memory/memory.h"
 #include "peers/peers.h"
+#include "remembered_settings/remembered_settings.h"
 #include "requests/requests.h"
 #include "state/state.h"
 #include "state/store.h"
@@ -60,10 +60,11 @@ typedef struct mad_controller_world {
     const mad_peers *peers;
 
     /** The settings that are remembered. */
-    const mad_memory *memory;
+    const mad_remembered_settings *remembered_settings;
 
-    /** What the memory needs to look them up. It also has the bridge's ID. */
-    mad_memory_world memory_world;
+    /** What the remembered settings need to look them up. It also has the
+     * bridge's ID. */
+    mad_remembered_settings_world remembered_settings_world;
 
     /** How the inputs are doing. */
     const mad_streams *streams;

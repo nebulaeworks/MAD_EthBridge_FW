@@ -15,8 +15,8 @@
 #include "base/types.h"
 #include "card/card.h"
 #include "contract/command.h"
-#include "memory/memory.h"
 #include "peers/peers.h"
+#include "remembered_settings/remembered_settings.h"
 #include "requests/requests.h"
 #include "state/state.h"
 #include "state/store.h"
@@ -214,11 +214,11 @@ typedef struct mad_coordinator_world {
     mad_requests *requests;
 
     /** What is remembered about cards. */
-    mad_memory *memory;
+    mad_remembered_settings *remembered_settings;
 
-    /** What the memory has to know about the bridge, which includes the
-     * bridge's own ID. */
-    mad_memory_world memory_world;
+    /** What the remembered settings have to know about the bridge, which
+     * includes the bridge's own ID. */
+    mad_remembered_settings_world remembered_settings_world;
 
     /** The bridge's own card, which is written to. */
     mad_card *card;

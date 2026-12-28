@@ -21,21 +21,21 @@ void mad_coordinator_forget_newcomers(mad_coordinator *coordinator,
 mad_setup_world
 mad_coordinator_setup_world(mad_coordinator *coordinator,
                             const mad_coordinator_world *world) {
-    return (mad_setup_world){.current = &world->store->current,
-                             .peers = world->peers,
-                             .notes = coordinator->notes,
-                             .requests = world->requests,
-                             .memory = world->memory,
-                             .memory_world = world->memory_world,
-                             .queue = &coordinator->queue,
-                             .card = world->card,
-                             .own = world->own,
-                             .follows = world->follows,
-                             .capacity =
-                                 mad_places_capacity(&coordinator->places),
-                             .link_up = world->link_up,
-                             .next_waiting = world->store->next_waiting,
-                             .now = world->now};
+    return (mad_setup_world){
+        .current = &world->store->current,
+        .peers = world->peers,
+        .notes = coordinator->notes,
+        .requests = world->requests,
+        .remembered_settings = world->remembered_settings,
+        .remembered_settings_world = world->remembered_settings_world,
+        .queue = &coordinator->queue,
+        .card = world->card,
+        .own = world->own,
+        .follows = world->follows,
+        .capacity = mad_places_capacity(&coordinator->places),
+        .link_up = world->link_up,
+        .next_waiting = world->store->next_waiting,
+        .now = world->now};
 }
 
 /**
@@ -43,16 +43,16 @@ mad_coordinator_setup_world(mad_coordinator *coordinator,
  */
 mad_rate_world mad_coordinator_rate_world(const mad_coordinator *coordinator,
                                           const mad_coordinator_world *world) {
-    return (mad_rate_world){.peers = world->peers,
-                            .notes = coordinator->notes,
-                            .memory = world->memory,
-                            .memory_world = world->memory_world,
-                            .queue = &coordinator->queue,
-                            .own = world->own,
-                            .own_is_newcomer =
-                                mad_setup_own_is_newcomer(&coordinator->setup),
-                            .now = world->now,
-                            .next_waiting = world->store->next_waiting};
+    return (mad_rate_world){
+        .peers = world->peers,
+        .notes = coordinator->notes,
+        .remembered_settings = world->remembered_settings,
+        .remembered_settings_world = world->remembered_settings_world,
+        .queue = &coordinator->queue,
+        .own = world->own,
+        .own_is_newcomer = mad_setup_own_is_newcomer(&coordinator->setup),
+        .now = world->now,
+        .next_waiting = world->store->next_waiting};
 }
 
 /**
@@ -78,7 +78,7 @@ void mad_coordinator_begin(mad_coordinator *coordinator,
                            mad_instant first) {
     mad_requests_cancel(world->requests, MAD_USER_SETUP);
     mad_store_drop_draft(world->store);
-    mad_memory_begin_to_follow(world->memory);
+    mad_remembered_settings_begin_to_follow(world->remembered_settings);
     memset(coordinator, 0, offsetof(mad_coordinator, notes));
     mad_coordinator_forget_newcomers(coordinator, world);
     coordinator->since = world->now;
@@ -130,7 +130,8 @@ static mad_coordinator_message describe(const mad_coordinator_world *world) {
     for (size_t i = 0; i < world->peers->count; ++i) {
         const mad_peer *peer = &world->peers->list[i];
         if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
-            mad_same_bridge(peer->message.follows, world->memory_world.own)) {
+            mad_same_bridge(peer->message.follows,
+                            world->remembered_settings_world.own)) {
             ++message.followers;
         }
     }
@@ -160,9 +161,9 @@ bool mad_coordinator_send(mad_coordinator *coordinator,
         mad_broadcast_announce(broadcast, world->now, &message, frame);
         return true;
     }
-    return mad_broadcast_send_state(broadcast, world->now,
-                                    mad_store_held(world->store),
-                                    world->memory_world.own, frame);
+    return mad_broadcast_send_state(
+        broadcast, world->now, mad_store_held(world->store),
+        world->remembered_settings_world.own, frame);
 }
 
 /**
@@ -202,8 +203,9 @@ mad_result mad_coordinator_write_card(mad_coordinator *coordinator,
     const mad_state *held = mad_store_held(world->store);
     const mad_card_change change = mad_changes_for_card(
         &coordinator->queue, held,
-        mad_memory_find(world->memory, &world->memory_world, entry->bridge,
-                        entry->card.id),
+        mad_remembered_settings_find(world->remembered_settings,
+                                     &world->remembered_settings_world,
+                                     entry->bridge, entry->card.id),
         entry, command);
     if (change.result != MAD_RESULT_SUCCESS) {
         return change.result;

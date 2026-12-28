@@ -169,8 +169,9 @@ static uint16_t common_rates(const mad_controller_world *world) {
     bool any = false;
     for (size_t i = 0; i < state->card_count; ++i) {
         const mad_state_card *card = &state->cards[i];
-        const mad_card_settings *settings = mad_memory_find(
-            world->memory, &world->memory_world, card->bridge, card->card.id);
+        const mad_card_settings *settings = mad_remembered_settings_find(
+            world->remembered_settings, &world->remembered_settings_world,
+            card->bridge, card->card.id);
         if (card->present && mad_card_is_compatible(card) &&
             (card->card.caps & MAD_CAPS_AUDIO) != 0 && settings != nullptr &&
             settings->enable != 0) {
@@ -321,7 +322,7 @@ uint16_t mad_host_read(const mad_controller_world *world,
     const mad_state *current = &world->store->current;
     const mad_state *held = mad_store_held(world->store);
     const mad_state_card *own =
-        mad_state_find_card(current, world->memory_world.own);
+        mad_state_find_card(current, world->remembered_settings_world.own);
     switch (address) {
     case MAD_HOST_REG_ID:
         return MAD_HOST_ID_VALUE;

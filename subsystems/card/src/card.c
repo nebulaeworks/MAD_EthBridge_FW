@@ -122,7 +122,7 @@ static void wait(mad_card *card, mad_instant now) {
  */
 static void notice_swap(mad_card *card) {
     if (card->own.known && card->own.card_id != card->identity.id) {
-        mad_settings_forget(&card->own);
+        mad_own_settings_forget(&card->own);
         card->is_new = true;
     }
 }
@@ -501,7 +501,7 @@ void mad_card_set_present(mad_card *card, mad_instant now, bool present) {
     card->is_new = false;
     if (!card->own.known) {
         // What was written was meant for this card, not for the next one.
-        mad_settings_forget(&card->own);
+        mad_own_settings_forget(&card->own);
     }
 }
 
@@ -512,7 +512,7 @@ void mad_card_start_again(mad_card *card, mad_instant now) {
     if (card->phase == MAD_CARD_ABSENT) {
         return;
     }
-    mad_settings_forget(&card->own);
+    mad_own_settings_forget(&card->own);
     card->is_new = true;
     if (card->phase >= MAD_CARD_POWERING) {
         card->stale = card->doing != MAD_WORK_NONE;
@@ -678,7 +678,7 @@ mad_transfer_stage mad_card_take_transfer(mad_card *card,
  */
 void mad_card_write(mad_card *card, uint8_t address, const uint16_t *values,
                     uint8_t count) {
-    mad_settings_write(&card->own, address, values, count);
+    mad_own_settings_write(&card->own, address, values, count);
     const bool has_control =
         address <= MAD_REG_CONTROL && address + 2 * count > MAD_REG_CONTROL;
     if (has_control && card->phase == MAD_CARD_RUNNING &&

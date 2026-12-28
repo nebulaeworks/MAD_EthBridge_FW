@@ -20,7 +20,7 @@
 namespace mad::bridge::test::unit {
 
 /**
- * @defgroup mad_bridge_test_unit_memory Memory
+ * @defgroup mad_bridge_test_unit_remembered_settings Remembered settings
  * @ingroup mad_bridge_test_unit
  * @{
  */
@@ -101,10 +101,11 @@ void send_reply(Bench &bench, const mad_state &state, std::uint16_t request_id,
  * @return The value to recognise them by, or 0 if it remembers none.
  */
 std::uint16_t remembered(const Bench &bench, mad_bridge_id id) {
-    const mad_memory &memory = bench.bridge->memory;
-    for (std::size_t i = 0; i < memory.count; ++i) {
-        if (mad_bridge_id_compare(memory.cards[i].bridge, id) == 0) {
-            return memory.cards[i].settings.gain_left;
+    const mad_remembered_settings &remembered =
+        bench.bridge->remembered_settings;
+    for (std::size_t i = 0; i < remembered.count; ++i) {
+        if (mad_bridge_id_compare(remembered.cards[i].bridge, id) == 0) {
+            return remembered.cards[i].settings.gain_left;
         }
     }
     return 0;
@@ -197,7 +198,8 @@ TEST_CASE("A bridge remembers the settings of other cards") {
             }
 
             THEN("it forgets one that is not listed first") {
-                REQUIRE(bench.bridge->memory.count == MAD_CARDS_MAX);
+                REQUIRE(bench.bridge->remembered_settings.count ==
+                        MAD_CARDS_MAX);
                 REQUIRE(remembered(bench, third_id) == 0x30);
             }
         }
@@ -463,7 +465,7 @@ constexpr mad_bridge_id other_id{{0x02, 0, 0, 0, 0, 3}};
  */
 struct Meeting {
     /** What it remembers. */
-    mad_memory memory{};
+    mad_remembered_settings remembered{};
 
     /** The peers. */
     mad_peers peers{};
@@ -500,15 +502,16 @@ struct Meeting {
     }
 
     /**
-     * Lets the memory hear what a peer says.
+     * Lets what is remembered hear what a peer says.
      *
      * @param index The peer's place in the list.
      */
     void hear(std::size_t index) {
         held->is_chosen = true;
-        const mad_memory_world world{own_id, &card, held.get(), MAD_KIND_CHOSEN,
-                                     true};
-        mad_memory_hear(&memory, &world, &peers, &peers.list[index], own_id);
+        const mad_remembered_settings_world world{own_id, &card, held.get(),
+                                                  MAD_KIND_CHOSEN, true};
+        mad_remembered_settings_hear(&remembered, &world, &peers,
+                                     &peers.list[index], own_id);
     }
 
     /**
@@ -518,7 +521,8 @@ struct Meeting {
      * @return Whether it is.
      */
     bool is_due(mad_bridge_id id) const {
-        return mad_memory_find_gift(&memory, id, card_id) != nullptr;
+        return mad_remembered_settings_find_gift(&remembered, id, card_id) !=
+               nullptr;
     }
 };
 
@@ -537,10 +541,10 @@ TEST_CASE("A coordinator compares a bridge again after it has been gone") {
         meeting.peers.count = 1;
         meeting.peers.list[0] = Meeting::make_peer(peer_id, {1 * second});
         meeting.hear(0);
-        mad_memory_begin_to_follow(&meeting.memory);
+        mad_remembered_settings_begin_to_follow(&meeting.remembered);
         meeting.hear(0);
         REQUIRE(meeting.is_due(peer_id));
-        mad_memory_given(&meeting.memory, peer_id);
+        mad_remembered_settings_given(&meeting.remembered, peer_id);
 
         WHEN("the same bridge says the same again") {
             meeting.hear(0);
@@ -577,7 +581,7 @@ TEST_CASE("A bridge does not inherit what was compared for another") {
         meeting.peers.list[1] = Meeting::make_peer(other_id, {1 * second});
         meeting.hear(0);
         meeting.hear(1);
-        mad_memory_begin_to_follow(&meeting.memory);
+        mad_remembered_settings_begin_to_follow(&meeting.remembered);
         meeting.hear(0);
         REQUIRE(meeting.is_due(peer_id));
 

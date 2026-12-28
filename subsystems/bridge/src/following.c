@@ -24,7 +24,7 @@ static mad_election_view make_view(const mad_bridge *bridge) {
 static void began_following(mad_bridge *bridge) {
     const mad_sync_context sync = mad_bridge_sync_context(bridge);
     mad_sync_begin_following(&sync);
-    mad_memory_begin_to_follow(&bridge->memory);
+    mad_remembered_settings_begin_to_follow(&bridge->remembered_settings);
 }
 
 /**

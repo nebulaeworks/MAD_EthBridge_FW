@@ -13,9 +13,9 @@
 #include "notes.h"
 
 #include "base/types.h"
-#include "memory/memory.h"
 #include "peers/peers.h"
 #include "queue.h"
+#include "remembered_settings/remembered_settings.h"
 #include "state/state.h"
 #include "wire/wire.h"
 
@@ -35,10 +35,10 @@ typedef struct mad_rate_world {
     const mad_note *notes;
 
     /** What is remembered about cards. */
-    const mad_memory *memory;
+    const mad_remembered_settings *remembered_settings;
 
-    /** What the memory has to know about the bridge. */
-    mad_memory_world memory_world;
+    /** What the remembered settings have to know about the bridge. */
+    mad_remembered_settings_world remembered_settings_world;
 
     /** The commands that wait to be written to cards. */
     const mad_command_queue *queue;

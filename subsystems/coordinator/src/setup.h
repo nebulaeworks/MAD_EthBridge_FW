@@ -14,9 +14,9 @@
 
 #include "base/types.h"
 #include "card/card.h"
-#include "memory/memory.h"
 #include "peers/peers.h"
 #include "queue.h"
+#include "remembered_settings/remembered_settings.h"
 #include "requests/requests.h"
 #include "state/state.h"
 #include "wire/wire.h"
@@ -44,10 +44,10 @@ typedef struct mad_setup_world {
     mad_requests *requests;
 
     /** What is remembered about cards. */
-    mad_memory *memory;
+    mad_remembered_settings *remembered_settings;
 
-    /** What the memory has to know about the bridge. */
-    mad_memory_world memory_world;
+    /** What the remembered settings have to know about the bridge. */
+    mad_remembered_settings_world remembered_settings_world;
 
     /** The commands from controllers that wait to be written to cards. */
     mad_command_queue *queue;

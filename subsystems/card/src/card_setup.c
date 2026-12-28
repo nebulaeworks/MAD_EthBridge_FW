@@ -271,8 +271,8 @@ static void write_levels(mad_card *card, mad_instant now,
 static void adopt_values(mad_card *card) {
     if (card->is_new && card->registers.complete) {
         card->is_new = false;
-        mad_settings_fill_in(&card->own, card->identity.id,
-                             &card->registers.settings, true);
+        mad_own_settings_fill_in(&card->own, card->identity.id,
+                                 &card->registers.settings, true);
     }
 }
 
@@ -326,7 +326,8 @@ bool mad_card_needs_settings(const mad_card *card) {
  */
 void mad_card_restore(mad_card *card, const mad_card_settings *settings) {
     if (settings != nullptr) {
-        mad_settings_fill_in(&card->own, card->identity.id, settings, false);
+        mad_own_settings_fill_in(&card->own, card->identity.id, settings,
+                                 false);
         return;
     }
     card->is_new = true;
@@ -362,8 +363,8 @@ void mad_card_expect_write(mad_card *card, const mad_transfer *transfer) {
     if (!is_mixer(card)) {
         return;
     }
-    mad_settings_write(&card->own, transfer->address, transfer->values,
-                       transfer->count);
+    mad_own_settings_write(&card->own, transfer->address, transfer->values,
+                           transfer->count);
     for (uint8_t i = 0; i < transfer->count; ++i) {
         const uint8_t address = (uint8_t)(transfer->address + 2 * i);
         uint16_t *held = mad_setting_at(&card->registers.settings, address);

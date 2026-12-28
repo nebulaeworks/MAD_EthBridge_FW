@@ -12,8 +12,8 @@
 #include "base/random.h"
 #include "base/types.h"
 #include "card/card.h"
-#include "memory/memory.h"
 #include "peers/peers.h"
+#include "remembered_settings/remembered_settings.h"
 #include "requests/requests.h"
 #include "state/state.h"
 #include "state/store.h"
@@ -138,7 +138,7 @@ typedef struct mad_sync_context {
     const mad_peers *peers;
 
     /** What is remembered about cards. */
-    mad_memory *memory;
+    mad_remembered_settings *remembered_settings;
 
     /** Its commands, which hand out request IDs. */
     mad_requests *requests;

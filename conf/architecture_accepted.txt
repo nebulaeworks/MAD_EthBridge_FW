@@ -19,7 +19,13 @@ new-dependency | audio | contract | The sample rates that audio works with are t
 new-dependency | card | contract | A card is set up and watched through the registers that the card contract defines.
 new-dependency | rules | contract | The default setup writes registers and chooses rates as the card contract defines them.
 new-dependency | peers | contract | What a bridge says about its card is made of the identity registers and the settings that the card contract defines.
-new-dependency | memory | contract | What is remembered about a card is the value of the registers that the card contract defines.
+new-dependency | remembered_settings | contract | What is remembered about a card is the value of the registers that the card contract defines.
+new-subsystem | remembered_settings |  | What a bridge remembers of the settings of other bridges' cards, so that it can give them back, is needed by the exchange of state, the coordinator, the streams, the controller and the bridge alike, so it has to sit below all of them.
+new-dependency | streams | remembered_settings | The reports of a card's inputs are checked against the settings that the card is known to have, and only this subsystem knows them.
+new-dependency | sync | remembered_settings | The settings of the cards in a reply are taken into what is remembered, and the remembered ones are listed for the state that is sent.
+new-dependency | coordinator | remembered_settings | The coordinator gives a card back the settings that were remembered about it, and notes when it has.
+new-dependency | controller | remembered_settings | A controller reads the settings of any card in the system, which the bridge knows only from what it remembers.
+new-dependency | bridge | remembered_settings | The bridge keeps what is remembered in its own struct, and tells it what it hears and when to forget.
 new-dependency | coordinator | contract | The coordinator decides which values are written to which registers of a card, and so has to know what the card contract says about them.
 new-dependency | bridge | contract | The bridge reads and writes the registers of a card and of the Host for controllers, as the card contract defines them.
 new-subsystem | streams |  | What the audio has to send and receive, and how each input of each card is doing, is one concept of its own: the plan follows the routes, and the reports say whether those streams arrive.

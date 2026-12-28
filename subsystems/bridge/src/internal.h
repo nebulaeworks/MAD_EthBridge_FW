@@ -181,13 +181,13 @@ void mad_card_jobs_begin(mad_bridge *bridge, mad_instant now);
 [[nodiscard]] bool mad_bridge_introduces_itself(const mad_bridge *bridge);
 
 /**
- * Puts together what the memory has to know about a bridge.
+ * Puts together what the remembered settings have to know about a bridge.
  *
  * @param bridge The bridge.
  * @return What it needs.
  */
-[[nodiscard]] mad_memory_world
-mad_bridge_memory_world(const mad_bridge *bridge);
+[[nodiscard]] mad_remembered_settings_world
+mad_bridge_remembered_settings_world(const mad_bridge *bridge);
 
 /**
  * Puts together what the streams have to know about a bridge.

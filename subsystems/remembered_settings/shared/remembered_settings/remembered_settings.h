@@ -1,5 +1,5 @@
 /**
- * @file memory.h
+ * @file remembered_settings.h
  * @brief The settings of cards that a bridge remembers, so that they can be
  * given back after a restart.
  */
@@ -66,7 +66,7 @@ typedef struct mad_compared {
 /**
  * Everything that a bridge remembers, in order of bridge ID.
  */
-typedef struct mad_memory {
+typedef struct mad_remembered_settings {
     /** How many entries are in use. */
     uint16_t count;
 
@@ -75,13 +75,13 @@ typedef struct mad_memory {
 
     /** What is remembered about each entry of the list of peers. */
     mad_compared compared[MAD_PEERS_MAX];
-} mad_memory;
+} mad_remembered_settings;
 
 /**
- * What the memory has to know about the bridge that it belongs to. The bridge
- * puts this together when it asks.
+ * What the remembered settings have to know about the bridge that they belong
+ * to. The bridge puts this together when it asks.
  */
-typedef struct mad_memory_world {
+typedef struct mad_remembered_settings_world {
     /** The bridge's own ID. */
     mad_bridge_id own;
 
@@ -96,21 +96,22 @@ typedef struct mad_memory_world {
 
     /** Whether it acts as coordinator. */
     bool is_coordinator;
-} mad_memory_world;
+} mad_remembered_settings_world;
 
 /**
  * Looks up a card's settings: those in use if it is the bridge's own card, or
  * else the last ones that are remembered.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param world The bridge that remembers.
  * @param id The card's bridge.
  * @param card_id Its card ID. Settings of a different card do not count.
  * @return The settings, or nullptr if they are not known.
  */
 [[nodiscard]] const mad_card_settings *
-mad_memory_find(const mad_memory *memory, const mad_memory_world *world,
-                mad_bridge_id id, uint16_t card_id);
+mad_remembered_settings_find(const mad_remembered_settings *remembered,
+                             const mad_remembered_settings_world *world,
+                             mad_bridge_id id, uint16_t card_id);
 
 /**
  * Finds the bridge's own card in a state, as it is now.
@@ -121,37 +122,40 @@ mad_memory_find(const mad_memory *memory, const mad_memory_world *world,
  * card in its place.
  */
 [[nodiscard]] const mad_state_card *
-mad_memory_own_entry(const mad_memory_world *world, const mad_state *state);
+mad_remembered_settings_own_entry(const mad_remembered_settings_world *world,
+                                  const mad_state *state);
 
 /**
  * Looks up settings that the coordinator still has to give back to a card.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param id The card's bridge, which may be the coordinator itself.
  * @param card_id Its card ID.
  * @return What is remembered about the card, or nullptr if there is nothing to
  * give back.
  */
 [[nodiscard]] const mad_remembered *
-mad_memory_find_gift(const mad_memory *memory, mad_bridge_id id,
-                     uint16_t card_id);
+mad_remembered_settings_find_gift(const mad_remembered_settings *remembered,
+                                  mad_bridge_id id, uint16_t card_id);
 
 /**
  * Notes that a card has all the settings that it was to be given back.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param id The card's bridge, which may be the coordinator itself.
  */
-void mad_memory_given(mad_memory *memory, mad_bridge_id id);
+void mad_remembered_settings_given(mad_remembered_settings *remembered,
+                                   mad_bridge_id id);
 
 /**
  * Notes that the bridge has begun to follow a coordinator, so that what
  * GET_STATE replies say counts until each card's own bridge is heard.
  *
- * @param memory What is remembered, including which peers have been
+ * @param remembered What is remembered, including which peers have been
  * compared, which are to be compared again.
  */
-void mad_memory_begin_to_follow(mad_memory *memory);
+void mad_remembered_settings_begin_to_follow(
+    mad_remembered_settings *remembered);
 
 /**
  * Remembers the settings in a peer's last BRIDGE message, if it follows the
@@ -159,22 +163,23 @@ void mad_memory_begin_to_follow(mad_memory *memory);
  * of a lesser kind, it is to be given back the settings that are remembered
  * instead.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param world The bridge that remembers.
  * @param peers The peers.
  * @param peer The peer, which is one of them.
  * @param follows The coordinator that the bridge follows.
  */
-void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
-                     const mad_peers *peers, const mad_peer *peer,
-                     mad_bridge_id follows);
+void mad_remembered_settings_hear(mad_remembered_settings *remembered,
+                                  const mad_remembered_settings_world *world,
+                                  const mad_peers *peers, const mad_peer *peer,
+                                  mad_bridge_id follows);
 
 /**
  * Remembers the settings in the GET_STATE reply that has just arrived, except
  * for cards whose own bridges have been heard. If a coordinator has taken over
  * a state of a better kind, those cards are to be given back their settings.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param world The bridge that remembers, which already holds the state in
  * the reply.
  * @param peers The peers.
@@ -182,35 +187,38 @@ void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
  * @param is_better Whether the state is of a better kind than the one it
  * replaced.
  */
-void mad_memory_take_reply(mad_memory *memory, const mad_memory_world *world,
-                           const mad_peers *peers, const mad_assembly *reply,
-                           bool is_better);
+void mad_remembered_settings_take_reply(
+    mad_remembered_settings *remembered,
+    const mad_remembered_settings_world *world, const mad_peers *peers,
+    const mad_assembly *reply, bool is_better);
 
 /**
  * Lists the settings of every card in the state that the bridge holds.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param world The bridge that remembers.
  * @param list Where to put them.
  */
-void mad_memory_list(const mad_memory *memory, const mad_memory_world *world,
-                     mad_settings_list *list);
+void mad_remembered_settings_collect(const mad_remembered_settings *remembered,
+                                     const mad_remembered_settings_world *world,
+                                     mad_settings_list *list);
 
 /**
  * Forgets everything, as when the system turns on.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  */
-void mad_memory_forget(mad_memory *memory);
+void mad_remembered_settings_forget(mad_remembered_settings *remembered);
 
 /**
  * Makes what is remembered about each card follow the defaults of the state,
  * if that uses them.
  *
- * @param memory What is remembered.
+ * @param remembered What is remembered.
  * @param held The state that the bridge holds.
  */
-void mad_memory_match_defaults(mad_memory *memory, const mad_state *held);
+void mad_remembered_settings_match_defaults(mad_remembered_settings *remembered,
+                                            const mad_state *held);
 
 #ifdef __cplusplus
 }

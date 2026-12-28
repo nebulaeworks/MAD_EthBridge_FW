@@ -109,8 +109,9 @@ const mad_bridge_message *mad_bridge_heard_from(const mad_bridge *bridge,
 /**
  *
  */
-mad_memory_world mad_bridge_memory_world(const mad_bridge *bridge) {
-    return (mad_memory_world){
+mad_remembered_settings_world
+mad_bridge_remembered_settings_world(const mad_bridge *bridge) {
+    return (mad_remembered_settings_world){
         .own = bridge->config.id,
         .card = &bridge->card,
         .held = mad_store_held(&bridge->store),
@@ -124,8 +125,10 @@ mad_memory_world mad_bridge_memory_world(const mad_bridge *bridge) {
 mad_streams_world mad_bridge_streams_world(const mad_bridge *bridge,
                                            mad_instant now) {
     return (mad_streams_world){.store = &bridge->store,
-                               .memory = &bridge->memory,
-                               .memory_world = mad_bridge_memory_world(bridge),
+                               .remembered_settings =
+                                   &bridge->remembered_settings,
+                               .remembered_settings_world =
+                                   mad_bridge_remembered_settings_world(bridge),
                                .now = now};
 }
 
@@ -137,8 +140,9 @@ mad_controller_world mad_bridge_controller_world(mad_bridge *bridge,
     return (mad_controller_world){
         .store = &bridge->store,
         .peers = &bridge->peers,
-        .memory = &bridge->memory,
-        .memory_world = mad_bridge_memory_world(bridge),
+        .remembered_settings = &bridge->remembered_settings,
+        .remembered_settings_world =
+            mad_bridge_remembered_settings_world(bridge),
         .streams = &bridge->streams,
         .card = &bridge->card,
         .requests = &bridge->requests,
@@ -155,8 +159,10 @@ mad_controller_world mad_bridge_controller_world(mad_bridge *bridge,
 const mad_card_settings *mad_bridge_find_settings(const mad_bridge *bridge,
                                                   mad_bridge_id id,
                                                   uint16_t card_id) {
-    const mad_memory_world world = mad_bridge_memory_world(bridge);
-    return mad_memory_find(&bridge->memory, &world, id, card_id);
+    const mad_remembered_settings_world world =
+        mad_bridge_remembered_settings_world(bridge);
+    return mad_remembered_settings_find(&bridge->remembered_settings, &world,
+                                        id, card_id);
 }
 
 /**
@@ -176,7 +182,7 @@ mad_sync_context mad_bridge_sync_context(mad_bridge *bridge) {
         .sync = &bridge->sync,
         .store = &bridge->store,
         .peers = &bridge->peers,
-        .memory = &bridge->memory,
+        .remembered_settings = &bridge->remembered_settings,
         .requests = &bridge->requests,
         .random = &bridge->random,
         .card = &bridge->card,

@@ -76,8 +76,8 @@ static mad_card_settings settle(const mad_setup_world *world,
                                 const mad_card_settings *settings,
                                 bool is_newcomer) {
     const mad_state *state = world->current;
-    const mad_remembered *gift =
-        mad_memory_find_gift(world->memory, entry->bridge, entry->card.id);
+    const mad_remembered *gift = mad_remembered_settings_find_gift(
+        world->remembered_settings, entry->bridge, entry->card.id);
     mad_card_settings wanted = *settings;
     if (gift != nullptr) {
         wanted = gift->give_all ? gift->settings : *settings;
@@ -184,7 +184,7 @@ static bool is_reachable(const mad_setup_world *world, const mad_peer *peer,
  * own card.
  */
 static void set_own_card(mad_setup *setup, const mad_setup_world *world) {
-    const mad_bridge_id id = world->memory_world.own;
+    const mad_bridge_id id = world->remembered_settings_world.own;
     const mad_state_card *entry = mad_state_find_card(world->current, id);
     mad_bridge_message own = *world->own;
     if (!can_compare(&own, entry)) {
@@ -198,7 +198,7 @@ static void set_own_card(mad_setup *setup, const mad_setup_world *world) {
                        command.count);
         apply(&own.settings, &command);
     }
-    mad_memory_given(world->memory, id);
+    mad_remembered_settings_given(world->remembered_settings, id);
     // The default setup still has to look at a new mixer that is not READY.
     setup->own_is_newcomer =
         setup->own_is_newcomer && world->current->defaults_apply;
@@ -226,7 +226,7 @@ static bool set_card(const mad_setup_world *world, const mad_peer *peer) {
                          &command);
         return true;
     }
-    mad_memory_given(world->memory, peer->id);
+    mad_remembered_settings_given(world->remembered_settings, peer->id);
     note->is_newcomer = note->is_newcomer && world->current->defaults_apply;
     return false;
 }
@@ -240,8 +240,9 @@ void mad_setup_add_routes(mad_setup *setup, const mad_setup_world *world,
         return;
     }
     mad_handle new_mixer = {};
-    look_at_newcomer(mad_state_find_card(state, world->memory_world.own),
-                     &setup->own_is_newcomer, &new_mixer);
+    look_at_newcomer(
+        mad_state_find_card(state, world->remembered_settings_world.own),
+        &setup->own_is_newcomer, &new_mixer);
     for (size_t i = 0; i < world->peers->count; ++i) {
         const mad_peer *peer = &world->peers->list[i];
         look_at_newcomer(
@@ -271,7 +272,8 @@ static void send_queued(mad_setup *setup, const mad_setup_world *world) {
             mad_state_find_handle(world->current, command->target);
         const bool is_there = entry != nullptr && entry->present;
         if (is_there &&
-            !mad_same_bridge(entry->bridge, world->memory_world.own)) {
+            !mad_same_bridge(entry->bridge,
+                             world->remembered_settings_world.own)) {
             const mad_peer *peer = mad_peers_get(world->peers, entry->bridge);
             if (is_reachable(world, peer, entry)) {
                 setup->sends_queued = true;
@@ -337,8 +339,9 @@ bool mad_setup_poll(mad_setup *setup, const mad_setup_world *world) {
     mad_card_settings settings = peer->message.settings;
     apply(&settings, &request->command);
     mad_peers_take_settings(world->peers, peer->id, &settings);
-    mad_memory_hear(world->memory, &world->memory_world, world->peers, peer,
-                    world->follows);
+    mad_remembered_settings_hear(world->remembered_settings,
+                                 &world->remembered_settings_world,
+                                 world->peers, peer, world->follows);
     return true;
 }
 
