@@ -10,7 +10,8 @@ void mad_coordinator_forget_newcomers(mad_coordinator *coordinator,
                                       const mad_coordinator_world *world) {
     mad_setup_forget_newcomer(&coordinator->setup);
     for (size_t i = 0; i < world->peers->count; ++i) {
-        world->peers->list[i].is_newcomer = false;
+        mad_notes_of(coordinator->notes, world->peers, &world->peers->list[i])
+            ->is_newcomer = false;
     }
 }
 
@@ -22,6 +23,7 @@ mad_coordinator_setup_world(mad_coordinator *coordinator,
                             const mad_coordinator_world *world) {
     return (mad_setup_world){.current = &world->store->current,
                              .peers = world->peers,
+                             .notes = coordinator->notes,
                              .requests = world->requests,
                              .memory = world->memory,
                              .memory_world = world->memory_world,
@@ -42,6 +44,7 @@ mad_coordinator_setup_world(mad_coordinator *coordinator,
 mad_rate_world mad_coordinator_rate_world(const mad_coordinator *coordinator,
                                           const mad_coordinator_world *world) {
     return (mad_rate_world){.peers = world->peers,
+                            .notes = coordinator->notes,
                             .memory = world->memory,
                             .memory_world = world->memory_world,
                             .queue = &coordinator->queue,
@@ -63,13 +66,20 @@ void mad_coordinator_change_link(mad_coordinator *coordinator, bool link_up,
 /**
  *
  */
+void mad_coordinator_start(mad_coordinator *coordinator, uint16_t session) {
+    coordinator->session = session;
+}
+
+/**
+ *
+ */
 void mad_coordinator_begin(mad_coordinator *coordinator,
                            const mad_coordinator_world *world,
                            mad_instant first) {
     mad_requests_cancel(world->requests, MAD_USER_SETUP);
     mad_store_drop_draft(world->store);
-    mad_memory_begin_to_follow(world->memory, world->peers);
-    memset(coordinator, 0, sizeof *coordinator);
+    mad_memory_begin_to_follow(world->memory);
+    memset(coordinator, 0, offsetof(mad_coordinator, notes));
     mad_coordinator_forget_newcomers(coordinator, world);
     coordinator->since = world->now;
     coordinator->new_generation = true;
@@ -92,21 +102,17 @@ void mad_coordinator_stop(mad_coordinator *coordinator,
 /**
  *
  */
-void mad_coordinator_adopted(mad_coordinator *coordinator,
+bool mad_coordinator_adopted(mad_coordinator *coordinator,
                              const mad_coordinator_world *world,
-                             mad_bridge_id target, bool received) {
+                             bool received) {
     coordinator->review_due = world->now;
     if (received) {
         // Bridges that only this state lists may not have been heard yet.
         coordinator->since = world->now;
         coordinator->new_generation = true;
         mad_coordinator_forget_newcomers(coordinator, world);
-        return;
     }
-    mad_peer *peer = mad_peers_find(world->peers, target);
-    if (peer != nullptr) {
-        memset(&peer->message.held, 0, sizeof peer->message.held);
-    }
+    return !received;
 }
 
 /**
@@ -123,7 +129,7 @@ static mad_coordinator_message describe(const mad_coordinator_world *world) {
     message.followers = 1;
     for (size_t i = 0; i < world->peers->count; ++i) {
         const mad_peer *peer = &world->peers->list[i];
-        if (mad_peer_counts(peer) &&
+        if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
             mad_same_bridge(peer->message.follows, world->memory_world.own)) {
             ++message.followers;
         }

@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -445,6 +446,147 @@ TEST_CASE("A coordinator gives back the settings of a chosen state") {
                 REQUIRE(commands[0].count == 1);
                 REQUIRE(commands[0].values[0] == 0);
                 REQUIRE(remembered(bench, peer_id) == 0x7F);
+            }
+        }
+    }
+}
+
+namespace {
+
+/** A bridge whose card is remembered, besides the one of peer_id. */
+constexpr mad_bridge_id other_id{{0x02, 0, 0, 0, 0, 3}};
+
+/**
+ * A coordinator that holds a chosen state, with a list of peers that it has
+ * heard. It is put together by hand, so that an entry of the list can be
+ * given to another bridge.
+ */
+struct Meeting {
+    /** What it remembers. */
+    mad_memory memory{};
+
+    /** The peers. */
+    mad_peers peers{};
+
+    /** The state that it holds. */
+    std::unique_ptr<mad_state> held = make_state({5, 1, old_id}, 111);
+
+    /** Its own card. */
+    mad_card card{};
+
+    /**
+     * Makes a peer that comes from a lesser state and follows the
+     * coordinator.
+     *
+     * @param id The peer's bridge.
+     * @param since When it was last heard after it had been gone.
+     * @return The peer.
+     */
+    static mad_peer make_peer(mad_bridge_id id, mad_instant since) {
+        mad_peer peer{};
+        peer.id = id;
+        peer.present = true;
+        peer.version = MAD_PROTOCOL_VERSION;
+        peer.described = true;
+        peer.present_since = since;
+        peer.message.sender = {id, true, true, false, false};
+        peer.message.follows = own_id;
+        peer.message.held = {1, 1, id};
+        peer.message.settings_untouched = true;
+        peer.message.card.id = card_id;
+        peer.message.card.contract = MAD_VERSION_CODE(2, 0, 0);
+        peer.message.settings = make_settings(0x7F);
+        return peer;
+    }
+
+    /**
+     * Lets the memory hear what a peer says.
+     *
+     * @param index The peer's place in the list.
+     */
+    void hear(std::size_t index) {
+        held->is_chosen = true;
+        const mad_memory_world world{own_id, &card, held.get(), MAD_KIND_CHOSEN,
+                                     true};
+        mad_memory_hear(&memory, &world, &peers, &peers.list[index], own_id);
+    }
+
+    /**
+     * Whether the card of a bridge is to be given back what is remembered.
+     *
+     * @param id The bridge.
+     * @return Whether it is.
+     */
+    bool is_due(mad_bridge_id id) const {
+        return mad_memory_find_gift(&memory, id, card_id) != nullptr;
+    }
+};
+
+} // namespace
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator that remembers a card and has compared its bridge}
+ * @WHEN{The bridge has gone and returns from a lesser state}
+ * @THEN{It is compared again, and the card is given back its settings}
+ * @END_SCENARIO
+ */
+TEST_CASE("A coordinator compares a bridge again after it has been gone") {
+    GIVEN("a coordinator that has given a card back its settings") {
+        Meeting meeting;
+        meeting.peers.count = 1;
+        meeting.peers.list[0] = Meeting::make_peer(peer_id, {1 * second});
+        meeting.hear(0);
+        mad_memory_begin_to_follow(&meeting.memory);
+        meeting.hear(0);
+        REQUIRE(meeting.is_due(peer_id));
+        mad_memory_given(&meeting.memory, peer_id);
+
+        WHEN("the same bridge says the same again") {
+            meeting.hear(0);
+
+            THEN("it is not compared again") {
+                REQUIRE_FALSE(meeting.is_due(peer_id));
+            }
+        }
+
+        WHEN("it has been gone, and is heard again") {
+            meeting.peers.list[0].present_since = {6 * second};
+            meeting.hear(0);
+
+            THEN("its card is given back its settings once more") {
+                REQUIRE(meeting.is_due(peer_id));
+            }
+        }
+    }
+}
+
+/**
+ * @START_SCENARIO
+ * @GIVEN{A coordinator that has compared one bridge, and remembers the card of
+ * another}
+ * @WHEN{The other bridge takes the place of the first in the list of peers}
+ * @THEN{It is compared as if it were new, and does not inherit the result}
+ * @END_SCENARIO
+ */
+TEST_CASE("A bridge does not inherit what was compared for another") {
+    GIVEN("a coordinator that has compared the bridge in the first place") {
+        Meeting meeting;
+        meeting.peers.count = 2;
+        meeting.peers.list[0] = Meeting::make_peer(peer_id, {1 * second});
+        meeting.peers.list[1] = Meeting::make_peer(other_id, {1 * second});
+        meeting.hear(0);
+        meeting.hear(1);
+        mad_memory_begin_to_follow(&meeting.memory);
+        meeting.hear(0);
+        REQUIRE(meeting.is_due(peer_id));
+
+        WHEN("another bridge takes its place") {
+            meeting.peers.list[0] = Meeting::make_peer(other_id, {1 * second});
+            meeting.hear(0);
+
+            THEN("its card is given back its settings") {
+                REQUIRE(meeting.is_due(other_id));
             }
         }
     }

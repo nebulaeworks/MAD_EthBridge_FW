@@ -159,16 +159,21 @@ static bool can_compare(const mad_bridge_message *message,
 /**
  * Whether a peer's card can be written to now.
  *
+ * @param world What the setup depends on.
  * @param peer The peer, or nullptr.
  * @param entry Its card's entry, or nullptr.
- * @param now The current time.
  * @return Whether it can.
  */
-static bool is_reachable(const mad_peer *peer, const mad_state_card *entry,
-                         mad_instant now) {
-    return peer != nullptr && mad_peer_counts(peer) && peer->described &&
-           peer->place == MAD_PLACE_IN && can_compare(&peer->message, entry) &&
-           mad_instant_reached(peer->write_from, now);
+static bool is_reachable(const mad_setup_world *world, const mad_peer *peer,
+                         const mad_state_card *entry) {
+    if (peer == nullptr ||
+        !mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) ||
+        !peer->described) {
+        return false;
+    }
+    const mad_note note = mad_notes_get(world->notes, world->peers, peer);
+    return note.place == MAD_PLACE_IN && can_compare(&peer->message, entry) &&
+           mad_instant_reached(note.write_from, world->now);
 }
 
 /**
@@ -206,22 +211,23 @@ static void set_own_card(mad_setup *setup, const mad_setup_world *world) {
  * @param peer The peer.
  * @return Whether there was one.
  */
-static bool set_card(const mad_setup_world *world, mad_peer *peer) {
+static bool set_card(const mad_setup_world *world, const mad_peer *peer) {
     const mad_state_card *entry = mad_state_find_card(world->current, peer->id);
-    mad_bridge_message *message = &peer->message;
-    if (!is_reachable(peer, entry, world->now)) {
+    if (!is_reachable(world, peer, entry)) {
         return false;
     }
+    mad_note *note = mad_notes_of(world->notes, world->peers, peer);
+    mad_card_settings settings = peer->message.settings;
     mad_card_settings wanted =
-        settle(world, entry, &message->settings, peer->is_newcomer);
+        settle(world, entry, &settings, note->is_newcomer);
     mad_command command = {.target = entry->handle};
-    if (find_difference(&message->settings, &wanted, &command)) {
+    if (find_difference(&settings, &wanted, &command)) {
         mad_requests_ask(world->requests, world->now, MAD_USER_SETUP, peer->id,
                          &command);
         return true;
     }
     mad_memory_given(world->memory, peer->id);
-    peer->is_newcomer = peer->is_newcomer && world->current->defaults_apply;
+    note->is_newcomer = note->is_newcomer && world->current->defaults_apply;
     return false;
 }
 
@@ -237,9 +243,11 @@ void mad_setup_add_routes(mad_setup *setup, const mad_setup_world *world,
     look_at_newcomer(mad_state_find_card(state, world->memory_world.own),
                      &setup->own_is_newcomer, &new_mixer);
     for (size_t i = 0; i < world->peers->count; ++i) {
-        mad_peer *peer = &world->peers->list[i];
-        look_at_newcomer(mad_state_find_card(state, peer->id),
-                         &peer->is_newcomer, &new_mixer);
+        const mad_peer *peer = &world->peers->list[i];
+        look_at_newcomer(
+            mad_state_find_card(state, peer->id),
+            &mad_notes_of(world->notes, world->peers, peer)->is_newcomer,
+            &new_mixer);
     }
     mad_defaults_add_routes(state, world->capacity, new_mixer);
 }
@@ -265,7 +273,7 @@ static void send_queued(mad_setup *setup, const mad_setup_world *world) {
         if (is_there &&
             !mad_same_bridge(entry->bridge, world->memory_world.own)) {
             const mad_peer *peer = mad_peers_get(world->peers, entry->bridge);
-            if (is_reachable(peer, entry, world->now)) {
+            if (is_reachable(world, peer, entry)) {
                 setup->sends_queued = true;
                 setup->sent_at = at;
                 mad_requests_ask(world->requests, world->now, MAD_USER_SETUP,
@@ -316,17 +324,21 @@ bool mad_setup_poll(mad_setup *setup, const mad_setup_world *world) {
             mad_queue_remove(world->queue, setup->sent_at);
         }
     }
-    mad_peer *peer = mad_peers_find(world->peers, request->target);
+    const mad_peer *peer = mad_peers_get(world->peers, request->target);
     if (peer == nullptr) {
         return false;
     }
     if (request->reply.result != MAD_RESULT_SUCCESS) {
-        peer->write_from = mad_instant_after(world->now, RETRY_DELAY);
+        mad_notes_of(world->notes, world->peers, peer)->write_from =
+            mad_instant_after(world->now, RETRY_DELAY);
         return false;
     }
     // The peer says so itself a little later. Until then, this is known.
-    apply(&peer->message.settings, &request->command);
-    mad_memory_hear(world->memory, &world->memory_world, peer, world->follows);
+    mad_card_settings settings = peer->message.settings;
+    apply(&settings, &request->command);
+    mad_peers_take_settings(world->peers, peer->id, &settings);
+    mad_memory_hear(world->memory, &world->memory_world, world->peers, peer,
+                    world->follows);
     return true;
 }
 

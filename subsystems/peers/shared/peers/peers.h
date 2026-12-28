@@ -22,24 +22,6 @@ extern "C" {
 constexpr size_t MAD_PEERS_MAX = MAD_BRIDGES_PER_STEP * MAD_CAPACITY;
 
 /**
- * What the coordinator has decided about a bridge and its card.
- */
-typedef enum mad_place : uint8_t {
-    /** Nothing yet, because too little is known about it. */
-    MAD_PLACE_UNDECIDED,
-
-    /** It is part of the system. */
-    MAD_PLACE_IN,
-
-    /** The system is too large for it, or it speaks another version. Its card
-     * is listed with a fault. */
-    MAD_PLACE_TOO_SMALL,
-
-    /** There is no room for it. Its card is not listed. */
-    MAD_PLACE_LEFT_OUT
-} mad_place;
-
-/**
  * What a bridge knows about another one.
  */
 typedef struct mad_peer {
@@ -68,21 +50,32 @@ typedef struct mad_peer {
     /** Its last announcement as coordinator. */
     mad_coordinator_message announcement;
 
-    /** What this bridge has decided about it, if it is the coordinator. */
-    mad_place place;
-
-    /** Whether this bridge, as coordinator, has added its card to the state
-     * and has not looked at it since. */
-    bool is_newcomer;
-
-    /** Whether this bridge, as coordinator, has worked out which settings to
-     * give back to its card, since it came from a state of a lesser kind. What
-     * it says after that is not from before. */
-    bool is_compared;
-
-    /** When this bridge, as coordinator, may next write to its card. */
-    mad_instant write_from;
+    /** When it was last heard after it had been gone, or for the first time.
+     * What others keep about it from before is not about this stay. */
+    mad_instant present_since;
 } mad_peer;
+
+/**
+ * What a bridge needs to know to take a message of a peer.
+ */
+typedef struct mad_peers_world {
+    /** The state that the bridge holds, in which cards are listed. */
+    const mad_state *held;
+
+    /** The current time. */
+    mad_instant now;
+} mad_peers_world;
+
+/**
+ * Which version of the protocol a peer is asked to speak.
+ */
+typedef enum mad_peer_version : uint8_t {
+    /** The version of this library. */
+    MAD_PEER_SAME_VERSION,
+
+    /** Any other version. */
+    MAD_PEER_OTHER_VERSION
+} mad_peer_version;
 
 /**
  * The other bridges that a bridge has heard.
@@ -90,6 +83,13 @@ typedef struct mad_peer {
 typedef struct mad_peers {
     /** How many entries of the list are in use. */
     size_t count;
+
+    /** The highest generation number that a peer has said it holds, or 0 if
+     * none has. */
+    uint32_t highest_generation;
+
+    /** When a peer last appeared that was not there before. */
+    mad_instant last_arrival;
 
     /** The peers, in the order that they were first heard. */
     mad_peer list[MAD_PEERS_MAX];
@@ -127,41 +127,58 @@ static inline bool mad_same_bridge(mad_bridge_id a, mad_bridge_id b) {
  * @param id The peer's bridge ID.
  * @return The peer, or nullptr.
  */
-[[nodiscard]] mad_peer *mad_peers_find(mad_peers *peers, mad_bridge_id id);
-
-/**
- * Finds a peer that has been heard before, without the right to change it.
- *
- * @param peers The peers.
- * @param id The peer's bridge ID.
- * @return The peer, or nullptr.
- */
 [[nodiscard]] const mad_peer *mad_peers_get(const mad_peers *peers,
                                             mad_bridge_id id);
 
 /**
- * Finds a peer, or makes room for a new one. Once the list is full, it takes
- * the place of one that has gone, or else of one that is less important.
+ * Takes a BRIDGE or COORDINATOR message of a peer into its entry, and makes
+ * the entry if there is none. Once the list is full, the entry of one that has
+ * gone is taken over, or else that of one that is less important. If the
+ * peer holds a state of a higher generation than any heard before, that is
+ * kept in the highest generation.
  *
  * @param peers The peers.
- * @param held The state that the bridge holds, in which cards are listed.
- * @param sender What the peer says about itself.
- * @param coordinates Whether the peer acts as coordinator.
- * @return The peer, or nullptr if there is no room.
+ * @param world What the bridge knows.
+ * @param source The MAC address the message came from.
+ * @param header Its control header.
+ * @param body What follows the header.
+ * @return The peer, or nullptr if the message cannot be read, is not from
+ *         the one it came from, or there is no room.
  */
-[[nodiscard]] mad_peer *mad_peers_find_or_add(mad_peers *peers,
-                                              const mad_state *held,
-                                              const mad_sender *sender,
-                                              bool coordinates);
+[[nodiscard]] const mad_peer *
+mad_peers_take_message(mad_peers *peers, const mad_peers_world *world,
+                       mad_bridge_id source, const mad_control_header *header,
+                       const uint8_t *body);
 
 /**
- * Notes that a peer has just been heard.
+ * Notes that a peer has just been heard. If it had been gone until now, that
+ * is the last arrival.
  *
- * @param peer The peer.
+ * @param peers The peers.
+ * @param id The peer's bridge ID.
  * @param now The current time.
- * @return Whether it had been gone until now.
  */
-bool mad_peer_hear(mad_peer *peer, mad_instant now);
+void mad_peers_hear(mad_peers *peers, mad_bridge_id id, mad_instant now);
+
+/**
+ * Forgets which state a peer holds, so that it is passed over until its next
+ * BRIDGE message.
+ *
+ * @param peers The peers.
+ * @param id The peer's bridge ID.
+ */
+void mad_peers_forget_held(mad_peers *peers, mad_bridge_id id);
+
+/**
+ * Takes the settings that a peer's card has been written, which the peer says
+ * itself a little later.
+ *
+ * @param peers The peers.
+ * @param id The peer's bridge ID.
+ * @param settings The settings that its card has now.
+ */
+void mad_peers_take_settings(mad_peers *peers, mad_bridge_id id,
+                             const mad_card_settings *settings);
 
 /**
  * Forgets which coordinators the peers follow, because that may change while
@@ -188,21 +205,15 @@ void mad_peers_poll(mad_peers *peers, mad_instant now);
 [[nodiscard]] mad_instant mad_peers_next_poll(const mad_peers *peers);
 
 /**
- * Whether a peer is there and speaks this library's version, so that the
- * rules for choosing a coordinator include it.
+ * Whether a peer is there and speaks a certain version. With this library's
+ * version, the rules for choosing a coordinator include it.
  *
  * @param peer The peer.
- * @return Whether it counts.
+ * @param version Which version it is asked to speak.
+ * @return Whether it is there and does.
  */
-[[nodiscard]] bool mad_peer_counts(const mad_peer *peer);
-
-/**
- * Whether a peer is there, but speaks another version.
- *
- * @param peer The peer.
- * @return Whether that is so.
- */
-[[nodiscard]] bool mad_peer_is_foreign(const mad_peer *peer);
+[[nodiscard]] bool mad_peer_is_present_with(const mad_peer *peer,
+                                            mad_peer_version version);
 
 /**
  * Whether a peer follows a different coordinator, so that its card is part of

@@ -10,6 +10,8 @@
 
 #include "coordinator/coordinator.h"
 
+#include "notes.h"
+
 #include "base/types.h"
 #include "memory/memory.h"
 #include "peers/peers.h"
@@ -28,6 +30,9 @@ extern "C" {
 typedef struct mad_rate_world {
     /** The peers. */
     const mad_peers *peers;
+
+    /** What the coordinator keeps about each of them. */
+    const mad_note *notes;
 
     /** What is remembered about cards. */
     const mad_memory *memory;

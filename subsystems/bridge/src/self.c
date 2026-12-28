@@ -16,7 +16,7 @@ mad_bridge_message mad_bridge_describe(const mad_bridge *bridge) {
         (held->host_status & MAD_HOST_STARTUP_COMPLETE) != 0;
     message.sender.state_is_new = held->is_new;
     message.sender.state_is_chosen = held->is_chosen;
-    message.follows = mad_follower_follows(&bridge->coordination.follower);
+    message.follows = mad_follower_follows(&bridge->follower);
     message.synchronised = bridge->clock.synchronised;
     if (mad_card_knows_settings(&bridge->card)) {
         message.settings = bridge->card.own.values;
@@ -46,7 +46,7 @@ mad_instant mad_bridge_soon(mad_bridge *bridge, mad_instant now) {
  *
  */
 bool mad_bridge_is_coordinator(const mad_bridge *bridge) {
-    return mad_same_bridge(mad_follower_follows(&bridge->coordination.follower),
+    return mad_same_bridge(mad_follower_follows(&bridge->follower),
                            bridge->config.id);
 }
 
@@ -56,8 +56,8 @@ bool mad_bridge_is_coordinator(const mad_bridge *bridge) {
 mad_bridge_view mad_bridge_get_view(const mad_bridge *bridge) {
     return (mad_bridge_view){
         .is_coordinator = mad_bridge_is_coordinator(bridge),
-        .follows = mad_follower_follows(&bridge->coordination.follower),
-        .is_cut_off = mad_follower_is_cut_off(&bridge->coordination.follower),
+        .follows = mad_follower_follows(&bridge->follower),
+        .is_cut_off = mad_follower_is_cut_off(&bridge->follower),
         .is_synchronised = bridge->clock.synchronised,
         .is_state_changing = bridge->store.next_waiting};
 }
@@ -74,7 +74,7 @@ bool mad_bridge_may_be_clock_master(const mad_bridge *bridge, mad_instant now) {
  */
 uint16_t mad_bridge_host_status(const mad_bridge *bridge) {
     return (uint16_t)(bridge->store.current.host_status |
-                      (mad_follower_is_cut_off(&bridge->coordination.follower)
+                      (mad_follower_is_cut_off(&bridge->follower)
                            ? MAD_HOST_CUT_OFF
                            : 0));
 }
@@ -104,8 +104,7 @@ mad_memory_world mad_bridge_memory_world(const mad_bridge *bridge) {
         .own = bridge->config.id,
         .card = &bridge->card,
         .held = mad_store_held(&bridge->store),
-        .kind = mad_sync_get_status(&bridge->coordination.sync, &bridge->store)
-                    .kind,
+        .kind = mad_sync_get_status(&bridge->sync, &bridge->store).kind,
         .is_coordinator = mad_bridge_is_coordinator(bridge)};
 }
 
@@ -136,7 +135,7 @@ mad_controller_world mad_bridge_controller_world(mad_bridge *bridge,
         .abilities = &bridge->config.abilities,
         .firmware_version = bridge->config.firmware_version,
         .host_status = mad_bridge_host_status(bridge),
-        .follows = mad_follower_follows(&bridge->coordination.follower),
+        .follows = mad_follower_follows(&bridge->follower),
         .now = now};
 }
 
@@ -154,9 +153,9 @@ const mad_card_settings *mad_bridge_find_settings(const mad_bridge *bridge,
  *
  */
 bool mad_bridge_introduces_itself(const mad_bridge *bridge) {
-    return mad_sync_introduces_itself(
-        &bridge->coordination.sync, &bridge->store, &bridge->peers,
-        mad_follower_follows(&bridge->coordination.follower));
+    return mad_sync_introduces_itself(&bridge->sync, &bridge->store,
+                                      &bridge->peers,
+                                      mad_follower_follows(&bridge->follower));
 }
 
 /**
@@ -164,7 +163,7 @@ bool mad_bridge_introduces_itself(const mad_bridge *bridge) {
  */
 mad_sync_context mad_bridge_sync_context(mad_bridge *bridge) {
     return (mad_sync_context){
-        .sync = &bridge->coordination.sync,
+        .sync = &bridge->sync,
         .store = &bridge->store,
         .peers = &bridge->peers,
         .memory = &bridge->memory,
@@ -173,8 +172,8 @@ mad_sync_context mad_bridge_sync_context(mad_bridge *bridge) {
         .card = &bridge->card,
         .own = bridge->config.id,
         .capacity = bridge->config.abilities.capacity,
-        .follows = mad_follower_follows(&bridge->coordination.follower),
-        .follows_since = mad_follower_since(&bridge->coordination.follower),
+        .follows = mad_follower_follows(&bridge->follower),
+        .follows_since = mad_follower_since(&bridge->follower),
         .is_coordinator = mad_bridge_is_coordinator(bridge),
         .link_up = bridge->link_up};
 }

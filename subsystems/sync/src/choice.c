@@ -20,7 +20,7 @@ static const mad_peer *find_newer(const mad_store *store,
     const mad_peer *newest = nullptr;
     for (size_t i = 0; i < peers->count; ++i) {
         const mad_peer *peer = &peers->list[i];
-        if (mad_peer_counts(peer) &&
+        if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
             !mad_peer_is_too_small(peers, mad_store_held(store), peer) &&
             mad_sender_kind(&peer->message.sender) == kind &&
             mad_state_version_newer(peer->message.held, than)) {
@@ -125,7 +125,8 @@ static bool fits_everyone(const mad_store *store, const mad_peers *peers) {
     const mad_assembly *arrived = &store->assembly;
     for (size_t i = 0; i < peers->count; ++i) {
         const mad_peer *peer = &peers->list[i];
-        if (mad_peer_counts(peer) && peer->described &&
+        if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
+            peer->described &&
             !mad_peer_is_too_small(peers, mad_store_held(store), peer) &&
             !mad_state_data_fits(arrived->bytes, arrived->size,
                                  peer->message.abilities.capacity)) {

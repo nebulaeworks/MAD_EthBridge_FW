@@ -39,7 +39,9 @@ static void let_in(system_size *size, uint8_t capacity) {
  * @return Whether it has.
  */
 static bool is_described(const mad_peer *peer) {
-    return peer != nullptr && mad_peer_counts(peer) && peer->described;
+    return peer != nullptr &&
+           mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
+           peer->described;
 }
 
 /**
@@ -181,17 +183,19 @@ static mad_place place_foreigner(const mad_sender *sender,
  * Lets in the bridges whose cards are listed and present, and gives every
  * other peer no place yet.
  *
+ * @param notes The notes, in which the places are kept.
  * @param peers The peers.
  * @param state The state.
  * @param size The size of the system, which this adds the bridges to.
  */
-static void admit_members(mad_peers *peers, const mad_state *state,
-                          system_size *size) {
+static void admit_members(mad_note *notes, const mad_peers *peers,
+                          const mad_state *state, system_size *size) {
     for (size_t i = 0; i < peers->count; ++i) {
-        mad_peer *peer = &peers->list[i];
-        peer->place = MAD_PLACE_UNDECIDED;
+        const mad_peer *peer = &peers->list[i];
+        mad_note *note = mad_notes_of(notes, peers, peer);
+        note->place = MAD_PLACE_UNDECIDED;
         if (is_described(peer) && is_member(state, &peer->message)) {
-            peer->place = MAD_PLACE_IN;
+            note->place = MAD_PLACE_IN;
             let_in(size, peer->message.abilities.capacity);
         }
     }
@@ -201,22 +205,25 @@ static void admit_members(mad_peers *peers, const mad_state *state,
  * Gives a place to the peers that have none yet, and to those that speak
  * another version.
  *
+ * @param notes The notes, in which the places are kept.
  * @param peers The peers.
  * @param state The state.
  * @param size The size of the system, which this adds to.
  */
-static void place_others(mad_peers *peers, const mad_state *state,
-                         system_size *size) {
+static void place_others(mad_note *notes, const mad_peers *peers,
+                         const mad_state *state, system_size *size) {
     for (size_t i = 0; i < peers->count; ++i) {
-        mad_peer *peer = &peers->list[i];
-        if (is_described(peer) && peer->place == MAD_PLACE_UNDECIDED) {
-            peer->place = place_newcomer(&peer->message, state, size);
+        const mad_peer *peer = &peers->list[i];
+        mad_note *note = mad_notes_of(notes, peers, peer);
+        if (is_described(peer) && note->place == MAD_PLACE_UNDECIDED) {
+            note->place = place_newcomer(&peer->message, state, size);
         }
     }
     for (size_t i = 0; i < peers->count; ++i) {
-        mad_peer *peer = &peers->list[i];
-        if (mad_peer_is_foreign(peer)) {
-            peer->place = place_foreigner(&peer->message.sender, state, size);
+        const mad_peer *peer = &peers->list[i];
+        if (mad_peer_is_present_with(peer, MAD_PEER_OTHER_VERSION)) {
+            mad_note *note = mad_notes_of(notes, peers, peer);
+            note->place = place_foreigner(&peer->message.sender, state, size);
         }
     }
 }
@@ -226,16 +233,17 @@ static void place_others(mad_peers *peers, const mad_state *state,
  * Bridges whose cards are listed come first, whether or not they are there,
  * so that one that joins never pushes out another.
  */
-void mad_places_assign(mad_places *places, mad_peers *peers,
-                       const mad_state *state, const mad_bridge_message *own) {
+void mad_places_assign(mad_places *places, mad_note *notes,
+                       const mad_peers *peers, const mad_state *state,
+                       const mad_bridge_message *own) {
     system_size size = {.capacity = own->abilities.capacity,
                         .bridges = 1,
                         .cards = state->card_count,
                         .routes = state->route_count};
-    admit_members(peers, state, &size);
+    admit_members(notes, peers, state, &size);
     count_absent(peers, own->sender.id, state, &size);
     places->own = place_own_card(own, state, &size);
-    place_others(peers, state, &size);
+    place_others(notes, peers, state, &size);
     places->capacity = size.capacity;
 }
 

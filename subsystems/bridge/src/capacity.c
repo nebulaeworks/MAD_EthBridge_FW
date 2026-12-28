@@ -12,10 +12,11 @@ static bool is_too_small_with(const mad_bridge *bridge, bool has_coordinator) {
         return false;
     }
     const mad_state_version unfit =
-        mad_sync_get_status(&bridge->coordination.sync, &bridge->store).unfit;
+        mad_sync_get_status(&bridge->sync, &bridge->store).unfit;
     for (size_t i = 0; i < bridge->peers.count; ++i) {
         const mad_peer *peer = &bridge->peers.list[i];
-        if (!mad_state_version_is_none(unfit) && mad_peer_counts(peer) &&
+        if (!mad_state_version_is_none(unfit) &&
+            mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
             !mad_state_version_newer(unfit, peer->message.held)) {
             return true;
         }
@@ -39,8 +40,8 @@ static bool is_too_small_with(const mad_bridge *bridge, bool has_coordinator) {
  */
 bool mad_bridge_is_too_small(const mad_bridge *bridge) {
     return is_too_small_with(
-        bridge, !mad_bridge_id_is_none(
-                    mad_follower_follows(&bridge->coordination.follower)));
+        bridge,
+        !mad_bridge_id_is_none(mad_follower_follows(&bridge->follower)));
 }
 
 /**

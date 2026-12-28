@@ -121,9 +121,13 @@ static card_source find_source(const mad_rate_world *world,
     }
     const mad_peer *peer = mad_peers_get(world->peers, entry->bridge);
     const bool is_heard =
-        peer != nullptr && mad_peer_counts(peer) && peer->described;
-    return (card_source){is_heard ? &peer->message : nullptr,
-                         is_heard && peer->is_newcomer};
+        peer != nullptr &&
+        mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
+        peer->described;
+    return (card_source){
+        is_heard ? &peer->message : nullptr,
+        is_heard &&
+            mad_notes_get(world->notes, world->peers, peer).is_newcomer};
 }
 
 /**

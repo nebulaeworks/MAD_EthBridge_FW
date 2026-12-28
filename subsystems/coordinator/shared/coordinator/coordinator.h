@@ -43,6 +43,42 @@ typedef struct mad_command_queue {
 } mad_command_queue;
 
 /**
+ * What the coordinator has decided about a bridge and its card.
+ */
+typedef enum mad_place : uint8_t {
+    /** Nothing yet, because too little is known about it. */
+    MAD_PLACE_UNDECIDED,
+
+    /** It is part of the system. */
+    MAD_PLACE_IN,
+
+    /** The system is too large for it, or it speaks another version. Its card
+     * is listed with a fault. */
+    MAD_PLACE_TOO_SMALL,
+
+    /** There is no room for it. Its card is not listed. */
+    MAD_PLACE_LEFT_OUT
+} mad_place;
+
+/**
+ * What the coordinator keeps about one entry of the list of peers.
+ */
+typedef struct mad_note {
+    /** The bridge that the entry of the list belonged to. */
+    mad_bridge_id bridge;
+
+    /** What the coordinator has decided about it. */
+    mad_place place;
+
+    /** Whether the coordinator has added its card to the state and has not
+     * looked at it since. */
+    bool is_newcomer;
+
+    /** When the coordinator may next write to its card. */
+    mad_instant write_from;
+} mad_note;
+
+/**
  * What the coordinator has decided about its own card, and about the size of
  * the system.
  */
@@ -145,6 +181,21 @@ typedef struct mad_coordinator {
 
     /** What it announces and sends to the other bridges. */
     mad_broadcast broadcast;
+
+    /** What it keeps about each entry of the list of peers. */
+    mad_note notes[MAD_PEERS_MAX];
+
+    /** The generation number of the last state that it began, which it keeps
+     * when it stops and begins again. */
+    uint32_t last_generation;
+
+    /** When it last turned the system on, which it keeps when it stops and
+     * begins again. */
+    mad_instant turned_on;
+
+    /** The number that it chose when the bridge started, for the versions of
+     * the states that it makes. */
+    uint16_t session;
 } mad_coordinator;
 
 /**
@@ -155,7 +206,8 @@ typedef struct mad_coordinator_world {
     /** The state in effect, the draft, and the one that waits. */
     mad_store *store;
 
-    /** The peers. */
+    /** The peers, which it only changes through
+     * mad_peers_take_settings(). */
     mad_peers *peers;
 
     /** The commands that wait for an answer. */
@@ -181,15 +233,6 @@ typedef struct mad_coordinator_world {
     /** The bridge that it follows, or itself. */
     mad_bridge_id follows;
 
-    /** The highest generation number that the bridge has heard. */
-    uint32_t *highest_generation;
-
-    /** The number that it chose when it started. */
-    uint16_t session;
-
-    /** When a bridge last appeared that was not there before. */
-    mad_instant *last_arrival;
-
     /** What is known about the streams, to tell whether a card's input has
      * none. */
     mad_streams *streams;
@@ -202,7 +245,17 @@ typedef struct mad_coordinator_world {
 } mad_coordinator_world;
 
 /**
- * Starts the work as coordinator, with nothing left of any before.
+ * Prepares the coordinator when the bridge starts.
+ *
+ * @param coordinator The coordinator's work.
+ * @param session A number that the bridge has chosen, which tells the states
+ * that it makes from those of an earlier start.
+ */
+void mad_coordinator_start(mad_coordinator *coordinator, uint16_t session);
+
+/**
+ * Starts the work as coordinator, with nothing left of any before, except what
+ * it has to keep to number its states.
  *
  * @param coordinator The coordinator's work.
  * @param world What it depends on.
@@ -242,12 +295,12 @@ void mad_coordinator_change_link(mad_coordinator *coordinator, bool link_up,
  *
  * @param coordinator The coordinator's work.
  * @param world What it depends on.
- * @param target The peer that was asked.
  * @param received Whether the state was received.
+ * @return Whether the peer that was asked is to be passed over.
  */
-void mad_coordinator_adopted(mad_coordinator *coordinator,
-                             const mad_coordinator_world *world,
-                             mad_bridge_id target, bool received);
+[[nodiscard]] bool mad_coordinator_adopted(mad_coordinator *coordinator,
+                                           const mad_coordinator_world *world,
+                                           bool received);
 
 /**
  * Notes that it is time to look at whether the shared state has to change,

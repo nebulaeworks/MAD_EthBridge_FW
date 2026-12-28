@@ -33,7 +33,8 @@ static void count_bridge(version_group *group, const mad_sender *sender) {
 bool mad_versions_has_to_yield(const mad_bridge *bridge) {
     bool is_mixed = false;
     for (size_t i = 0; i < bridge->peers.count; ++i) {
-        is_mixed |= mad_peer_is_foreign(&bridge->peers.list[i]);
+        is_mixed |= mad_peer_is_present_with(&bridge->peers.list[i],
+                                             MAD_PEER_OTHER_VERSION);
     }
     if (!is_mixed) {
         return false;

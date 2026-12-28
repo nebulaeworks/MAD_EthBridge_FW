@@ -134,14 +134,33 @@ void mad_memory_given(mad_memory *memory, mad_bridge_id id) {
 /**
  *
  */
-void mad_memory_begin_to_follow(mad_memory *memory, mad_peers *peers) {
+void mad_memory_begin_to_follow(mad_memory *memory) {
     for (size_t i = 0; i < memory->count; ++i) {
         memory->cards[i].reported = false;
         memory->cards[i].give_back = false;
     }
-    for (size_t i = 0; i < peers->count; ++i) {
-        peers->list[i].is_compared = false;
+    for (size_t i = 0; i < MAD_PEERS_MAX; ++i) {
+        memory->compared[i].is_compared = false;
     }
+}
+
+/**
+ * Finds what is remembered about a peer's entry of the list, after clearing it
+ * if it is about another bridge, or another stay of the same one.
+ *
+ * @param memory What is remembered.
+ * @param peers The peers.
+ * @param peer The peer, which is one of them.
+ * @return The note.
+ */
+static mad_compared *note_of(mad_memory *memory, const mad_peers *peers,
+                             const mad_peer *peer) {
+    mad_compared *note = &memory->compared[peer - peers->list];
+    if (!mad_same_bridge(note->bridge, peer->id) ||
+        note->present_since.ns != peer->present_since.ns) {
+        *note = (mad_compared){peer->id, peer->present_since, false};
+    }
+    return note;
 }
 
 /**
@@ -165,7 +184,8 @@ static bool is_behind(const mad_memory_world *world, const mad_peer *peer) {
         held.generation == theirs.generation &&
         mad_same_bridge(held.coordinator, theirs.coordinator) &&
         held.session == theirs.session;
-    return world->is_coordinator && mad_peer_counts(peer) &&
+    return world->is_coordinator &&
+           mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
            mad_same_bridge(peer->message.follows, world->own) &&
            !mad_state_version_is_none(theirs) && !is_same_state &&
            mad_sender_kind(&peer->message.sender) < world->kind;
@@ -190,10 +210,12 @@ static void begin_to_give_back(mad_remembered *entry, bool is_untouched) {
  * said, which is no reason to undo a change.
  */
 void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
-                     mad_peer *peer, mad_bridge_id follows) {
+                     const mad_peers *peers, const mad_peer *peer,
+                     mad_bridge_id follows) {
     const mad_bridge_message *message = &peer->message;
     const bool behind = is_behind(world, peer);
-    peer->is_compared = peer->is_compared && behind;
+    mad_compared *note = note_of(memory, peers, peer);
+    note->is_compared = note->is_compared && behind;
     if (!message->sender.has_card || message->settings_lost ||
         message->card.contract == 0 || mad_bridge_id_is_none(follows) ||
         !mad_same_bridge(message->follows, follows)) {
@@ -205,10 +227,10 @@ void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
     if (entry == nullptr) {
         return;
     }
-    if (is_known && behind && !peer->is_compared) {
+    if (is_known && behind && !note->is_compared) {
         begin_to_give_back(entry, message->settings_untouched);
     }
-    peer->is_compared = behind;
+    note->is_compared = behind;
     if (is_known && entry->give_back) {
         return;
     }
@@ -252,13 +274,15 @@ static bool is_owed(const mad_memory_world *world, const mad_peers *peers,
  * what they said before. A coordinator gives back what a reply says, and
  * nothing else.
  *
+ * @param memory What is remembered.
  * @param world The bridge.
  * @param peers The peers.
  */
-static void compare_peers(const mad_memory_world *world, mad_peers *peers) {
+static void compare_peers(mad_memory *memory, const mad_memory_world *world,
+                          const mad_peers *peers) {
     for (size_t i = 0; i < peers->count; ++i) {
-        mad_peer *peer = &peers->list[i];
-        peer->is_compared = is_behind(world, peer);
+        const mad_peer *peer = &peers->list[i];
+        note_of(memory, peers, peer)->is_compared = is_behind(world, peer);
     }
 }
 
@@ -331,9 +355,9 @@ static void take_settings(const reply_use *use, const mad_state_card *card,
  * pass is enough.
  */
 void mad_memory_take_reply(mad_memory *memory, const mad_memory_world *world,
-                           mad_peers *peers, const mad_assembly *reply,
+                           const mad_peers *peers, const mad_assembly *reply,
                            bool is_better) {
-    compare_peers(world, peers);
+    compare_peers(memory, world, peers);
     const reply_use use = {memory, world, peers, is_better};
     mad_handle handle;
     mad_card_settings settings;

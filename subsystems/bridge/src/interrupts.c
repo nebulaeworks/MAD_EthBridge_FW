@@ -7,8 +7,8 @@
  * @return Whether it has, as far as this bridge knows.
  */
 static bool has_controller(const mad_peer *peer) {
-    return mad_peer_counts(peer) && peer->described &&
-           peer->message.sender.has_card &&
+    return mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
+           peer->described && peer->message.sender.has_card &&
            (peer->message.card.caps & MAD_CAP_HID) != 0;
 }
 

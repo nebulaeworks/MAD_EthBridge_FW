@@ -129,7 +129,8 @@ static uint16_t transport_flags(const mad_controller_world *world) {
     bool aux_power = world->abilities->aux_power;
     for (size_t i = 0; i < world->peers->count; ++i) {
         const mad_peer *peer = &world->peers->list[i];
-        if (mad_peer_counts(peer) && peer->described) {
+        if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
+            peer->described) {
             hot_plug &= peer->message.abilities.hot_plug;
             aux_power &= peer->message.abilities.aux_power;
         }
