@@ -206,14 +206,14 @@ add_subsystem(controller
     DEPENDS audio base card contract peers remembered_settings requests rules state streams wire
 )
 
-# Most of its parts belong in subsystems of their own, but they all work on the
-# one mad_bridge struct, so they can't be told apart yet.
+# It puts the other subsystems together. Its own files all work on the one
+# mad_bridge struct, which holds the state of every other subsystem.
 add_subsystem(bridge
     LIBRARY mad_bridge
     PURPOSE "Makes a card part of a system of bridges"
     SOURCES ${bridge_SOURCES}
     PUBLIC_HEADERS ${bridge_HEADERS} include/mad_bridge/mad_bridge.h
-    DEPENDS audio base card clock contract controller coordinator election peers remembered_settings requests rules state streams sync wire
+    DEPENDS audio base card clock contract controller coordinator election peers remembered_settings requests state streams sync wire
 )
 
 target_compile_options(mad_bridge PRIVATE ${STRICT_WARNINGS})

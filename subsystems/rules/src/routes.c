@@ -2,15 +2,9 @@
 
 #include <stddef.h>
 
+#include "contract/limits.h"
 #include "contract/rates.h"
 #include "contract/registers.h"
-
-/** The largest frame size, in base samples. */
-static constexpr uint8_t LARGEST_SIZE = 6;
-
-/** Sample rates are in units of 100 Hz, so this many microseconds at a rate of
- * 1 make one sample. */
-static constexpr uint64_t SAMPLE_US = 10'000;
 
 /**
  * Looks up a card by its handle.
@@ -39,7 +33,7 @@ static uint8_t safe_size(const mad_state_card *card) {
     if (size == 0) {
         return 1;
     }
-    return size > LARGEST_SIZE ? LARGEST_SIZE : size;
+    return size > MAD_LARGEST_SIZE ? MAD_LARGEST_SIZE : size;
 }
 
 /**
@@ -111,14 +105,15 @@ static uint64_t own_delay(const mad_state *state, const mad_state_route *route,
                           const mad_state_card *dest) {
     const uint64_t rate = state->rate;
     if (route->delay_request_us != 0) {
-        return (route->delay_request_us * rate + SAMPLE_US / 2) / SAMPLE_US;
+        return (route->delay_request_us * rate + MAD_SAMPLE_US / 2) /
+               MAD_SAMPLE_US;
     }
     const uint64_t samples =
         (uint64_t)source->size_in_use * mad_rate_multiple(state->rate);
     const uint64_t time = (uint64_t)source->abilities.send_time_us +
                           network_time(state) + dest->abilities.receive_time_us;
     return samples * (1 + (uint64_t)dest->abilities.receive_frames) +
-           (time * rate + SAMPLE_US - 1) / SAMPLE_US;
+           (time * rate + MAD_SAMPLE_US - 1) / MAD_SAMPLE_US;
 }
 
 /**
@@ -187,11 +182,11 @@ static bool is_possible(const mad_state *state, const mad_state_route *route) {
     const mad_bridge_abilities *receives = &state->cards[to].abilities;
     const uint8_t requested = state->cards[from].size_request;
     if (requested != 0 &&
-        (requested > LARGEST_SIZE || requested < sends->min_size ||
+        (requested > MAD_LARGEST_SIZE || requested < sends->min_size ||
          requested < receives->min_size)) {
         return false;
     }
-    return full_delay(state, route) * SAMPLE_US <=
+    return full_delay(state, route) * MAD_SAMPLE_US <=
            (uint64_t)receives->max_delay_us * state->rate;
 }
 

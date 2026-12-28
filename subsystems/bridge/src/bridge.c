@@ -61,7 +61,7 @@ static void hear(mad_bridge *bridge, mad_instant now, const mad_peer *peer) {
     mad_peers_hear(&bridge->peers, peer->id, now);
     mad_clock_hear(&bridge->clock, now, peer->message.synchronised);
     if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION)) {
-        mad_following_hear(bridge, now);
+        mad_election_hear(&bridge->election, now);
     }
 }
 
@@ -239,7 +239,7 @@ mad_bridge *mad_bridge_start(void *memory, size_t size, mad_instant now,
     mad_requests_start(
         &bridge->requests,
         (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
-    mad_following_start(bridge, now);
+    mad_election_start(&bridge->election, now);
     mad_card_start(&bridge->card,
                    (uint16_t)(mad_random_next(&bridge->random) & UINT16_MAX));
     mad_coordinator_start(

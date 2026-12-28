@@ -3,26 +3,15 @@
 #include <string.h>
 
 #include "base/time_units.h"
-
-/** How long to wait for a reply before asking again. */
-static constexpr uint64_t REPLY_TIMEOUT = 20 * MAD_MS;
-
-/** How many times to ask in all: once, then three times more. */
-static constexpr uint8_t TRIES = 4;
+#include "wire/timing.h"
 
 /** How long to wait for the rest of a state after each part of it, or for the
  * first part once the state is known to exist. */
 static constexpr uint64_t PARTS_TIMEOUT = 100 * MAD_MS;
 
-/** Time between the parts of a reply. */
-static constexpr uint64_t PART_INTERVAL = 1 * MAD_MS;
-
 /** How long a bridge keeps a chosen state after it starts to follow a
  * coordinator whose state is not chosen. That one may want to fetch it. */
 static constexpr uint64_t KEEP_CHOSEN = 1 * MAD_SECOND;
-
-/** Messages caused by the same event are spread over this long. */
-static constexpr uint64_t EVENT_SPREAD = 10 * MAD_MS;
 
 /**
  * Spreads out the messages that an event causes, so that bridges don't all
@@ -33,7 +22,8 @@ static constexpr uint64_t EVENT_SPREAD = 10 * MAD_MS;
  * @return When to send the message.
  */
 static mad_instant soon(const mad_sync_context *ctx, mad_instant now) {
-    return mad_instant_after(now, mad_random_below(ctx->random, EVENT_SPREAD));
+    return mad_instant_after(now,
+                             mad_random_below(ctx->random, MAD_EVENT_SPREAD));
 }
 
 /**
@@ -336,7 +326,7 @@ static bool send_reply(const mad_sync_context *ctx, mad_instant now,
     }
     frame->size = mad_write_state_frame(held, &settings, reply->part,
                                         &reply->envelope, frame->bytes);
-    reply->due = mad_instant_after(now, PART_INTERVAL);
+    reply->due = mad_instant_after(now, MAD_PART_INTERVAL);
     reply->active = ++reply->part < mad_state_part_count(held, &settings);
     return true;
 }
@@ -561,8 +551,8 @@ mad_sync_result mad_sync_poll(const mad_sync_context *ctx, mad_instant now) {
     mad_sync *sync = ctx->sync;
     const mad_state_request *request = &sync->request;
     if (request->active) {
-        const bool given_up =
-            mad_instant_reached(request->due, now) && request->sent == TRIES;
+        const bool given_up = mad_instant_reached(request->due, now) &&
+                              request->sent == MAD_TRIES;
         return given_up ? finish(ctx, false) : ongoing();
     }
     if (ctx->is_coordinator || !ctx->link_up || !has_to_ask(ctx)) {
@@ -585,7 +575,7 @@ bool mad_sync_send(const mad_sync_context *ctx, mad_instant now,
     mad_state_request *request = &sync->request;
     if (request->active && mad_instant_reached(request->due, now)) {
         request->id = mad_requests_next_id(ctx->requests);
-        request->due = mad_instant_after(now, REPLY_TIMEOUT);
+        request->due = mad_instant_after(now, MAD_REPLY_TIMEOUT);
         ++request->sent;
         frame->size = mad_write_get_state_frame(ctx->own, request->target,
                                                 request->id, frame->bytes);

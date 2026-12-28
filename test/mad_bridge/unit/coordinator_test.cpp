@@ -22,7 +22,7 @@
 namespace mad::bridge::test::unit {
 
 /**
- * @defgroup mad_bridge_test_unit_coordination Coordination
+ * @defgroup mad_bridge_test_unit_coordinator Coordinator
  * @ingroup mad_bridge_test_unit
  * @{
  */

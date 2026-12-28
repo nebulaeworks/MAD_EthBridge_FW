@@ -4,6 +4,7 @@
 
 #include "base/time_units.h"
 #include "contract/rates.h"
+#include "wire/bytes.h"
 
 /** Sample rates are in units of this many Hz. */
 static constexpr uint64_t RATE_UNIT = 100;
@@ -304,6 +305,21 @@ static uint64_t time_left(const mad_audio *audio, mad_shared_time now,
 }
 
 /**
+ * Reads one sample of an audio frame.
+ *
+ * @param payload The payload of the Ethernet frame, which must hold it.
+ * @param index Which sample, from 0.
+ * @return The sample.
+ */
+static mad_stereo read_stereo(const uint8_t *payload, size_t index) {
+    const uint8_t *at =
+        payload + MAD_AUDIO_HEADER_SIZE + index * MAD_STEREO_SIZE;
+    const mad_stereo sample = {(int32_t)mad_get_u32(at),
+                               (int32_t)mad_get_u32(at + 4)};
+    return sample;
+}
+
+/**
  * Keeps the samples of a frame that can still be played.
  *
  * @param audio The audio.
@@ -320,7 +336,7 @@ static void keep_samples(mad_audio *audio, size_t at,
         if (number + delay >= audio->next_period) {
             mad_audio_slot *slot = slot_of(audio, at, number);
             slot->number = number;
-            slot->sample = mad_read_stereo(payload, i);
+            slot->sample = read_stereo(payload, i);
         }
     }
 }
