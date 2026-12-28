@@ -126,7 +126,7 @@ TEST_CASE("A coordinator turns the system off and on") {
             THEN("nothing changes") {
                 REQUIRE(last_result(bench) == MAD_RESULT_SUCCESS);
                 REQUIRE(state.version.change == change);
-                REQUIRE_FALSE(bridge.coordination.coordinator.power_on_due);
+                REQUIRE_FALSE(bridge.coordinator.power_on_due);
             }
         }
 

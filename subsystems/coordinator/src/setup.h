@@ -10,6 +10,8 @@
 
 #include "coordinator/coordinator.h"
 
+#include "notes.h"
+
 #include "base/types.h"
 #include "card/card.h"
 #include "memory/memory.h"
@@ -31,8 +33,12 @@ typedef struct mad_setup_world {
     /** The state in effect. */
     const mad_state *current;
 
-    /** The peers. */
+    /** The peers, which it only changes through
+     * mad_peers_take_settings(). */
     mad_peers *peers;
+
+    /** What the coordinator keeps about each of them. */
+    mad_note *notes;
 
     /** The commands that wait for an answer. */
     mad_requests *requests;

@@ -46,6 +46,24 @@ typedef struct mad_remembered {
 } mad_remembered;
 
 /**
+ * What is remembered about one entry of the list of peers: whether the peer's
+ * settings have been compared, and which bridge and which stay of it that is
+ * about.
+ */
+typedef struct mad_compared {
+    /** The bridge that the entry of the list belonged to. */
+    mad_bridge_id bridge;
+
+    /** When that bridge was last heard after it had been gone. */
+    mad_instant present_since;
+
+    /** Whether this bridge, as coordinator, has worked out which settings to
+     * give back to its card, since it came from a state of a lesser kind. What
+     * it says after that is not from before. */
+    bool is_compared;
+} mad_compared;
+
+/**
  * Everything that a bridge remembers, in order of bridge ID.
  */
 typedef struct mad_memory {
@@ -54,6 +72,9 @@ typedef struct mad_memory {
 
     /** The entries. */
     mad_remembered cards[MAD_CARDS_MAX];
+
+    /** What is remembered about each entry of the list of peers. */
+    mad_compared compared[MAD_PEERS_MAX];
 } mad_memory;
 
 /**
@@ -127,10 +148,10 @@ void mad_memory_given(mad_memory *memory, mad_bridge_id id);
  * Notes that the bridge has begun to follow a coordinator, so that what
  * GET_STATE replies say counts until each card's own bridge is heard.
  *
- * @param memory What is remembered.
- * @param peers The peers, which are to be compared again.
+ * @param memory What is remembered, including which peers have been
+ * compared, which are to be compared again.
  */
-void mad_memory_begin_to_follow(mad_memory *memory, mad_peers *peers);
+void mad_memory_begin_to_follow(mad_memory *memory);
 
 /**
  * Remembers the settings in a peer's last BRIDGE message, if it follows the
@@ -140,11 +161,13 @@ void mad_memory_begin_to_follow(mad_memory *memory, mad_peers *peers);
  *
  * @param memory What is remembered.
  * @param world The bridge that remembers.
- * @param peer The peer.
+ * @param peers The peers.
+ * @param peer The peer, which is one of them.
  * @param follows The coordinator that the bridge follows.
  */
 void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
-                     mad_peer *peer, mad_bridge_id follows);
+                     const mad_peers *peers, const mad_peer *peer,
+                     mad_bridge_id follows);
 
 /**
  * Remembers the settings in the GET_STATE reply that has just arrived, except
@@ -160,7 +183,7 @@ void mad_memory_hear(mad_memory *memory, const mad_memory_world *world,
  * replaced.
  */
 void mad_memory_take_reply(mad_memory *memory, const mad_memory_world *world,
-                           mad_peers *peers, const mad_assembly *reply,
+                           const mad_peers *peers, const mad_assembly *reply,
                            bool is_better);
 
 /**

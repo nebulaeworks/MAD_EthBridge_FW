@@ -135,7 +135,7 @@ typedef struct mad_sync_context {
     mad_store *store;
 
     /** The peers. */
-    mad_peers *peers;
+    const mad_peers *peers;
 
     /** What is remembered about cards. */
     mad_memory *memory;

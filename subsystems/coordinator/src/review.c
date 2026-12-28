@@ -44,7 +44,7 @@ static bool is_outranked(const mad_coordinator_world *world,
         const mad_peer *peer = &world->peers->list[i];
         const mad_state_version held = peer->message.held;
         const bool same_generation = held.generation == own.generation;
-        if (mad_peer_counts(peer) &&
+        if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
             mad_same_bridge(peer->message.follows, world->memory_world.own) &&
             (mad_state_version_newer(held, own) ||
              (same_generation && !is_same_origin(held, own)))) {
@@ -70,12 +70,15 @@ static bool is_outranked(const mad_coordinator_world *world,
 static void publish(mad_coordinator *coordinator,
                     const mad_coordinator_world *world, mad_state *state) {
     if (coordinator->new_generation) {
-        *world->highest_generation =
-            mad_generation_after(*world->highest_generation);
-        state->version.generation = *world->highest_generation;
+        const uint32_t heard = world->peers->highest_generation;
+        coordinator->last_generation = mad_generation_after(
+            mad_generation_higher(heard, coordinator->last_generation)
+                ? heard
+                : coordinator->last_generation);
+        state->version.generation = coordinator->last_generation;
         state->version.change = 1;
         state->version.coordinator = world->memory_world.own;
-        state->version.session = world->session;
+        state->version.session = coordinator->session;
         coordinator->new_generation = false;
     } else {
         ++state->version.change;
@@ -110,7 +113,7 @@ static void turn_on(mad_coordinator *coordinator,
     mad_setup_forget_queued(&coordinator->setup);
     mad_rate_reset(&coordinator->rate);
     coordinator->since = world->now;
-    *world->last_arrival = world->now;
+    coordinator->turned_on = world->now;
     mad_requests_cancel(world->requests, MAD_USER_SETUP);
     mad_coordinator_forget_newcomers(coordinator, world);
 

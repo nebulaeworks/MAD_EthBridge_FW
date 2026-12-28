@@ -35,7 +35,8 @@ static mad_instant announcement_ends(const mad_peer *peer) {
  * @return Whether they are.
  */
 static bool is_announcing(const mad_peer *peer, mad_instant now) {
-    return mad_peer_counts(peer) && peer->announced_at.ns != MAD_NEVER &&
+    return mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
+           peer->announced_at.ns != MAD_NEVER &&
            !mad_instant_reached(announcement_ends(peer), now);
 }
 
@@ -150,7 +151,7 @@ static mad_instant own_turn(const mad_follower *follower,
     uint64_t earlier_turns = 0;
     for (size_t i = 0; i < view->peers->count; ++i) {
         const mad_peer *peer = &view->peers->list[i];
-        if (mad_peer_counts(peer) &&
+        if (mad_peer_is_present_with(peer, MAD_PEER_SAME_VERSION) &&
             !mad_same_bridge(peer->id, follower->lost) &&
             !mad_peer_is_too_small(view->peers, view->held, peer) &&
             mad_bridge_id_compare(peer->id, view->own) < 0) {

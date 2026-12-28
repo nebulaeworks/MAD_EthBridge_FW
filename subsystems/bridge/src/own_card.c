@@ -14,7 +14,7 @@
  */
 static bool has_looked_up(const mad_bridge *bridge) {
     const mad_sync_status status =
-        mad_sync_get_status(&bridge->coordination.sync, &bridge->store);
+        mad_sync_get_status(&bridge->sync, &bridge->store);
     if (mad_bridge_is_coordinator(bridge)) {
         return mad_store_is_established(&bridge->store) &&
                !status.is_adopting && !status.is_asking;
@@ -62,8 +62,7 @@ void mad_own_card_give_orders(mad_bridge *bridge) {
         .rate = current->rate,
         .bridge_rates = bridge->config.abilities.rates,
         .may_start_clocks = bridge->clock.synchronised,
-        .audible = current->on &&
-                   !mad_follower_yields(&bridge->coordination.follower) &&
+        .audible = current->on && !mad_follower_yields(&bridge->follower) &&
                    mad_memory_own_entry(&world, current) != nullptr &&
                    (current->host_status & MAD_HOST_RATE_CHANGING) == 0 &&
                    !mad_bridge_is_too_small(bridge),
